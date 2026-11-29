@@ -1647,6 +1647,8 @@ dialog::backdrop {
 .artifact-browser { display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden; }
 .artifact-title { font-weight:600; padding:15px 18px 10px; overflow-wrap:anywhere; }
 .artifact-files { display:flex; flex-wrap:wrap; gap:4px; padding:0 12px 12px; max-height:170px; overflow:auto; flex-shrink:0; border-bottom:1px solid var(--line); }
+.artifact-more { flex-basis:100%; padding:4px 0; }
+.artifact-more summary { cursor:pointer; padding:7px 10px; color:var(--muted); font-size:12px; }
 .artifact-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 14px; flex-shrink:0; font-size:12px; border-bottom:1px solid var(--line); }
 .artifact-toolbar a,.artifact-toolbar button { padding:4px 7px; border-radius:5px; color:var(--accent); }
 .artifact-toolbar a { margin-left:auto; }

@@ -13,7 +13,7 @@
     <script src="/tasks.js" defer></script>
   </head>
   <body>
-    <div class="workspace">
+    <div class="workspace references-hidden">
       <aside class="sidebar" id="sidebar">
         <button class="icon-button sidebar-close" id="close-sidebar" aria-label="收起会话列表">×</button>
         <a class="brand" href="/" aria-label="EG-RAG 首页">
@@ -97,10 +97,10 @@
               新会话
             </strong>
           </div>
-          <button class="references-toggle" id="references-toggle">
+          <button class="references-toggle" id="files-toggle" aria-label="打开生成文件">
             <span class="book-icon" aria-hidden="true">
             </span>
-            引用资料
+            文件
           </button>
         </header>
         <section class="conversation-scroll" id="conversation-scroll" aria-label="对话内容">

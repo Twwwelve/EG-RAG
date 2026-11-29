@@ -181,11 +181,11 @@ function markdown(text, evidence = []) {
   return root;
 }
 
-function showReferences(evidence, selectedId = null) {
-  setPanelMode('references');
+function showReferences(evidence, selectedId = null, reveal = true) {
+  if (reveal) setPanelMode('references');
   state.evidence = evidence;
-  $('.workspace').classList.remove('references-hidden');
-  $('#panel-title').textContent = '引用资料';
+  if (reveal) $('.workspace').classList.remove('references-hidden');
+  if (reveal) $('#panel-title').textContent = '引用资料';
   $('#reference-count').textContent = `${evidence.length} 个资料片段`;
   const list = $('#reference-list');
   list.replaceChildren();
@@ -249,18 +249,29 @@ function setPanelMode(mode) {
   $('.workspace').classList.remove('references-hidden');
 }
 
+function primaryDesignFiles(design) {
+  return new Set(['preview', 'pcb_top', 'pcb_bottom', 'bom', 'bundle',
+    design.files.some(file => file.key === 'pcb_validation') ? 'pcb_validation' : 'validation']);
+}
+
 function openArtifactShell(design, key) {
   setPanelMode('files');
   state.artifact = {design, key};
   $('#artifact-title').textContent = design.title;
   $('#artifact-content').replaceChildren(element('p', 'task-muted', '正在读取文件…'));
   const files = $('#artifact-files'); files.replaceChildren();
+  const primary = primaryDesignFiles(design);
+  const more = element('details', 'artifact-more');
+  more.append(element('summary', '', '更多文件与报告'));
+  more.open = !primary.has(key);
   for (const file of design.files || []) {
-    const button = element('button', '', file.label);
+    const label = file.key === 'preview' ? '原理图' : ['validation', 'pcb_validation'].includes(file.key) ? '核验结果' : file.label;
+    const button = element('button', '', label);
     button.setAttribute('aria-pressed', String(file.key === key));
     button.onclick = () => openDesignFile(design, file.key);
-    files.append(button);
+    (primary.has(file.key) ? files : more).append(button);
   }
+  if (more.children.length > 1) files.append(more);
   const toolbar = $('#artifact-toolbar'); toolbar.replaceChildren();
   const download = element('a', '', '下载文件'); download.href = designAddress(design, key, true);
   download.target = '_blank'; download.rel = 'noopener'; toolbar.append(download);
@@ -329,7 +340,9 @@ async function showDesignReport(design, key, title) {
     const report = await api(designAddress(design, key));
     if (request !== state.artifact) return;
     const content = $('#artifact-content'); content.replaceChildren();
-    if (key === 'comparison' || key === 'pcb_parity') {
+    if (key === 'validation') {
+      content.append(element('p', '', report.passed ? '原理图核验通过。' : '原理图核验未通过，请展开原始报告查看原因。'));
+    } else if (key === 'comparison' || key === 'pcb_parity') {
       content.append(element('p', '', key === 'pcb_parity' ? (report.passed ? '实际 PCB 焊盘网络与原理图网表一致。' : 'PCB 焊盘网络与原理图网表不一致。') : (report.passed ? '网表与本次设计连接表一致。' : '网表与本次设计连接表不一致。')));
       for (const finding of report.findings || []) content.append(element('p', 'reference-warning', `${finding.rule} · ${finding.net || finding.ref || ''} ${JSON.stringify(finding)}`));
     } else if (key === 'erc') {
@@ -404,17 +417,26 @@ function designCard(design) {
     select(current); viewer.append(link); card.append(viewer);
   }
   const actions = element('div', 'design-actions');
+  const moreActions = element('details', 'design-conditions');
+  moreActions.append(element('summary', '', '更多文件与报告'));
+  const secondary = element('div', 'design-actions'); moreActions.append(secondary);
   for (const [key, label, download] of [['preview', '右侧预览', false], ['pdf', '查看图纸', false], ['bundle', '下载 KiCad 项目', true], ['pcb', '电路板文件', false], ['schematic', '原理图文件', false], ['netlist', '网表 XML', false]]) {
     if (!keys.has(key)) continue;
     const link = element('a', '', label); link.href = designAddress(design, key, download); link.target = '_blank'; link.rel = 'noopener';
     if (!download) link.onclick = (event) => { event.preventDefault(); openDesignFile(design, key); };
-    actions.append(link);
+    (['preview','bundle'].includes(key) ? actions : secondary).append(link);
+  }
+  const summaryKey = keys.has('pcb_validation') ? 'pcb_validation' : 'validation';
+  if (keys.has(summaryKey)) {
+    const summary = element('button', '', '核验结果'); summary.onclick = () => showDesignReport(design, summaryKey, '核验结果'); actions.append(summary);
   }
   for (const [key, label] of [['pcb_validation', 'PCB 核验'], ['drc', 'DRC 报告'], ['pcb_parity', '焊盘核验'], ['requirements', '需求核验'], ['comparison', '网表核验'], ['erc', 'ERC 报告'], ['repairs', '修复记录'], ['firmware', '初始化配置']]) {
     if (!keys.has(key)) continue;
-    const button = element('button', '', label); button.onclick = () => showDesignReport(design, key, label); actions.append(button);
+    if (key === summaryKey) continue;
+    const button = element('button', '', label); button.onclick = () => showDesignReport(design, key, label); secondary.append(button);
   }
   card.append(actions);
+  if (secondary.children.length) card.append(moreActions);
   const conditions = element('details', 'design-conditions'); conditions.append(element('summary', '', '方案条件与验证范围'));
   for (const assumption of design.assumptions || []) conditions.append(element('p', '', assumption));
   conditions.append(element('p', '', `未验证：${(design.not_validated || []).join('、')}`)); card.append(conditions);
@@ -502,8 +524,8 @@ async function selectSession(id, title, keepPreview = false) {
     const latest = [...state.messages].reverse().find((message) => message.evidence?.length);
     if (!keepPreview) {
       state.artifact = null;
-      showReferences(latest ? referencesForMessage(latest) : []);
-      if (innerWidth < 1190) $('.workspace').classList.add('references-hidden');
+      showReferences(latest ? referencesForMessage(latest) : [], null, false);
+      $('.workspace').classList.add('references-hidden');
     }
     updateComposer();
   } catch (error) { if (state.sessionId === id && state.workspaceId === workspaceId) showError(error.message); }
@@ -519,8 +541,8 @@ function newChat() {
   $('#conversation-title').textContent = '新会话';
   $('#question').value = '';
   setSidebar(false);
-  showError(''); renderSessions(); renderMessages(); showReferences([]); updateComposer();
-  if (innerWidth < 1190) $('.workspace').classList.add('references-hidden');
+  showError(''); renderSessions(); renderMessages(); showReferences([], null, false); updateComposer();
+  $('.workspace').classList.add('references-hidden');
   $('#question').focus();
 }
 
@@ -573,7 +595,7 @@ async function activateWorkspace(data) {
   $('#source-dialog').close();
   $('#knowledge-query').value = '';
   renderMessages();
-  showReferences([]);
+  showReferences([], null, false);
   showError('');
   applyBootstrap(data);
   await restoreWorkspaceConversation();
@@ -770,7 +792,7 @@ $('#workspace-form').onsubmit = async (event) => {
     $('#workspace-result').classList.remove('hidden');
   } finally { button.disabled = false; }
 };
-$('#references-toggle').onclick = () => $('.workspace').classList.toggle('references-hidden');
+$('#files-toggle').onclick = () => $('#panel-files-tab').click();
 $('#close-references').onclick = () => $('.workspace').classList.add('references-hidden');
 function setSidebar(open, restoreFocus = false) {
   $('#sidebar').classList.toggle('open', open);
