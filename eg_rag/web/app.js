@@ -881,3 +881,61 @@ $('#panel-files-tab').onclick = () => {
   if (design) openDesignFile(design, state.artifact?.key || (design.kind === 'tmp117_pcb' ? 'pcb_top' : 'preview'));
   else { setPanelMode('files'); $('#artifact-title').textContent = '生成文件'; $('#artifact-files').replaceChildren(); $('#artifact-toolbar').replaceChildren(); $('#artifact-content').replaceChildren(element('p','task-muted','本会话尚未生成文件')); }
 };
+
+/* Local layout preferences; no server settings or model calls. */
+(() => {
+  const defaults = {left:246, right:340};
+  const widths = {...defaults};
+  const root = document.documentElement;
+  const workspace = document.querySelector('.workspace');
+  const handles = {left:document.querySelector('#left-resizer'), right:document.querySelector('#right-resizer')};
+  try {
+    const saved = JSON.parse(localStorage.getItem('eg-rag-panel-widths'));
+    for (const side of ['left','right']) if (Number.isFinite(saved?.[side])) widths[side] = Math.max(side === 'left' ? 180 : 280, Math.min(saved[side], side === 'left' ? 360 : 640));
+  } catch { /* Storage can be disabled. */ }
+  function bounds(side) {
+    const size = workspace.getBoundingClientRect().width;
+    const other = side === 'left' ? (innerWidth > 1190 && !workspace.classList.contains('references-hidden') ? widths.right : 0) : widths.left;
+    return {min:side === 'left' ? 180 : 280,
+      max:Math.max(side === 'left' ? 180 : 280, Math.min(side === 'left' ? 360 : 640, size - other - 420))};
+  }
+  function render() {
+    for (const side of ['left','right']) {
+      const range = bounds(side);
+      const visible = Math.round(Math.max(range.min, Math.min(widths[side], range.max)));
+      root.style.setProperty(`--${side}-panel-width`, visible + 'px');
+      handles[side].setAttribute('aria-valuemin', range.min);
+      handles[side].setAttribute('aria-valuemax', range.max);
+      handles[side].setAttribute('aria-valuenow', visible);
+    }
+  }
+  function save() { try { localStorage.setItem('eg-rag-panel-widths', JSON.stringify(widths)); } catch {} }
+  function set(side, value) {
+    const range = bounds(side); widths[side] = Math.max(range.min, Math.min(value, range.max)); render();
+  }
+  for (const side of ['left','right']) {
+    const handle = handles[side]; let drag = null;
+    handle.onpointerdown = event => {
+      if (event.button !== 0 || innerWidth <= 760) return;
+      event.preventDefault(); handle.focus();
+      drag = {x:event.clientX, width:Number(handle.getAttribute('aria-valuenow'))};
+      handle.setPointerCapture(event.pointerId); root.classList.add('resizing-panels');
+    };
+    handle.onpointermove = event => { if (drag) set(side, drag.width + (event.clientX-drag.x)*(side === 'left' ? 1 : -1)); };
+    const stop = () => { if (!drag) return; drag = null; root.classList.remove('resizing-panels'); save(); };
+    handle.onpointerup = handle.onpointercancel = handle.onlostpointercapture = stop;
+    handle.ondblclick = () => { set(side, defaults[side]); save(); };
+    handle.onkeydown = event => {
+      if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
+      event.preventDefault(); const range = bounds(side);
+      const value = event.key === 'Home' ? range.min : event.key === 'End' ? range.max :
+        Number(handle.getAttribute('aria-valuenow')) + (event.key === 'ArrowRight' ? 16 : -16)*(side === 'left' ? 1 : -1);
+      set(side,value); save();
+    };
+  }
+  new MutationObserver(render).observe(workspace,{attributes:true,attributeFilter:['class']});
+  window.addEventListener('resize',render); window.addEventListener('blur',() => {
+    for (const handle of Object.values(handles)) handle.onpointercancel();
+  });
+  render();
+})();
