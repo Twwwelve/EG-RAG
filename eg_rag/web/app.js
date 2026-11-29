@@ -1,0 +1,861 @@
+/* Local chat workspace. All model and document text is rendered through DOM nodes. */
+const $ = (selector) => document.querySelector(selector);
+const EFFORTS = ['low', 'high', 'max'];
+const EFFORT_LABELS = ['Low', 'High', 'Max'];
+const state = {
+  workspaceId: null,
+  workspaces: [],
+  projectDirectory: null,
+  sessionId: null,
+  sessions: [],
+  messages: [],
+  evidence: [],
+  settings: {},
+  pending: false,
+  jobs: new Map(),
+  polling: new Set(),
+  tasks: [],
+  artifact: null,
+};
+
+async function api(path, body, workspaceId = state.workspaceId) {
+  const address = new URL(path, location.origin);
+  if (workspaceId) address.searchParams.set('workspace_id', workspaceId);
+  const response = await fetch(address, body === undefined ? {} : {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || '请求未完成，请稍后重试。');
+  return data;
+}
+
+function jobKey(sessionId, workspaceId = state.workspaceId) {
+  return `${workspaceId}/${sessionId}`;
+}
+
+function sessionStorageKey() {
+  return `eg-rag-session:${state.workspaceId}`;
+}
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function toast(message) {
+  $('#toast').textContent = message;
+  $('#toast').classList.remove('hidden');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => $('#toast').classList.add('hidden'), 4000);
+}
+
+function showError(message) {
+  $('#chat-error').textContent = message || '';
+  $('#chat-error').classList.toggle('hidden', !message);
+}
+
+function safeLink(address) {
+  try {
+    const url = new URL(address);
+    return ['https:', 'http:'].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function expandedEvidence(items = []) {
+  const entries = new Map(items.map((item) => [item.id, item]));
+  for (const item of items) {
+    for (const source of item.source_context || []) {
+      if (source.id && source.text && !entries.has(source.id)) {
+        entries.set(source.id, {
+          ...item,
+          ...source,
+          heading: '来源与核对状态',
+          source_context: [],
+        });
+      }
+    }
+  }
+  return [...entries.values()];
+}
+
+function referencesForMessage(message) {
+  const available = expandedEvidence(message.evidence || []);
+  const cited = new Set([...message.content.matchAll(/\[([a-f0-9]{24})\]/g)].map((match) => match[1]));
+  const references = available.filter((item) => cited.has(item.id));
+  return references.length ? references : available;
+}
+
+function inline(parent, text, evidence = []) {
+  const pattern = /(\[[a-f0-9]{24}\])|\[([^\]]+)\]\(([^\s)]+)\)|\*\*([^*]+)\*\*|`([^`]+)`/g;
+  let cursor = 0;
+  for (const match of text.matchAll(pattern)) {
+    parent.append(document.createTextNode(text.slice(cursor, match.index)));
+    if (match[1]) {
+      const id = match[1].slice(1, -1);
+      const number = evidence.findIndex((item) => item.id === id);
+      if (number >= 0) {
+        const button = element('button', 'citation', String(number + 1));
+        button.title = `查看引用 ${number + 1}`;
+        button.setAttribute('aria-label', button.title);
+        button.onclick = () => showReferences(evidence, id);
+        parent.append(button);
+      } else {
+        parent.append(document.createTextNode(match[1]));
+      }
+    } else if (match[2]) {
+      const address = safeLink(match[3]);
+      const link = element(address ? 'a' : 'span', '', match[2]);
+      if (address) {
+        link.href = address;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+      }
+      parent.append(link);
+    } else if (match[4]) {
+      parent.append(element('strong', '', match[4]));
+    } else {
+      parent.append(element('code', '', match[5]));
+    }
+    cursor = match.index + match[0].length;
+  }
+  parent.append(document.createTextNode(text.slice(cursor)));
+}
+
+function markdown(text, evidence = []) {
+  const root = element('div', 'markdown');
+  const lines = text.split('\n');
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (!line.trim()) { index += 1; continue; }
+    if (line.startsWith('```')) {
+      const code = [];
+      index += 1;
+      while (index < lines.length && !lines[index].startsWith('```')) code.push(lines[index++]);
+      const pre = element('pre');
+      pre.append(element('code', '', code.join('\n')));
+      root.append(pre);
+      index += 1;
+      continue;
+    }
+    if (line.trim().startsWith('|') && index + 1 < lines.length && /^\s*\|?[\s:|-]+\|\s*$/.test(lines[index + 1])) {
+      const table = element('table');
+      const cells = (value) => value.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim());
+      const header = element('tr');
+      for (const value of cells(line)) { const cell = element('th'); inline(cell, value, evidence); header.append(cell); }
+      const head = element('thead'); head.append(header); table.append(head);
+      const body = element('tbody');
+      index += 2;
+      while (index < lines.length && lines[index].trim().startsWith('|')) {
+        const row = element('tr');
+        for (const value of cells(lines[index++])) { const cell = element('td'); inline(cell, value, evidence); row.append(cell); }
+        body.append(row);
+      }
+      table.append(body);
+      const wrapper = element('div', 'table-wrap'); wrapper.append(table); root.append(wrapper);
+      continue;
+    }
+    const heading = line.match(/^(#{1,4})\s+(.*)/);
+    if (heading) {
+      const node = element(`h${heading[1].length}`); inline(node, heading[2], evidence); root.append(node); index += 1; continue;
+    }
+    const list = line.match(/^\s*(?:[-*]|\d+[.)])\s+(.*)/);
+    if (list) {
+      const node = element(/^\s*\d/.test(line) ? 'ol' : 'ul');
+      while (index < lines.length) {
+        const item = lines[index].match(/^\s*(?:[-*]|\d+[.)])\s+(.*)/);
+        if (!item) break;
+        const entry = element('li'); inline(entry, item[1], evidence); node.append(entry); index += 1;
+      }
+      root.append(node); continue;
+    }
+    const paragraph = element(line.startsWith('>') ? 'blockquote' : 'p');
+    inline(paragraph, line.replace(/^>\s?/, ''), evidence); root.append(paragraph); index += 1;
+  }
+  return root;
+}
+
+function showReferences(evidence, selectedId = null) {
+  setPanelMode('references');
+  state.evidence = evidence;
+  $('.workspace').classList.remove('references-hidden');
+  $('#panel-title').textContent = '引用资料';
+  $('#reference-count').textContent = `${evidence.length} 个资料片段`;
+  const list = $('#reference-list');
+  list.replaceChildren();
+  if (!evidence.length) {
+    const empty = element('div', 'empty-references');
+    empty.append(element('span', 'empty-book', '▤'), element('p', '', '回答使用的资料会出现在这里'), element('span', '', '也可以直接搜索器件型号或参数'));
+    list.append(empty);
+    return;
+  }
+  evidence.forEach((item, index) => {
+    const card = element('article', `reference-card${item.id === selectedId ? ' selected expanded' : ''}`);
+    const top = element('div', 'reference-card-top');
+    top.append(element('span', 'reference-number', String(index + 1)), element('h3', '', item.heading || item.title || '资料片段'));
+    const location = item.page ? `PDF 第 ${item.page} 页` : `第 ${item.line || 1} 行`;
+    const path = item.path || item.url || '';
+    card.append(top, element('div', 'reference-location', `${path} · ${location}`), element('p', 'reference-excerpt', item.text || ''));
+    const actions = element('div', 'reference-actions');
+    const expand = element('button', '', '展开片段');
+    expand.onclick = () => { card.classList.toggle('expanded'); expand.textContent = card.classList.contains('expanded') ? '收起片段' : '展开片段'; };
+    actions.append(expand);
+    const external = safeLink(item.url || item.source_url || '');
+    if (external) {
+      const link = element('a', '', '打开来源 ↗'); link.href = external; link.target = '_blank'; link.rel = 'noopener noreferrer'; actions.append(link);
+    } else if (item.path && !item.path.startsWith('remote:')) {
+      const original = element('button', '', '查看原文 ↗'); original.onclick = () => openOriginal(item); actions.append(original);
+    }
+    card.append(actions);
+    if (item.fetched_at) card.append(element('div', 'reference-location', `抓取于 ${new Date(item.fetched_at).toLocaleDateString()}`));
+    if (item.warnings?.length) card.append(element('div', 'reference-warning', item.warnings.join('；')));
+    const context = (item.source_context || []).filter((entry) => entry.text).map((entry) => entry.text).join('\n');
+    if (context) {
+      const details = element('details', 'source-context');
+      details.append(element('summary', '', '来源与核对状态'), element('div', '', context));
+      card.append(details);
+    }
+    list.append(card);
+    if (item.id === selectedId) setTimeout(() => card.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 20);
+  });
+}
+
+async function openOriginal(item) {
+  const address = '/api/document?path=' + encodeURIComponent(item.path) + '&workspace_id=' + encodeURIComponent(state.workspaceId);
+  if (item.path.toLowerCase().endsWith('.pdf')) { window.open(address, '_blank', 'noopener'); return; }
+  try {
+    const result = await api(address);
+    $('#source-kind').textContent = '知识库原文';
+    $('#source-title').textContent = result.path;
+    $('#source-content').replaceChildren(markdown(result.content));
+    $('#source-dialog').showModal();
+  } catch (error) { toast(error.message); }
+}
+
+function setPanelMode(mode) {
+  const files = mode === 'files';
+  $('.workspace').classList.toggle('file-preview-open', files);
+  $('#reference-body').classList.toggle('hidden', files);
+  $('#artifact-browser').classList.toggle('hidden', !files);
+  $('#panel-references-tab').setAttribute('aria-pressed', String(!files));
+  $('#panel-files-tab').setAttribute('aria-pressed', String(files));
+  $('#panel-title').textContent = files ? '文件预览' : '引用资料';
+  $('.workspace').classList.remove('references-hidden');
+}
+
+function openArtifactShell(design, key) {
+  setPanelMode('files');
+  state.artifact = {design, key};
+  $('#artifact-title').textContent = design.title;
+  $('#artifact-content').replaceChildren(element('p', 'task-muted', '正在读取文件…'));
+  const files = $('#artifact-files'); files.replaceChildren();
+  for (const file of design.files || []) {
+    const button = element('button', '', file.label);
+    button.setAttribute('aria-pressed', String(file.key === key));
+    button.onclick = () => openDesignFile(design, file.key);
+    files.append(button);
+  }
+  const toolbar = $('#artifact-toolbar'); toolbar.replaceChildren();
+  const download = element('a', '', '下载文件'); download.href = designAddress(design, key, true);
+  download.target = '_blank'; download.rel = 'noopener'; toolbar.append(download);
+}
+
+async function openDesignFile(design, key, mode = 'preview') {
+  const reports = new Set(['erc','comparison','requirements','repairs','firmware','drc','pcb_validation','pcb_parity','validation']);
+  if (reports.has(key)) return showDesignReport(design, key, design.files.find(f => f.key === key)?.label || key);
+  openArtifactShell(design, key);
+  const request = state.artifact, content = $('#artifact-content'), toolbar = $('#artifact-toolbar');
+  const keys = new Set(design.files.map(f => f.key));
+  let imageKey = ['schematic','pdf'].includes(key) ? 'preview' : key === 'pcb' ? 'pcb_top' : key;
+  if (['schematic','pcb','preview','pcb_top','pcb_bottom'].includes(key)) {
+    for (const [view, label] of [['preview','预览'],['source','源码']]) {
+      const button = element('button', '', label); button.setAttribute('aria-pressed', String(mode === view));
+      button.onclick = () => openDesignFile(design, key, view); toolbar.prepend(button);
+    }
+  }
+  try {
+    if (mode === 'preview' && keys.has(imageKey) && ['preview','pcb_top','pcb_bottom'].includes(imageKey)) {
+      content.replaceChildren();
+      const canvas = element('div', 'artifact-canvas'), image = element('img');
+      image.src = designAddress(design, imageKey); image.alt = design.title;
+      image.onerror = () => { if (state.artifact === request) content.replaceChildren(element('p', 'reference-warning', '预览读取失败，请检查文件是否已改变。')); };
+      canvas.append(image); content.append(canvas);
+      const zoomLabel = element('label', 'artifact-zoom', '缩放');
+      const zoom = element('input'); zoom.type = 'range'; zoom.min = '50'; zoom.max = '300'; zoom.step = '25'; zoom.value = '100'; zoom.setAttribute('aria-label','文件预览缩放');
+      const output = element('output', '', '100%');
+      zoom.oninput = () => { image.style.width = zoom.value + '%'; output.textContent = zoom.value + '%'; };
+      zoomLabel.append(zoom, output); toolbar.append(zoomLabel);
+      const fit = element('button', '', '适应宽度'); fit.onclick = () => { zoom.value = '100'; zoom.oninput(); canvas.scrollTo(0,0); }; toolbar.append(fit);
+    } else if (key === 'pdf') {
+      const frame = element('iframe'); frame.title = design.title + ' · PDF'; frame.src = designAddress(design, key);
+      content.replaceChildren(frame);
+    } else if (key === 'bundle') {
+      const address = new URL(designAddress(design, key)); address.searchParams.set('inspect','1');
+      const result = await api(address.href);
+      if (request !== state.artifact) return;
+      content.replaceChildren(element('p', 'task-muted', 'KiCad 项目内容'));
+      const list = element('ul', 'artifact-archive');
+      for (const file of result.files) list.append(element('li', '', `${file.path} · ${(file.bytes / 1024).toFixed(1)} KB`));
+      content.append(list);
+    } else {
+      const sourceAddress = new URL(designAddress(design, key)); sourceAddress.searchParams.delete('fit'); sourceAddress.searchParams.delete('readable');
+      const response = await fetch(sourceAddress);
+      if (!response.ok) { const error = await response.json(); throw new Error(error.error); }
+      const source = await response.text(); if (request !== state.artifact) return;
+      const pre = element('pre'), code = element('code', '', source); pre.append(code); content.replaceChildren(pre);
+    }
+  } catch (error) { if (request === state.artifact) content.replaceChildren(element('p','reference-warning',error.message)); }
+}
+
+function designAddress(design, key, download = false) {
+  const address = new URL(`/api/designs/${encodeURIComponent(design.design_id)}/files/${encodeURIComponent(key)}`, location.origin);
+  address.searchParams.set('workspace_id', state.workspaceId);
+  if (download) address.searchParams.set('download', '1');
+  if (key === 'preview' && !download) address.searchParams.set('fit', '1');
+  if (['pcb_top', 'pcb_bottom'].includes(key) && !download) address.searchParams.set('readable', '1');
+  return address.href;
+}
+
+async function showDesignReport(design, key, title) {
+  try {
+    openArtifactShell(design, key);
+    const request = state.artifact;
+    const report = await api(designAddress(design, key));
+    if (request !== state.artifact) return;
+    const content = $('#artifact-content'); content.replaceChildren();
+    if (key === 'comparison' || key === 'pcb_parity') {
+      content.append(element('p', '', key === 'pcb_parity' ? (report.passed ? '实际 PCB 焊盘网络与原理图网表一致。' : 'PCB 焊盘网络与原理图网表不一致。') : (report.passed ? '网表与本次设计连接表一致。' : '网表与本次设计连接表不一致。')));
+      for (const finding of report.findings || []) content.append(element('p', 'reference-warning', `${finding.rule} · ${finding.net || finding.ref || ''} ${JSON.stringify(finding)}`));
+    } else if (key === 'erc') {
+      const violations = (report.sheets || []).flatMap(sheet => sheet.violations || []);
+      content.append(element('p', '', `ERC：${violations.filter(v => v.severity === 'error').length} 个错误，${violations.filter(v => v.severity === 'warning').length} 个警告`));
+      for (const finding of violations) content.append(element('p', 'reference-warning', `${finding.severity} · ${finding.description}`));
+    } else if (key === 'requirements') {
+      content.append(element('p', '', report.passed ? '需求连接与上拉电气约束通过。' : '需求核验未通过。'));
+      const c = report.calculations || {};
+      if (c.rise_time_worst_ns != null) content.append(element('p', '', `最坏上升时间 ${c.rise_time_worst_ns.toFixed(1)} ns / 限值 ${c.rise_limit_ns} ns；最坏灌电流 ${c.sink_current_worst_ma.toFixed(2)} mA / 限值 ${c.sink_limit_ma} mA。`));
+    } else if (key === 'repairs') {
+      content.append(element('p', '', `执行 ${report.repairs_applied} 次修复；${report.requirements_unchanged ? '原始需求保持不变' : '需求状态异常'}。`));
+      for (const attempt of report.attempts || []) content.append(element('p', '', `第 ${attempt.attempt + 1} 轮：${attempt.passed ? '通过' : '未通过'}${attempt.stop_reason ? ' · ' + attempt.stop_reason : ''}`));
+    } else if (key === 'firmware') {
+      content.append(element('p', '', '这是需由主机执行的初始化配置；尚未烧录或在实物验证。'));
+    } else if (key === 'drc') {
+      const violations = report.violations || [];
+      content.append(element('p', '', `DRC：${violations.filter(v => v.severity === 'error').length} 错误，${violations.filter(v => v.severity === 'warning').length} 警告；${(report.unconnected_items || []).length} 个未连接项；${(report.schematic_parity || []).length} 个原理图一致性问题。`));
+      if (report.ignored_checks?.length) content.append(element('p', 'reference-warning', `另有 ${report.ignored_checks.length} 项检查未启用，未作通过判定：${report.ignored_checks.map(item => item.key).join('、')}。`));
+      for (const finding of [...violations, ...(report.unconnected_items || []), ...(report.schematic_parity || [])]) content.append(element('p', 'reference-warning', finding.description));
+    } else if (key === 'pcb_validation') {
+      content.append(element('p', '', report.passed ? '布局、布线、焊盘网络和 KiCad DRC 均通过。' : 'PCB 核验未通过。'));
+      if (report.board) content.append(element('p', '', `${report.board.width_mm} × ${report.board.height_mm} mm，${report.board.layers} 层；${report.tracks} 段走线、${report.vias} 个过孔；去耦电源焊盘距离 ${report.bypass_pad_distance_mm.toFixed(2)} mm。`));
+      if (report.stage_error) content.append(element('p', 'reference-warning', report.stage_error));
+    }
+    const details = element('details'); details.append(element('summary', '', '原始报告'));
+    const pre = element('pre'); pre.append(element('code', '', JSON.stringify(report, null, 2))); details.append(pre); content.append(details);
+    $('#artifact-toolbar').prepend(element('strong', '', title));
+  } catch (error) { toast(error.message); }
+}
+
+function designCard(design) {
+  const card = element('section', 'design-card');
+  const top = element('div', 'design-card-heading');
+  const isBoard = design.kind === 'tmp117_pcb';
+  top.append(element('strong', '', design.title), element('span', `design-status ${design.status === 'verified' ? 'verified' : 'failed'}`, design.status === 'verified' ? (isBoard ? 'PCB 通过' : '核验通过') : '未通过'));
+  card.append(top);
+  const checks = design.checks || {};
+  const metrics = element('div', 'design-checks');
+  metrics.append(element('span', '', `网表 · ${checks.netlist_passed === true ? '一致' : checks.netlist_passed === false ? '不一致' : '未完成'}`),
+    element('span', '', checks.erc_exit_code == null ? 'ERC · 未完成' : `ERC · ${checks.erc_errors ?? 0} 错误 / ${checks.erc_warnings ?? 0} 警告`));
+  card.append(metrics);
+  if (isBoard) {
+    const pcb = design.pcb || {};
+    card.append(element('p', 'design-board-checks', pcb.drc_exit_code == null ? 'DRC · 未完成' : `DRC · ${pcb.drc_errors} 错误 / ${pcb.drc_warnings} 警告 · 未连接 ${pcb.unconnected_count}`));
+    if (pcb.board) card.append(element('p', 'design-parameters', `${pcb.board.width_mm} × ${pcb.board.height_mm} mm · ${pcb.board.layers} 层 · ${pcb.tracks} 段走线 / ${pcb.vias} 过孔`));
+  }
+  if (design.requirements) {
+    const r = design.requirements;
+    card.append(element('p', 'design-parameters', `0x${r.address.slice(2).toUpperCase()} · ALERT ${r.alert_mode} · 上拉 ${r.pullup_ohms} Ω${checks.repairs_applied ? ` · 已修复 ${checks.repairs_applied} 次` : ''}`));
+  }
+  if (design.error) card.append(element('p', 'reference-warning', design.error));
+  const keys = new Set((design.files || []).map(file => file.key));
+  if (keys.has('preview') || keys.has('pcb_top')) {
+    let current = keys.has('pcb_top') ? 'pcb_top' : 'preview';
+    const viewer = element('div', 'design-viewer'); const tabs = element('div', 'design-view-tabs');
+    const choices = [['pcb_top', 'PCB 顶面'], ['pcb_bottom', 'PCB 底面'], ['preview', '原理图']].filter(([key]) => keys.has(key));
+    const link = element('button', 'design-preview'); link.type = 'button';
+    const preview = element('img'); preview.loading = 'lazy'; link.append(preview);
+    function select(key) {
+      current = key; preview.src = designAddress(design, key); preview.alt = `${design.title} · ${choices.find(c => c[0] === key)[1]}`;
+      link.title = key === 'preview' ? '放大原理图' : '放大电路板'; link.setAttribute('aria-label', link.title);
+      for (const button of tabs.children) button.setAttribute('aria-pressed', String(button.dataset.key === key));
+    }
+    if (choices.length > 1) {
+      for (const [key, label] of choices) {
+        const button = element('button', '', label); button.type = 'button'; button.dataset.key = key; button.onclick = () => select(key); tabs.append(button);
+      }
+      viewer.append(tabs);
+    }
+    link.onclick = () => openDesignFile(design, current);
+    select(current); viewer.append(link); card.append(viewer);
+  }
+  const actions = element('div', 'design-actions');
+  for (const [key, label, download] of [['preview', '右侧预览', false], ['pdf', '查看图纸', false], ['bundle', '下载 KiCad 项目', true], ['pcb', '电路板文件', false], ['schematic', '原理图文件', false], ['netlist', '网表 XML', false]]) {
+    if (!keys.has(key)) continue;
+    const link = element('a', '', label); link.href = designAddress(design, key, download); link.target = '_blank'; link.rel = 'noopener';
+    if (!download) link.onclick = (event) => { event.preventDefault(); openDesignFile(design, key); };
+    actions.append(link);
+  }
+  for (const [key, label] of [['pcb_validation', 'PCB 核验'], ['drc', 'DRC 报告'], ['pcb_parity', '焊盘核验'], ['requirements', '需求核验'], ['comparison', '网表核验'], ['erc', 'ERC 报告'], ['repairs', '修复记录'], ['firmware', '初始化配置']]) {
+    if (!keys.has(key)) continue;
+    const button = element('button', '', label); button.onclick = () => showDesignReport(design, key, label); actions.append(button);
+  }
+  card.append(actions);
+  const conditions = element('details', 'design-conditions'); conditions.append(element('summary', '', '方案条件与验证范围'));
+  for (const assumption of design.assumptions || []) conditions.append(element('p', '', assumption));
+  conditions.append(element('p', '', `未验证：${(design.not_validated || []).join('、')}`)); card.append(conditions);
+  return card;
+}
+
+function renderMessages(scroll = true) {
+  $('#welcome').classList.toggle('hidden', state.messages.length > 0);
+  const container = $('#messages'); container.replaceChildren();
+  for (const message of state.messages) {
+    const row = element('article', `message ${message.role}`);
+    if (message.role === 'user') {
+      const task = state.tasks.find(t => t.session_id === state.sessionId);
+      const iteration = task && message.content.match(new RegExp('\\[task:' + task.task_id + ':iteration:(\\d+)\\]'));
+      row.append(element('div', 'user-bubble', iteration ? `第 ${iteration[1]} 轮 · ${task.goal}` : message.content));
+    } else {
+      const references = referencesForMessage(message);
+      const heading = element('div', 'assistant-heading');
+      heading.append(element('span', 'assistant-mark', '✦'), element('span', '', 'EG-RAG'));
+      row.append(heading, markdown(message.content, references));
+      for (const design of message.designs || []) row.append(designCard(design));
+      const footer = element('div', 'message-footer');
+      const copy = element('button', '', '复制');
+      copy.onclick = async () => {
+        try { await navigator.clipboard.writeText(message.content); toast('已复制回答'); }
+        catch { toast('浏览器未允许复制，请选择文字后复制。'); }
+      };
+      footer.append(copy);
+      const usages = (message.usage || []).map((m) => m.usage).filter((u) => u?.total_tokens != null);
+      if (usages.length) {
+        const total = usages.reduce((sum, u) => sum + u.total_tokens, 0);
+        footer.append(element('span', 'turn-usage', `${total.toLocaleString()} tokens${usages.length < message.usage.length ? ' · 部分用量' : ''}`));
+      }
+      if (references.length) {
+        const sourceButton = element('button', 'source-chip', `▤ ${references.length} 处资料`);
+        sourceButton.onclick = () => showReferences(references);
+        footer.append(sourceButton);
+      }
+      row.append(footer);
+    }
+    container.append(row);
+  }
+  if (scroll) $('#conversation-scroll').scrollTop = $('#conversation-scroll').scrollHeight;
+}
+
+function renderSessions() {
+  const filter = $('#session-filter').value.toLowerCase();
+  const list = $('#sessions'); list.replaceChildren();
+  const sessions = state.sessions.filter((session) => session.title.toLowerCase().includes(filter));
+  $('#session-count').textContent = state.sessions.length || '';
+  for (const session of sessions) {
+    const button = element('button', `session-button${state.sessionId === session.session_id ? ' active' : ''}`, session.title);
+    button.title = session.title;
+    button.onclick = () => selectSession(session.session_id, session.title);
+    list.append(button);
+  }
+  if (!sessions.length) list.append(element('p', 'session-empty', filter ? '没有匹配的会话' : '你的会话会保存在这里'));
+}
+
+function updateComposer() {
+  const busy = state.jobs.has(jobKey(state.sessionId));
+  const taskLocked = state.tasks.some(task => task.session_id === state.sessionId && !['completed', 'cancelled'].includes(task.status));
+  $('#send-button').disabled = !state.workspaceId || busy || state.pending || taskLocked || !$('#question').value.trim();
+  $('#question').disabled = taskLocked;
+  $('#question').placeholder = taskLocked ? '通过任务进度补充反馈，或暂停 / 继续任务…' : '向 Agent 提问，或描述你的电路需求…';
+  $('#working').classList.toggle('hidden', !busy);
+  $('#pending-notice').classList.toggle('hidden', !state.pending || busy || taskLocked);
+  if (window.taskUI) window.taskUI.renderProgress();
+}
+
+async function selectSession(id, title, keepPreview = false) {
+  const workspaceId = state.workspaceId;
+  state.sessionId = id;
+  localStorage.setItem(sessionStorageKey(), id);
+  if (workspaceId === 'default') localStorage.removeItem('eg-rag-session');
+  $('#conversation-title').textContent = title || state.sessions.find((session) => session.session_id === id)?.title || '会话';
+  setSidebar(false);
+  showError(''); renderSessions();
+  try {
+    const history = await api('/api/sessions/' + encodeURIComponent(id));
+    if (state.sessionId !== id || state.workspaceId !== workspaceId) return;
+    state.messages = history.messages;
+    state.pending = history.status === 'pending';
+    renderMessages(!keepPreview);
+    const latest = [...state.messages].reverse().find((message) => message.evidence?.length);
+    if (!keepPreview) {
+      state.artifact = null;
+      showReferences(latest ? referencesForMessage(latest) : []);
+      if (innerWidth < 1190) $('.workspace').classList.add('references-hidden');
+    }
+    updateComposer();
+  } catch (error) { if (state.sessionId === id && state.workspaceId === workspaceId) showError(error.message); }
+}
+
+function newChat() {
+  state.artifact = null;
+  state.sessionId = null;
+  state.messages = [];
+  state.pending = false;
+  localStorage.removeItem(sessionStorageKey());
+  if (state.workspaceId === 'default') localStorage.removeItem('eg-rag-session');
+  $('#conversation-title').textContent = '新会话';
+  $('#question').value = '';
+  setSidebar(false);
+  showError(''); renderSessions(); renderMessages(); showReferences([]); updateComposer();
+  if (innerWidth < 1190) $('.workspace').classList.add('references-hidden');
+  $('#question').focus();
+}
+
+function applyBootstrap(data) {
+  state.workspaceId = data.workspace.id;
+  state.workspaces = data.workspaces;
+  state.projectDirectory = data.workspace.directory;
+  $('#project-folder').textContent = data.workspace.directory || '';
+  $('#project-folder').classList.toggle('hidden', !data.workspace.directory);
+  $('#vault-path').textContent = data.knowledge.vault;
+  $('.workspace-name').textContent = data.workspace.name;
+  document.title = `${data.workspace.name} · EG-RAG`;
+  state.sessions = data.sessions;
+  state.settings = data.settings;
+  state.tasks = data.tasks || [];
+  if (window.taskUI) window.taskUI.sync();
+  $('#document-count').textContent = data.knowledge.documents;
+  $('#knowledge-summary').textContent = `${data.knowledge.documents} 份资料 · ${data.knowledge.chunks} 个片段`;
+  $('#connection-dot').classList.toggle('configured', data.settings.has_api_key);
+  $('#connection-label').textContent = data.settings.has_api_key ? 'API 已配置' : '等待配置 API';
+  $('#model-label').textContent = data.settings.effective_model || 'DeepSeek';
+  updateEffortControls(data.settings.reasoning_effort);
+  renderSessions();
+  for (const job of data.active_jobs) {
+    state.jobs.set(jobKey(job.session_id, job.workspace_id), job.job_id);
+    poll(job.session_id, job.job_id, job.workspace_id);
+  }
+}
+
+async function refresh(workspaceId = state.workspaceId) {
+  const data = await api('/api/bootstrap', undefined, workspaceId);
+  if (workspaceId && state.workspaceId && workspaceId !== state.workspaceId) return;
+  applyBootstrap(data);
+}
+
+async function restoreWorkspaceConversation() {
+  let previous = localStorage.getItem(sessionStorageKey());
+  if (!previous && state.workspaceId === 'default') previous = localStorage.getItem('eg-rag-session');
+  if (previous && state.sessions.some((session) => session.session_id === previous)) {
+    await selectSession(previous);
+  } else {
+    newChat();
+  }
+}
+
+async function activateWorkspace(data) {
+  state.sessionId = null;
+  state.messages = [];
+  state.pending = false;
+  $('#source-dialog').close();
+  $('#knowledge-query').value = '';
+  renderMessages();
+  showReferences([]);
+  showError('');
+  applyBootstrap(data);
+  await restoreWorkspaceConversation();
+}
+
+async function sendMessage(event) {
+  event.preventDefault();
+  const question = $('#question').value.trim();
+  if (!state.workspaceId || !question || state.jobs.has(jobKey(state.sessionId)) || state.pending) return;
+  if (!state.sessionId) {
+    state.sessionId = crypto.randomUUID();
+    localStorage.setItem(sessionStorageKey(), state.sessionId);
+    state.sessions.unshift({ session_id: state.sessionId, title: question.slice(0, 80) });
+    $('#conversation-title').textContent = question.slice(0, 80);
+  }
+  const id = state.sessionId;
+  const workspaceId = state.workspaceId;
+  const key = jobKey(id, workspaceId);
+  state.messages.push({ role: 'user', content: question });
+  state.jobs.set(key, 'submitting');
+  $('#question').value = '';
+  $('#question').style.height = '';
+  showError(''); renderMessages(); renderSessions(); updateComposer();
+  try {
+    const job = await api('/api/messages', { session_id: id, question }, workspaceId);
+    state.jobs.set(key, job.job_id);
+    poll(id, job.job_id, workspaceId);
+  } catch (error) {
+    state.jobs.delete(key);
+    if (state.sessionId === id && state.workspaceId === workspaceId) { showError(error.message); updateComposer(); }
+  }
+}
+
+async function poll(id, jobId, workspaceId) {
+  if (state.polling.has(jobId)) return;
+  state.polling.add(jobId);
+  try {
+    while (true) {
+      const job = await api('/api/jobs/' + encodeURIComponent(jobId));
+      if (state.sessionId === id && state.workspaceId === workspaceId) $('#working-label').textContent = job.phase;
+      if (['completed', 'failed'].includes(job.status)) {
+        state.jobs.delete(jobKey(id, workspaceId));
+        if (state.workspaceId !== workspaceId) break;
+        await refresh(workspaceId);
+        if (state.sessionId === id && state.workspaceId === workspaceId) {
+          await selectSession(id);
+          if (job.status === 'failed') showError(job.error);
+          updateComposer();
+        }
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 750));
+    }
+  } catch (error) {
+    state.jobs.delete(jobKey(id, workspaceId));
+    if (state.sessionId === id && state.workspaceId === workspaceId) { showError(error.message); updateComposer(); }
+  } finally { state.polling.delete(jobId); }
+}
+
+function openSettings() {
+  $('#api-base').value = state.settings.api_base || 'https://api.deepseek.com';
+  $('#api-model').value = state.settings.model || '';
+  $('#api-key').value = '';
+  $('#api-key').placeholder = state.settings.has_api_key ? '已配置密钥，留空保留' : '填写 API Key';
+  $('#settings-result').classList.add('hidden');
+  $('#settings-dialog').showModal();
+}
+
+function setEffortRange(control, effort) {
+  const found = EFFORTS.indexOf(effort);
+  const index = found >= 0 ? found : 1;
+  control.value = index;
+  control.style.setProperty('--range-progress', `${index * 50}%`);
+  control.setAttribute('aria-valuetext', EFFORT_LABELS[index]);
+}
+
+function updateEffortControls(effort) {
+  setEffortRange($('#reasoning-range'), effort);
+  const label = EFFORT_LABELS[Number($('#reasoning-range').value)];
+  $('#reasoning-label').textContent = label;
+  $('#reasoning-value').textContent = label;
+}
+
+async function commitEffort(effort) {
+  $('#reasoning-range').disabled = true;
+  $('#reasoning-trigger').disabled = true;
+  updateEffortControls(effort);
+  try {
+    state.settings = await api('/api/settings', { reasoning_effort: effort });
+  } catch (error) {
+    updateEffortControls(state.settings.reasoning_effort);
+    toast(error.message);
+  } finally {
+    $('#reasoning-range').disabled = false;
+    $('#reasoning-trigger').disabled = false;
+  }
+}
+
+async function saveSettings(check = false) {
+  if (!$('#settings-form').reportValidity()) return;
+  const result = $('#settings-result');
+  const save = $('#save-settings');
+
+  save.disabled = true;
+  result.classList.remove('hidden', 'error');
+  result.textContent = check ? '正在保存并连接模型服务…' : '正在保存…';
+  try {
+    state.settings = await api('/api/settings', {
+      api_base: $('#api-base').value.trim(),
+      model: $('#api-model').value.trim(),
+      api_key: $('#api-key').value,
+    });
+    $('#api-key').value = '';
+    $('#api-key').placeholder = '已配置密钥，留空保留';
+    await refresh();
+    if (check) {
+      const response = await api('/api/connection', {});
+      result.textContent = `连接成功 · ${response.elapsed_seconds} 秒`;
+      $('#connection-label').textContent = '连接正常';
+    } else { result.textContent = '设置已保存，下一次请求即生效。'; }
+  } catch (error) { result.classList.add('error'); result.textContent = error.message; }
+  finally { save.disabled = false; }
+}
+
+$('#composer').onsubmit = sendMessage;
+$('#question').oninput = () => {
+  $('#question').style.height = 'auto';
+  $('#question').style.height = Math.min($('#question').scrollHeight, 180) + 'px';
+  updateComposer();
+};
+$('#question').onkeydown = (event) => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); $('#composer').requestSubmit(); }
+};
+$('#new-chat').onclick = newChat;
+$('#session-filter').oninput = renderSessions;
+$('#settings-button').onclick = openSettings;
+$('#close-settings').onclick = () => $('#settings-dialog').close();
+$('#close-source').onclick = () => $('#source-dialog').close();
+$('#settings-form').onsubmit = (event) => { event.preventDefault(); saveSettings(); };
+$('#reasoning-trigger').onclick = () => {
+  const opening = $('#reasoning-popover').classList.contains('hidden');
+  $('#reasoning-popover').classList.toggle('hidden', !opening);
+  $('#reasoning-trigger').setAttribute('aria-expanded', String(opening));
+  if (opening) $('#reasoning-range').focus();
+};
+$('#reasoning-range').oninput = () => {
+  const index = Number($('#reasoning-range').value);
+  setEffortRange($('#reasoning-range'), EFFORTS[index]);
+  $('#reasoning-value').textContent = EFFORT_LABELS[index];
+};
+$('#reasoning-range').onchange = () => commitEffort(EFFORTS[Number($('#reasoning-range').value)]);
+document.querySelectorAll('[data-effort]').forEach((button) => {
+  button.onclick = () => commitEffort(button.dataset.effort);
+});
+document.addEventListener('click', (event) => {
+  if (!event.target.closest('.reasoning-control')) {
+    $('#reasoning-popover').classList.add('hidden');
+    $('#reasoning-trigger').setAttribute('aria-expanded', 'false');
+  }
+});
+$('#project-folder').onclick = async () => {
+  try { await navigator.clipboard.writeText(state.projectDirectory); toast('已复制项目文件夹路径'); }
+  catch { toast('请选中项目文件夹路径后复制。'); }
+};
+$('#close-workspace').onclick = () => $('#workspace-dialog').close();
+$('#projects-button').onclick = () => {
+  const list = $('#project-list'); list.replaceChildren();
+  for (const workspace of state.workspaces) {
+    const button = element('button', 'project-choice', workspace.name);
+    button.type = 'button'; button.setAttribute('aria-pressed', String(workspace.id === state.workspaceId));
+    button.onclick = async () => {
+      try { await activateWorkspace(await api('/api/workspaces/select', { workspace_id: workspace.id })); $('#workspace-dialog').close(); }
+      catch (error) { toast(error.message); }
+    };
+    list.append(button);
+  }
+  $('#workspace-result').classList.add('hidden');
+  $('#workspace-dialog').showModal();
+};
+$('#workspace-form').onsubmit = async (event) => {
+  event.preventDefault();
+  const button = $('#save-workspace');
+  button.disabled = true;
+  try {
+    const data = await api('/api/workspaces', {
+      name: $('#workspace-name').value.trim(),
+      directory: $('#workspace-path').value.trim(),
+    });
+    await activateWorkspace(data);
+    $('#workspace-dialog').close();
+    toast('项目已创建');
+  } catch (error) {
+    $('#workspace-result').textContent = error.message;
+    $('#workspace-result').classList.remove('hidden');
+  } finally { button.disabled = false; }
+};
+$('#references-toggle').onclick = () => $('.workspace').classList.toggle('references-hidden');
+$('#close-references').onclick = () => $('.workspace').classList.add('references-hidden');
+function setSidebar(open, restoreFocus = false) {
+  $('#sidebar').classList.toggle('open', open);
+  document.body.classList.toggle('sidebar-open', open);
+  $('#menu-button').setAttribute('aria-expanded', String(open));
+  if (open) $('#close-sidebar').focus();
+  else if (restoreFocus) $('#menu-button').focus();
+}
+$('#menu-button').onclick = () => setSidebar(!$('#sidebar').classList.contains('open'));
+$('#sidebar-backdrop').onclick = () => setSidebar(false, true);
+$('#close-sidebar').onclick = () => setSidebar(false, true);
+window.matchMedia('(max-width:760px)').addEventListener('change', () => setSidebar(false));
+$('#library-button').onclick = async () => {
+  setSidebar(false);
+  try { await api('/api/obsidian/open', {}); toast('已请求在 Obsidian 打开知识库'); }
+  catch (error) {
+    $('.workspace').classList.remove('references-hidden');
+    toast(error.message);
+  }
+};
+$('#copy-vault-path').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($('#vault-path').textContent);
+    toast('已复制 Obsidian 文件夹路径');
+  } catch {
+    toast('请选中文件夹路径后复制。');
+  }
+};
+$('#knowledge-search').onsubmit = async (event) => {
+  event.preventDefault();
+  const query = $('#knowledge-query').value.trim();
+  if (!query) return;
+  try { showReferences(expandedEvidence(await api('/api/search?q=' + encodeURIComponent(query)))); $('#panel-title').textContent = '知识库检索'; }
+  catch (error) { toast(error.message); }
+};
+$('#reindex-button').onclick = async () => {
+  $('#reindex-button').disabled = true;
+  try { const result = await api('/api/index', {}); await refresh(); toast(`已同步 ${result.documents} 份资料`); }
+  catch (error) { toast(error.message); }
+  finally { $('#reindex-button').disabled = false; }
+};
+$('#resume-button').onclick = async () => {
+  const id = state.sessionId;
+  const workspaceId = state.workspaceId;
+  if (!id || state.jobs.has(jobKey(id))) return;
+  try {
+    const job = await api('/api/resume', { session_id: id });
+    state.jobs.set(jobKey(id, workspaceId), job.job_id);
+    updateComposer();
+    showError('');
+    poll(id, job.job_id, workspaceId);
+  }
+  catch (error) { showError(error.message); }
+};
+document.querySelectorAll('[data-prompt]').forEach((button) => {
+  button.onclick = () => { $('#question').value = button.dataset.prompt; $('#question').focus(); updateComposer(); };
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Tab' && $('#sidebar').classList.contains('open')) {
+    const items = [...$('#sidebar').querySelectorAll('button, a, input')].filter(node => !node.disabled && node.getClientRects().length);
+    const first = items[0], last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  }
+  if (event.key === 'Escape') {
+    if ($('#sidebar').classList.contains('open')) setSidebar(false, true);
+    $('#reasoning-popover').classList.add('hidden');
+    $('#reasoning-trigger').setAttribute('aria-expanded', 'false');
+    if (!document.querySelector('dialog[open]')) $('.workspace').classList.add('references-hidden');
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); newChat(); }
+});
+
+(async () => {
+  if (innerWidth < 1190) $('.workspace').classList.add('references-hidden');
+  try {
+    await refresh();
+    await restoreWorkspaceConversation();
+    updateComposer();
+  } catch (error) { showError(error.message); }
+})();
+
+$('#panel-references-tab').onclick = () => showReferences(state.evidence);
+$('#panel-files-tab').onclick = () => {
+  const design = state.artifact?.design || [...state.messages].reverse().flatMap(message => [...(message.designs || [])].reverse())[0];
+  if (design) openDesignFile(design, state.artifact?.key || (design.kind === 'tmp117_pcb' ? 'pcb_top' : 'preview'));
+  else { setPanelMode('files'); $('#artifact-title').textContent = '生成文件'; $('#artifact-files').replaceChildren(); $('#artifact-toolbar').replaceChildren(); $('#artifact-content').replaceChildren(element('p','task-muted','本会话尚未生成文件')); }
+};

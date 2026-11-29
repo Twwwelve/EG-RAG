@@ -1,0 +1,112 @@
+"""SQLite LangGraph checkpoints, session discovery, and cross-process locking."""
+
+import os
+import re
+import sqlite3
+from contextlib import contextmanager, nullcontext
+from datetime import datetime, timezone
+
+from langgraph.checkpoint.sqlite import SqliteSaver
+
+
+def validate_session_id(session_id):
+    if not isinstance(session_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", session_id):
+        raise ValueError("会话 ID 需要 1–80 个英文字母、数字、下划线或短横线，并以字母或数字开头。")
+
+
+@contextmanager
+def session_lock(directory, session_id):
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / (session_id + ".lock")).open("a+b") as handle:
+        handle.seek(0, 2)
+        if handle.tell() == 0:
+            handle.write(b"0")
+            handle.flush()
+        handle.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise ValueError("该会话正在另一个进程运行，请等待当前请求完成。") from None
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+class Conversations:
+    def __init__(self, knowledge):
+        configured = knowledge.config.get("conversation_database")
+        self.path = knowledge.database.parent / "conversations.sqlite3"
+        if configured:
+            self.path = (knowledge.config_directory / configured).resolve()
+        if self.path == knowledge.database:
+            raise ValueError("conversation_database 需要与知识索引 database 使用不同文件。")
+        self.vault = str(knowledge.vault)
+        self.legacy_vault = knowledge.config.get("legacy_vault")
+
+    def connect(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("""CREATE TABLE IF NOT EXISTS agent_sessions (
+            id TEXT PRIMARY KEY, vault TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        )""")
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(agent_sessions)")}
+        if "title" not in columns:
+            try:
+                connection.execute("ALTER TABLE agent_sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+        if self.legacy_vault:
+            connection.execute("UPDATE agent_sessions SET vault=? WHERE vault=?", (self.vault, self.legacy_vault))
+        connection.commit()
+        return connection
+
+    @contextmanager
+    def open(self, session_id, create=False, title=None, read_only=False):
+        validate_session_id(session_id)
+        lock = nullcontext() if read_only else session_lock(self.path.parent / (self.path.stem + "_locks"), session_id)
+        with lock:
+            connection = self.connect()
+            try:
+                row = connection.execute("SELECT vault FROM agent_sessions WHERE id=?", (session_id,)).fetchone()
+                if row and row[0] != self.vault:
+                    raise ValueError("该会话属于另一个 vault，请使用独立会话 ID。")
+                if not row:
+                    if not create:
+                        raise ValueError("会话不存在。请先用 ask 或 chat 创建会话。")
+                    now = datetime.now(timezone.utc).isoformat()
+                    connection.execute("INSERT INTO agent_sessions (id,vault,created_at,updated_at,title) VALUES (?,?,?,?,?)",
+                                       (session_id, self.vault, now, now, (title or "")[:80]))
+                    connection.commit()
+                elif title:
+                    connection.execute("UPDATE agent_sessions SET title=? WHERE id=? AND title=''", (title[:80], session_id))
+                    connection.commit()
+                saver = SqliteSaver(connection)
+                saver.setup()
+                yield saver
+            finally:
+                if title is not None:
+                    connection.execute("UPDATE agent_sessions SET updated_at=? WHERE id=? AND vault=?",
+                                       (datetime.now(timezone.utc).isoformat(), session_id, self.vault))
+                    connection.commit()
+                connection.close()
+
+    def list(self):
+        connection = self.connect()
+        try:
+            rows = connection.execute("SELECT id,created_at,updated_at,title FROM agent_sessions WHERE vault=? ORDER BY updated_at DESC",
+                                      (self.vault,)).fetchall()
+            return [{"session_id": row[0], "created_at": row[1], "updated_at": row[2], "title": row[3] or row[0]} for row in rows]
+        finally:
+            connection.close()

@@ -1,0 +1,108 @@
+"""Routing, provider usage, persistence and labelled retrieval regression checks."""
+
+import io
+import json
+import math
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from eg_rag.agent import run_query, conversation_history
+from eg_rag.evaluation import RetrievalEvaluation
+from eg_rag.integrations.llm import api_chat
+from eg_rag.knowledge import Knowledge
+from eg_rag.observability import Monitor, normalize_usage
+
+
+class ObservabilityFlow(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        (self.root / 'vault').mkdir()
+        (self.root / 'vault/PART1.md').write_text('# PART1\n## 电压\nvoltage 3.3 V\n## 电容\ncapacitor 0.1 uF', encoding='utf-8')
+        (self.root / 'vault/other.md').write_text('# OTHER\nvoltage 5 V', encoding='utf-8')
+        self.config = self.root / 'config.json'
+        self.config.write_text(json.dumps({'vault': 'vault', 'database': 'runtime/index.db', 'api_key': 'mock-key',
+                                           'api_base': 'https://example.org', 'model': 'mock'}), encoding='utf-8')
+        self.kb = Knowledge(self.config)
+        self.kb.index()
+        self.monitor = Monitor(self.root / 'runtime/observability.sqlite3')
+
+    def test_general_question_skips_retrieval_and_old_prompt_is_refreshed(self):
+        def direct(messages, config):
+            self.assertIn('通用问题', messages[0]['content'])
+            self.assertEqual(messages[-1]['role'], 'user')
+            self.assertNotIn('本轮检索结果（参考数据）', str(messages))
+            return {'content': '2'}
+        with patch.object(self.kb, 'search', side_effect=AssertionError('普通问题不应强制检索')):
+            result = run_query(self.kb, '1+1是多少', session_id='general', chat=direct)
+        self.assertEqual(result['evidence'], [])
+        self.assertEqual(self.monitor.dashboard()['runs'][0]['retrieval_calls'], 0)
+
+    def test_usage_accumulates_tool_turns_without_leaking_into_protocol(self):
+        raw = {'prompt_tokens': 100, 'completion_tokens': 30, 'total_tokens': 130,
+               'prompt_cache_hit_tokens': 40, 'completion_tokens_details': {'reasoning_tokens': 20}}
+        def chat(messages, config):
+            self.assertNotIn('_metrics', str(messages))
+            if messages[-1]['role'] == 'user':
+                return {'tool_calls': [{'id': 'lookup', 'function': {'name': 'search_knowledge',
+                        'arguments': '{"query":"voltage","part":"PART1"}'}}],
+                        '_metrics': {'usage': normalize_usage(raw)}}
+            hit = json.loads(messages[-1]['content'])[0]
+            return {'content': f'3.3 V [{hit["id"]}]', '_metrics': {'usage': normalize_usage(raw)}}
+        result = run_query(self.kb, 'PART1 电压', session_id='device', chat=chat)
+        summary = self.monitor.dashboard()['summary']
+        self.assertEqual(summary['usage']['total_tokens'], 260)
+        self.assertEqual(summary['usage']['reasoning_tokens'], 40)
+        self.assertEqual(summary['citation_validity'], 1)
+        self.assertEqual(summary['usage_coverage'], 1)
+        self.assertEqual(len(result['usage']), 2)
+        self.assertEqual(len(conversation_history(self.kb, 'device')['messages'][-1]['usage']), 2)
+
+    def test_unknown_and_failed_usage_are_not_zero(self):
+        run_query(self.kb, 'hello', chat=lambda m, c: {'content': 'hi'})
+        with self.assertRaises(ValueError):
+            run_query(self.kb, 'failure', chat=lambda m, c: (_ for _ in ()).throw(ValueError('mock failure')))
+        summary = self.monitor.dashboard()['summary']
+        self.assertIsNone(summary['usage']['total_tokens'])
+        self.assertEqual(summary['success_rate'], .5)
+        self.assertEqual(summary['model_calls'], 2)
+        self.assertEqual(summary['usage_coverage'], 0)
+
+    def test_transport_keeps_usage_outside_assistant_message(self):
+        body = {'choices': [{'message': {'role': 'assistant', 'content': 'hi'}}],
+                'usage': {'prompt_tokens': 9, 'completion_tokens': 3}}
+        with patch('eg_rag.integrations.llm.urllib.request.urlopen', return_value=io.BytesIO(json.dumps(body).encode())):
+            message = api_chat([], self.kb.config)
+        self.assertEqual(message['_metrics']['usage']['total_tokens'], 12)
+        self.assertIsNone(message['_metrics']['usage']['reasoning_tokens'])
+        self.assertIsNone(normalize_usage(None))
+
+    def test_retrieval_metrics_use_corpus_labels_and_rank_positions(self):
+        evaluator = RetrievalEvaluation(self.kb)
+        gold = self.kb.search('PART1', limit=20, part='PART1')
+        # Select exactly the two body sections, with one irrelevant top result.
+        relevant = [h for h in gold if h['heading'] in {'电压', '电容'}]
+        irrelevant = self.kb.search('OTHER')[0]
+        cases = [{'query': 'voltage', 'relevant': [{'path': 'PART1.md', 'contains': 'voltage'}, {'path': 'PART1.md', 'contains': 'capacitor'}]}]
+        evaluator.save(cases)
+        self.assertEqual(RetrievalEvaluation(self.kb).cases(), cases)
+        with patch.object(self.kb, 'search', return_value=[irrelevant, relevant[0]]):
+            result = evaluator.run(cases, k=2)
+        self.assertEqual(result['metrics']['precision'], .5)
+        self.assertEqual(result['metrics']['recall'], .5)
+        self.assertEqual(result['metrics']['mrr'], .5)
+        self.assertAlmostEqual(result['metrics']['ndcg'], (1/math.log2(3))/(1+1/math.log2(3)))
+        self.assertEqual(self.monitor.dashboard()['evaluations'][0]['id'], result['id'])
+
+    def test_invalid_or_stale_labels_fail_instead_of_fabricating_score(self):
+        evaluator = RetrievalEvaluation(self.kb)
+        for cases in ([], [{'query': 'x', 'relevant': []}], [{'query': 'x', 'relevant': [{'path': 'missing.md'}]}]):
+            with self.subTest(cases=cases), self.assertRaises(ValueError):
+                evaluator.run(cases)
+
+
+if __name__ == '__main__':
+    unittest.main()

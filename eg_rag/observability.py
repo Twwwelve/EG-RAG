@@ -1,0 +1,166 @@
+"""Persist reported provider usage and operational metrics, without credentials."""
+
+import json
+import re
+import sqlite3
+import math
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from .harness import tool_failed
+
+
+def normalize_usage(raw):
+    if not isinstance(raw, dict):
+        return None
+    def number(value):
+        return value if type(value) is int and value >= 0 else None
+    prompt = number(raw.get("prompt_tokens"))
+    completion = number(raw.get("completion_tokens"))
+    total = number(raw.get("total_tokens"))
+    if total is None and prompt is not None and completion is not None:
+        total = prompt + completion
+    prompt_details = raw.get("prompt_tokens_details") if isinstance(raw.get("prompt_tokens_details"), dict) else {}
+    completion_details = raw.get("completion_tokens_details") if isinstance(raw.get("completion_tokens_details"), dict) else {}
+    result = {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": total,
+            "cache_hit_tokens": number(prompt_details.get("cached_tokens", raw.get("prompt_cache_hit_tokens"))),
+            "reasoning_tokens": number(completion_details.get("reasoning_tokens"))}
+    return result if any(value is not None for value in result.values()) else None
+
+
+class Monitor:
+    def __init__(self, path):
+        self.path = Path(path)
+
+    @contextmanager
+    def connect(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(self.path, timeout=30)
+        try:
+            with db:
+                db.execute("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, updated TEXT, data TEXT)")
+                db.execute("CREATE TABLE IF NOT EXISTS evaluations (id TEXT PRIMARY KEY, created TEXT, data TEXT)")
+                db.execute("CREATE TABLE IF NOT EXISTS run_reviews (run_id TEXT PRIMARY KEY, human TEXT, automatic TEXT)")
+                db.execute("CREATE TABLE IF NOT EXISTS review_attempts (id INTEGER PRIMARY KEY, run_id TEXT, data TEXT)")
+                yield db
+        finally:
+            db.close()
+
+    def record_run(self, run):
+        events = run.get("events", [])
+        models = [e.get("metrics", {}) for e in events if e["kind"] in {"model_response", "model_error"}]
+        tools = [e for e in events if e["kind"] == "tool_result"]
+        final = next((e for e in reversed(events) if e["kind"] == "completed"), {})
+        available = set()
+        for item in final.get("evidence", []):
+            available.add(item["id"])
+            available.update(s["id"] for s in item.get("source_context", []) if "id" in s)
+        citations = set(re.findall(r"\[([a-f0-9]{24})\]", final.get("answer", "")))
+        session = next((e for e in events if e["kind"] == "session"), {})
+        usage = [m.get("usage") for m in models if m.get("usage") is not None]
+        def total(key):
+            values = [u[key] for u in usage if u.get(key) is not None]
+            return sum(values) if values else None
+        duration = (datetime.fromisoformat(events[-1]["time"]) - datetime.fromisoformat(events[0]["time"])).total_seconds()
+        data = {"run_id": run["run_id"], "question": run.get("question", ""),
+                "answer": final.get("answer", ""), "evidence": final.get("evidence", []),
+                "history": final.get("history", []),
+                "model_spans": [{k:m.get(k) for k in ('model','latency_ms','retries')} for m in models],
+                "tools": [{"name": e.get("name"), "latency_ms": e.get("latency_ms"),
+                           "failed": tool_failed(e.get('result'))} for e in tools],
+                "session_id": session.get("session_id"), "workspace_id": session.get("workspace_id", "default"),
+                "status": run["status"], "started_at": events[0]["time"], "latency_ms": round(duration * 1000, 2),
+                "model_calls": len(models), "reported_calls": len(usage),
+                "usage": {k: total(k) for k in ("prompt_tokens", "completion_tokens", "total_tokens", "cache_hit_tokens", "reasoning_tokens")},
+                "tool_calls": len(tools), "tool_failures": sum(tool_failed(e.get('result')) for e in tools),
+                "retrieval_calls": sum(e.get("name") == "search_knowledge" for e in tools),
+                "empty_retrievals": sum(e.get("name") == "search_knowledge" and e.get("result") == [] for e in tools),
+                "citations": len(citations), "valid_citations": len(citations & available)}
+        data['designs'] = final.get('designs', []) or [e['result'] for e in tools
+            if e.get('name') in {'build_tmp117_schematic','build_tmp117_pcb'} and isinstance(e.get('result'), dict) and e['result'].get('design_id')]
+        projections = [e for e in events if e['kind']=='context_prepared']
+        data['context'] = {'request_chars':max((p['request_chars'] for p in projections),default=0),
+                           'saved_chars':sum(p['saved_chars'] for p in projections), 'version':'eg-harness-v1'}
+        with self.connect() as db:
+            db.execute("INSERT OR REPLACE INTO runs VALUES (?,?,?)", (run["run_id"], events[-1]["time"], json.dumps(data)))
+
+    def save_evaluation(self, result):
+        with self.connect() as db:
+            db.execute("INSERT INTO evaluations VALUES (?,?,?)", (result["id"], result["created_at"], json.dumps(result)))
+
+    def run(self, run_id):
+        with self.connect() as db:
+            row = db.execute('SELECT data FROM runs WHERE id=?', (run_id,)).fetchone()
+            review = db.execute('SELECT human,automatic FROM run_reviews WHERE run_id=?', (run_id,)).fetchone()
+        if not row:
+            raise ValueError('运行记录不存在。')
+        result = json.loads(row[0])
+        result.update(human_review=json.loads(review[0]) if review and review[0] else None,
+                      automatic_review=json.loads(review[1]) if review and review[1] else None)
+        from .monitoring import assess
+        result['quality']=assess(result)
+        return result
+
+    def feedback(self, run_id, verdict, note=''):
+        if verdict not in {'correct', 'partial', 'incorrect', 'unreviewed'} or not isinstance(note, str) or len(note) > 2000:
+            raise ValueError('请选择有效结论，备注最多 2000 字。')
+        if self.run(run_id)['status'] != 'completed':
+            raise ValueError('只能审核已完成的回答。')
+        value = {'verdict': verdict, 'note': note, 'updated_at': datetime.now(timezone.utc).isoformat()}
+        with self.connect() as db:
+            db.execute('INSERT INTO run_reviews (run_id,human) VALUES (?,?) ON CONFLICT(run_id) DO UPDATE SET human=excluded.human', (run_id, json.dumps(value)))
+        return self.run(run_id)
+
+    def automatic(self, run_id, result):
+        result={**result,'updated_at':datetime.now(timezone.utc).isoformat()}
+        with self.connect() as db:
+            if result.get('status') in {'completed','failed'}:
+                db.execute('INSERT INTO review_attempts (run_id,data) VALUES (?,?)', (run_id,json.dumps(result)))
+            db.execute('INSERT INTO run_reviews (run_id,automatic) VALUES (?,?) ON CONFLICT(run_id) DO UPDATE SET automatic=excluded.automatic', (run_id, json.dumps(result)))
+
+    def dashboard(self, include_evaluations=True):
+        with self.connect() as db:
+            runs = [json.loads(r[0]) for r in db.execute("SELECT data FROM runs ORDER BY updated DESC")]
+            evaluations = [json.loads(r[0]) for r in db.execute("SELECT data FROM evaluations ORDER BY created DESC LIMIT 10")] if include_evaluations else []
+            attempts = [json.loads(r[0]) for r in db.execute('SELECT data FROM review_attempts')]
+            reviews = {r[0]: (json.loads(r[1]) if r[1] else None, json.loads(r[2]) if r[2] else None)
+                       for r in db.execute('SELECT run_id,human,automatic FROM run_reviews')}
+        for run in runs:
+            run['human_review'], run['automatic_review'] = reviews.get(run['run_id'], (None, None))
+        human = [r['human_review'] for r in runs if r['status'] == 'completed' and r['human_review'] and r['human_review']['verdict'] != 'unreviewed']
+        automatic = [r['automatic_review'] for r in runs if r['automatic_review'] and r['automatic_review'].get('status') == 'completed']
+        grounded = [r['faithfulness'] for r in automatic if r.get('faithfulness') is not None]
+        review_tokens = [r['usage'].get('total_tokens') for r in attempts if r.get('usage')]
+        review_tokens = [v for v in review_tokens if v is not None]
+        finished = [r for r in runs if r["status"] in {"completed", "failed", "interrupted"}]
+        durations = sorted(r["latency_ms"] for r in finished)
+        models = sum(r["model_calls"] for r in runs)
+        reported = sum(r["reported_calls"] for r in runs)
+        tools = sum(r["tool_calls"] for r in runs)
+        retrievals = sum(r["retrieval_calls"] for r in runs)
+        citations = sum(r["citations"] for r in runs)
+        def total(key):
+            values = [r["usage"][key] for r in runs if r["usage"][key] is not None]
+            return sum(values) if values else None
+        summary = {"runs": len(runs), "model_calls": models, "reported_calls": reported,
+                   "usage_coverage": reported / models if models else None,
+                   "usage": {k: total(k) for k in ("prompt_tokens", "completion_tokens", "total_tokens", "cache_hit_tokens", "reasoning_tokens")},
+                   "success_rate": sum(r["status"] == "completed" for r in finished) / len(finished) if finished else None,
+                   "tool_success_rate": 1 - sum(r["tool_failures"] for r in runs) / tools if tools else None,
+                   "empty_retrieval_rate": sum(r["empty_retrievals"] for r in runs) / retrievals if retrievals else None,
+                   "citation_validity": sum(r["valid_citations"] for r in runs) / citations if citations else None,
+                   "p50_latency_ms": durations[(len(durations) - 1) // 2] if durations else None,
+                   "p95_latency_ms": durations[max(0, math.ceil(len(durations) * .95) - 1)] if durations else None}
+        completed_count = sum(r['status'] == 'completed' for r in runs)
+        summary.update(human_accuracy=sum(r['verdict'] == 'correct' for r in human) / len(human) if human else None,
+                       human_reviewed=len(human), human_review_coverage=len(human) / completed_count if completed_count else None,
+                       automatic_reviewed=len(automatic), automatic_faithfulness=sum(grounded) / len(grounded) if grounded else None,
+                       automatic_relevance=sum(r['relevance'] for r in automatic) / len(automatic) if automatic else None,
+                       review_tokens=sum(review_tokens) if review_tokens else None)
+        from .monitoring import report, POLICY
+        automatic_summary,alerts,trends=report(runs)
+        summary.update(automatic_summary)
+        # Full answer/evidence is loaded on demand, keeping live polling small.
+        compact = [{k:v for k,v in r.items() if k not in {'answer','evidence','tools','history','model_spans','designs'}} for r in runs[:100]]
+        return {"summary": summary, "runs": compact, "evaluations": evaluations,
+                "alerts":alerts[:100],"trends":trends,"policy":POLICY}

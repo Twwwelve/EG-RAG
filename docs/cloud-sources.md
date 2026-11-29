@@ -1,0 +1,62 @@
+# 云端电子电路资料
+
+## 直接读取网页和 PDF
+
+安装解析依赖，然后读取链接。fetch 不调用模型 API，不需要 API Key。
+
+```powershell
+python -m pip install -r requirements-cloud.txt
+python -m eg_rag fetch "https://www.ti.com/lit/ds/symlink/tmp117.pdf" --query "bypass capacitor" --limit 3
+python -m eg_rag fetch "https://www.ti.com/lit/ds/symlink/tmp117.pdf" --page 35
+python -m eg_rag fetch "https://developer.analog.com/docs/system-level/university/courses/tutorials/" --query "amplifier"
+```
+
+## 批量导入电子电路资料
+
+`cloud-sources.json` 包含 44 份 TI、ADI、NXP 官方资料：温度传感器、运放、555、ADC、电流检测、电压基准、Buck/Boost、I2C、噪声、接地、比较器、仪表放大器和有源滤波器等。Obsidian 中可打开 [云端资料目录](../vault/资料/云端电子电路资料目录.md) 查看逐条链接。
+
+```powershell
+python -m eg_rag sync-sources
+python -m eg_rag sources
+python -m eg_rag search "运放 噪声" --limit 3
+python -m eg_rag search "input bias current" --limit 3
+```
+
+`sync-sources` 从清单读取正文，逐条报告成功、缓存命中或失败；有失败时退出码为 1，但已成功的资料仍可使用。再次运行会复用成功缓存并重试失败项。可用 `--limit 5` 先导入前 5 项，用 `--manifest 路径` 指定其他 JSON 清单。清单每项填写 `url` 和可选的中文关键词 `title`，无需写摘要。
+
+NXP 文档站的 UM10204 链接在本次实际下载中返回 404，清单使用 NXP 官方社区公开的 Rev. 7.0 附件。引用时核对原件版本。
+
+## Agent 按链接读取并引用
+
+Agent 已增加 `read_url(url, query, page, limit, refresh)` 工具。配置模型 API Key 后可直接提问：
+
+```powershell
+python -m eg_rag ask "读取 https://www.ti.com/lit/ds/symlink/tmp117.pdf ，说明去耦要求，引用原文链接和 PDF 页码。"
+python -m eg_rag ask "运放输入偏置电流如何影响精度？检索英文原文 input bias current 并给出来源。"
+```
+
+每次读取自动索引整份可提取文字，工具只返回有限片段。`--query` 在该文档中检索，`--page` 指定从 1 开始的 PDF 页序；网页行号对应提取正文快照。英文原文建议用英文技术词检索。清单中文关键词会进入标题索引，帮助定位相关文档；它们不能代替正文技术证据。
+
+云端证据返回 `source_url`（请求地址）、`url`（实际地址）、`fetched_at`、`document_hash`、`page`/`line` 和提取警告。模型引用 `[证据ID]` 并附原文链接，返回的 evidence 可供核对。模型生成的引用正确性仍需审阅。
+
+## 缓存和更新
+
+缓存存于配置的 SQLite 数据库（默认 `runtime/knowledge.sqlite3`），不保存原始 PDF 文件。普通 index/search 不联网，也不会删除云端索引。缓存没有自动过期机制；需要检查新版时使用 `fetch URL --refresh` 或 `sync-sources --refresh`。刷新失败保留上次成功快照，错误会明确报告。
+
+原始标题保存在 `document_title`，清单标题用于补充中文检索词。更新正文后证据 ID 会变化，应重新检索；查询记录保留当时返回的证据文本与哈希，便于复核。
+
+## 当前范围
+
+只读取公开 HTTPS 默认端口链接；拒绝内网、回环、保留地址和带账号密码的 URL，每次重定向都会重新检查目标，连接固定到已检查的 IP。单份响应最大 20 MiB、PDF 最多 1000 页、正文最多 300 万字符；超时和失败会作为工具错误返回。
+
+不会登录网盘或执行网页 JavaScript，不会自动爬取网页的所有链接。网页正文保留链接目标，Agent 可以继续读取其中的文档。需要登录或交互验证的资料，应后续接入具备授权的连接器。
+
+扫描 PDF 需要 OCR；当前会报告无文字页，其他有文字页仍可索引。电路图、曲线和复杂表格的布局没有解析，相关结论须对照原件。导入成功不等于电路设计已验证。
+
+## 验证
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+云端测试覆盖 HTML/PDF 提取、按页读取、来源元数据、缓存和刷新、刷新失败保留旧证据、批量失败隔离、非法 URL、重定向目标、响应大小限制、工具参数和 Agent 工具循环。CLI 端到端测试使用本机模拟模型服务；不调用付费模型。

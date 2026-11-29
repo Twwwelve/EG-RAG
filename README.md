@@ -1,0 +1,145 @@
+<div align="center">
+
+# EG-RAG
+
+**面向电子器件知识检索与 TMP117 电路设计的本地 Agent**
+
+Obsidian 知识库 · 可追溯证据 · 多轮对话 · KiCad 核验
+
+[快速部署](#快速部署) · [使用方法](#使用方法) · [文档导航](#文档导航) · [项目维护](docs/maintenance.md)
+
+</div>
+
+---
+
+## 可以做什么
+
+| 能力 | 说明 |
+| --- | --- |
+| 器件资料检索 | Markdown / PDF 索引，中文关键词检索，按型号过滤并定位原文 |
+| 多轮问答 | LangGraph + SQLite 检查点，支持历史、恢复和证据引用 |
+| 本地网页界面 | 会话、项目文件夹、引用预览、任务模式及质量监控 |
+| 云端资料 | 读取公开网页与文字 PDF，提取正文并缓存 |
+| TMP117 设计 | 参数化原理图、PCB 布局布线，以及真实网表、ERC / DRC 检查 |
+
+> 当前是开发原型。电路生成功能限于已实现的 TMP117 模块；检查通过不代表实物性能、制造与 EMC 已通过验证。
+
+## 快速部署
+
+### 1. 安装基础环境
+
+推荐 Python 3.12；最低 Python 3.10，SQLite 需支持 FTS5。以下命令在项目根目录的 PowerShell 中执行：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# 仅首次部署复制；已有 config.json 时保留原文件
+Copy-Item config.example.json config.json
+New-Item -ItemType Directory -Force vault | Out-Null
+```
+
+已有环境可直接使用 `.venv`，无需重新创建。Linux / macOS 可使用 `python3 -m venv .venv`，并将下文解释器路径换成 `.venv/bin/python`；EDA 工具链仍需单独适配。
+
+### 2. 配置知识库与模型
+
+`config.example.json` 是无密钥模板，`config.json` 是本机私有配置。相对路径以配置文件所在目录为基准。
+
+| 配置 | 用途 |
+| --- | --- |
+| `vault` | Obsidian 知识库目录，默认 `vault` |
+| `database` | 本地检索索引，默认 `runtime/knowledge.sqlite3` |
+| `conversation_database` | 会话与检查点，默认 `runtime/conversations.sqlite3` |
+| `model` | 填写服务商账户实际可用的模型名称 |
+| `api_key_env` | 从哪个环境变量读取密钥，模板指定 `DEEPSEEK_API_KEY` |
+
+本地索引和检索无需模型密钥。需要对话时，由你在本机设置模板指定的环境变量，或在网页设置中填写密钥。环境变量优先于配置文件；本项目不会自动加载 `.env`。不要把真实密钥放入文档、提交或截图。
+
+### 3. 建立索引并启动
+
+```powershell
+.\.venv\Scripts\python.exe -m eg_rag index
+.\.venv\Scripts\python.exe -m eg_rag web
+```
+
+打开 **http://127.0.0.1:8765**。默认只监听本机；这是本地部署入口，未提供公网鉴权部署方案。端口冲突时使用 `web --port 8766`，停止服务按 `Ctrl+C`。
+
+### 可选能力
+
+| 需求 | 安装 / 准备 |
+| --- | --- |
+| 本地 PDF 提取 | `python -m pip install -r requirements-pdf.txt`（使用项目虚拟环境） |
+| 向量、混合检索与重排序 | [检索升级](docs/retrieval-upgrade.md)；依赖 `requirements-retrieval.txt` |
+| 原理图生成 | 独立 `.venv-eda`、`requirements-eda.txt` 与 KiCad，见 [M0 部署](docs/m0-tmp117.md) |
+| PCB 布线 | KiCad 10.0.8、Freerouting 2.6.0，见 [PCB 工具链](docs/tmp117-pcb.md) |
+
+EDA 工具二进制不随源码同步。新电脑需按专项文档准备 `tools/kicad/10.0` 和 `tools/freerouting/2.6.0`；普通知识问答无需安装它们。
+
+## 使用方法
+
+### 网页对话
+
+1. 打开左下角设置，配置 API 基础地址、账户可用模型和密钥。
+2. 新建会话，输入如“TMP117 的供电范围有哪些温度条件？请给出来源”。
+3. 在右侧查看证据原文；切换项目可绑定操作文件夹。
+4. 长任务可使用“任务模式”填写目标和验收条件，并查看生成文件及核验报告。
+
+会话历史、模型上下文及工具结果可能发送给所配置的模型服务。密钥设置仅由使用者在本机操作。
+
+### 命令行
+
+```powershell
+.\.venv\Scripts\python.exe -m eg_rag --help
+.\.venv\Scripts\python.exe -m eg_rag search "TMP117 去耦电容" --part TMP117
+.\.venv\Scripts\python.exe -m eg_rag chat --session my-board
+.\.venv\Scripts\python.exe -m eg_rag history --session my-board
+.\.venv\Scripts\python.exe -m eg_rag resume --session my-board
+```
+
+`chat` 中用 `/history` 查看历史，`/resume` 恢复，`/exit` 退出。再次使用同一会话 ID 可接续对话。指定其他配置时，把 `--config 路径` 放在子命令之前。
+
+### 添加资料
+
+知识库资料不随源码上传。在 Obsidian 中打开或创建 `vault/`，将自己的器件笔记保存到 `器件/`，文字 PDF 放入 `资料/`。运行 `index` 更新索引，搜索也会增量同步。扫描版 PDF 需先 OCR 或人工整理；引脚与关键参数仍需核对原厂资料。
+
+## 项目结构
+
+```text
+EG-RAG/
+├── eg_rag/          # CLI / 网页入口、Agent、检索、存储与外部适配
+├── vault/           # Obsidian 知识库、资料与模板
+├── designs/         # 设计输入和规则
+├── docs/            # 专项部署、使用及能力边界
+├── scripts/         # 构建、核验与维护脚本
+├── tests/           # 单元回归
+├── checks/          # 流程及工具链验证
+├── benchmarks/      # 评测数据
+├── tools/           # 工具链清单与本机工具（大文件不提交）
+├── config.example.json  # 可公开配置模板
+├── config.json      # 私有配置（不提交）
+├── runtime/         # 本地索引、会话、缓存及轨迹（不提交）
+├── workspaces/      # 用户项目（不提交）
+└── artifacts/       # 生成工程（不提交，单独备份）
+```
+
+执行链：`python -m eg_rag` → `api/cli.py` → Agent / LangGraph → 检索工具及模型适配 → 答复与检查点。保留现有模块和数据路径，避免破坏已保存会话与工程。
+
+## 文档导航
+
+| 主题 | 文档 |
+| --- | --- |
+| 日常使用 | [Agent 使用说明](docs/using-agent.md) · [会话与配置](docs/agent-usage.md) · [网页界面](docs/web-interface.md) |
+| 任务与监控 | [任务模式](docs/task-mode.md) · [Harness](docs/agent-harness.md) · [质量监控](docs/online-quality.md) |
+| 知识与资料 | [云端资料](docs/cloud-sources.md) · [检索升级](docs/retrieval-upgrade.md) |
+| 电路设计 | [固定样例](docs/m0-tmp117.md) · [参数设计](docs/tmp117-design.md) · [PCB](docs/tmp117-pcb.md) |
+| 开发维护 | [缓存、验证与 GitHub 同步](docs/maintenance.md) |
+
+## 开发验证
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m unittest discover -s checks -p '*_flow.py' -v
+```
+
+专项 EDA 检查需要独立工具环境；真实模型验证会产生 API 请求，应由使用者单独执行。维护整理不加载私有配置或调用真实模型。
+
+README 的信息组织参考了 [Local Deep Researcher](https://github.com/langchain-ai/local-deep-researcher) 的项目介绍、Quickstart 与配置说明形式；功能与命令以本项目源码为准。

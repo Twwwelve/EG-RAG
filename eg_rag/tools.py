@@ -1,0 +1,100 @@
+"""Tool schemas exposed to the model by the Agent."""
+
+KNOWLEDGE_TOOLS = [
+    {"type": "function", "function": {
+        "name": "search_knowledge", "description": "检索本地器件知识库，返回证据 ID、来源、条件警告和内容。query 保留封装、温度及比较/设计意图。单型号传 part，多型号全部写进 query、part 留空。",
+        "parameters": {"type": "object", "properties": {
+            "query": {"type": "string"}, "part": {"type": "string"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 20}
+        }, "required": ["query"], "additionalProperties": False}}},
+    {"type": "function", "function": {
+        "name": "read_evidence", "description": "通过证据 ID 读取索引中的完整证据片段。",
+        "parameters": {"type": "object", "properties": {
+            "chunk_id": {"type": "string"}
+        }, "required": ["chunk_id"], "additionalProperties": False}}},
+    {"type": "function", "function": {
+        "name": "read_url", "description": "读取公开 HTTPS 网页或 PDF 并自动建立全文文字索引。首次返回有限片段，可用 query 检索全文或 page 读取 PDF 页序。保留来源 URL、抓取日期和警告；refresh 可重新抓取。",
+        "parameters": {"type": "object", "properties": {
+            "url": {"type": "string"}, "query": {"type": "string"},
+            "page": {"type": "integer", "minimum": 1},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+            "refresh": {"type": "boolean"}
+        }, "required": ["url"], "additionalProperties": False}}}
+]
+
+PROJECT_TOOLS = [
+    {"type": "function", "function": {
+        "name": "list_project_files", "description": "列出当前项目操作文件夹中的文件，path 为相对路径。",
+        "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "additionalProperties": False}}},
+    {"type": "function", "function": {
+        "name": "read_project_file", "description": "读取当前项目内 UTF-8 文本文件，返回内容和 SHA256，path 为相对路径。",
+        "parameters": {"type": "object", "properties": {"path": {"type": "string"}},
+                       "required": ["path"], "additionalProperties": False}}},
+    {"type": "function", "function": {
+        "name": "write_project_file", "description": "按用户任务在绑定项目中创建或修改 UTF-8 文本文件。修改已有文件时先读取，提供其 SHA256。",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string"}, "content": {"type": "string"}, "expected_sha256": {"type": "string"}},
+            "required": ["path", "content"], "additionalProperties": False}}},
+]
+
+DESIGN_TOOLS = [{"type":"function","function":{
+    "name":"build_tmp117_schematic",
+    "description":"依据知识库已核验器件规则设计 TMP117AIDRVR 电路，计算上拉、地址接线与 ALERT 外围/主机初始化配置，实际生成原理图并按网表和 ERC 有限自动修复。供电1.7–5.5V受温度约束，I²C1–400kHz，七位地址0x48–0x4B。主机电平/上拉电压等于供电，无其他并联上拉；仅WSON-6 DRV，无PCB或实物验证。多轮修改时传入全部已确认参数，不能恢复默认值覆盖用户之前要求。",
+    "parameters":{"type":"object","properties":{
+        "supply_v":{"type":"number","minimum":1.7,"maximum":5.5},"i2c_speed_hz":{"type":"integer","minimum":1000,"maximum":400000},
+        "address":{"type":"string","enum":["0x48","0x49","0x4a","0x4b"]},
+        "alert_mode":{"type":"string","enum":["disabled","alert","therm","data_ready"]},
+        "alert_active_low":{"type":"boolean"},"alert_low_c":{"type":"number"},"alert_high_c":{"type":"number"},
+        "temperature_min_c":{"type":"number"},"temperature_max_c":{"type":"number"},
+        "bus_capacitance_pf":{"type":"number"},"pullup_ohms":{"type":"number"},
+        "package":{"type":"string","enum":["WSON-6 DRV"]}},"additionalProperties":False}}}]
+
+DESIGN_TOOLS.append({'type':'function','function':{
+    'name':'build_tmp117_pcb',
+    'description':'按用户 TMP117 参数先生成并核验原理图，再自动布局、离线布线、KiCad DRC与焊盘网表核验，返回PCB双面预览和完整KiCad项目。仅支持单TMP117 WSON/DRV、双层矩形模块；默认32×24mm，可调宽28–60mm、高24–60mm。其他电气参数同原理图工具；不可宣称已做EMC、热精度或制造实物验收。',
+    'parameters':{**DESIGN_TOOLS[0]['function']['parameters'],'properties':{
+        **DESIGN_TOOLS[0]['function']['parameters']['properties'],
+        'board_width_mm':{'type':'number','minimum':28,'maximum':60},
+        'board_height_mm':{'type':'number','minimum':24,'maximum':60}}}}})
+
+TOOLS = KNOWLEDGE_TOOLS + PROJECT_TOOLS + DESIGN_TOOLS
+
+
+def execute_tool(knowledge, name, arguments, *, context=None):
+    """Validate model-supplied arguments before invoking a local tool."""
+    if not isinstance(arguments, dict):
+        raise ValueError("工具参数必须是 JSON 对象。")
+    if name in {'build_tmp117_schematic','build_tmp117_pcb'}:
+        from .design.chat import DesignArtifacts
+        return DesignArtifacts(knowledge).build(arguments,session_id=(context or {}).get('session_id'),generate_pcb=name=='build_tmp117_pcb')
+    if name == "search_knowledge":
+        if set(arguments) - {"query", "part", "limit"}:
+            raise ValueError("search_knowledge 包含未知参数。")
+        query = arguments.get("query")
+        part = arguments.get("part", "")
+        limit = arguments.get("limit", 5)
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("query 必须是非空字符串。")
+        if not isinstance(part, str):
+            raise ValueError("part 必须是字符串。")
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError("limit 必须是 1 到 20 之间的整数。")
+        if hasattr(knowledge, "index"):
+            knowledge.index()
+        return knowledge.search(query, limit=limit, part=part)
+    if name == "read_evidence":
+        if set(arguments) != {"chunk_id"} or not isinstance(arguments["chunk_id"], str):
+            raise ValueError("read_evidence 需要字符串参数 chunk_id。")
+        return knowledge.read(arguments["chunk_id"])
+    if name == "read_url":
+        if 'url' not in arguments or set(arguments) - {'url', 'query', 'page', 'limit', 'refresh'}:
+            raise ValueError('read_url 需要 url，且不得包含未知参数。')
+        return knowledge.read_url(**arguments)
+    if name in {"list_project_files", "read_project_file", "write_project_file"}:
+        from .project_files import ProjectFiles
+        allowed = {"path", "content", "expected_sha256"} if name == "write_project_file" else {"path"}
+        if set(arguments) - allowed:
+            raise ValueError("项目文件工具包含未知参数。")
+        operations = {"list_project_files": "list", "read_project_file": "read", "write_project_file": "write"}
+        return getattr(ProjectFiles(knowledge), operations[name])(**arguments)
+    raise ValueError("未知工具。")

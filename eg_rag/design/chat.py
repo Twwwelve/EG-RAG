@@ -1,0 +1,147 @@
+"""Isolated EDA execution and workspace-scoped artifact delivery."""
+import json
+import sqlite3
+import subprocess
+import threading
+import zipfile
+from contextlib import contextmanager
+from pathlib import Path
+from uuid import uuid4
+
+from ..integrations.kicad import digest
+from .tmp117 import CARD, load_rules, normalize
+from .pcb import board_options
+
+ROOT=Path(__file__).resolve().parents[2]
+BUILD_LOCK=threading.Lock()
+FILES={
+    'pdf':('schematic.pdf','原理图 PDF','application/pdf'),
+    'schematic':('tmp117_m0.kicad_sch','KiCad 原理图','application/octet-stream'),
+    'netlist':('netlist.xml','回读网表','application/xml'),
+    'erc':('reports/erc.json','ERC 报告','application/json'),
+    'comparison':('reports/netlist-comparison.json','网表核验报告','application/json'),
+    'validation':('reports/validation-summary.json','验收报告','application/json'),
+    'bom':('bom.csv','物料表','text/csv'),
+    'bundle':('tmp117-kicad.zip','下载完整项目','application/zip'),
+    'firmware':('firmware-init.json','主机初始化配置','application/json'),
+    'requirements':('reports/requirements-check.json','需求与电气核验','application/json'),
+    'repairs':('reports/repair-history.json','自动修复记录','application/json'),
+    'pcb':('tmp117_m0.kicad_pcb','KiCad 电路板','application/octet-stream'),
+    'pcb_top':('pcb-top.svg','PCB 顶面','image/svg+xml'),
+    'pcb_bottom':('pcb-bottom.svg','PCB 底面','image/svg+xml'),
+    'drc':('reports/drc.json','DRC 报告','application/json'),
+    'pcb_validation':('reports/pcb-validation.json','PCB 核验报告','application/json'),
+    'pcb_parity':('reports/pcb-netlist-comparison.json','PCB 焊盘网络核验','application/json'),
+}
+
+
+class DesignArtifacts:
+    def __init__(self, knowledge):
+        self.knowledge=knowledge
+        self.workspace=knowledge.config.get('project_id','default')
+        self.database=knowledge.config_directory/'runtime/design-artifacts.sqlite3'
+        self.database.parent.mkdir(parents=True,exist_ok=True)
+
+    @contextmanager
+    def connect(self):
+        db=sqlite3.connect(self.database,timeout=30)
+        try:
+            db.execute('CREATE TABLE IF NOT EXISTS designs (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, data TEXT NOT NULL)')
+            with db:yield db
+        finally:db.close()
+
+    def save(self, record):
+        with self.connect() as db:
+            db.execute('INSERT INTO designs VALUES (?,?,?)',(record['design_id'],self.workspace,json.dumps(record,ensure_ascii=False)))
+
+    def get(self, design_id):
+        with self.connect() as db:
+            row=db.execute('SELECT data FROM designs WHERE id=? AND workspace=?',(design_id,self.workspace)).fetchone()
+        if not row:raise ValueError('未找到当前项目的设计产物。')
+        return json.loads(row[0])
+
+    def file(self, design_id, key):
+        record=self.get(design_id)
+        entry=next((f for f in record['files'] if f['key']==key),None)
+        if not entry:raise ValueError('设计文件不存在。')
+        directory=Path(record['directory'])
+        path=(directory/entry['relative']).resolve()
+        if directory.resolve()!=directory or not path.is_relative_to(directory) or not path.is_file():
+            raise ValueError('设计产物路径已改变。')
+        if path.stat().st_size>20*1024*1024 or digest(path)!=entry['sha256']:
+            raise ValueError('设计产物已改变，请重新生成后查看。')
+        return path,entry['mime']
+
+    def build(self, arguments, session_id=None, generate_pcb=False):
+        arguments=dict(arguments);options=None
+        if generate_pcb:
+            options=board_options({name:arguments.pop('board_'+name) for name in ('width_mm','height_mm') if 'board_'+name in arguments})
+        rules=load_rules(self.knowledge.vault/CARD)
+        req=normalize(arguments,rules)
+        self.knowledge.index()
+        evidence=self.knowledge.search('TMP117',part='TMP117',path=CARD,strategy='bm25',limit=8)
+        if not evidence:raise ValueError('无法检索到 TMP117 已核验设计规则，请同步知识库后重试。')
+        python=ROOT/'.venv-eda/Scripts/python.exe'
+        if not python.is_file():raise ValueError('EDA 环境未准备好：缺少 .venv-eda。请先按 M0 文档配置本机工具。')
+        identifier=uuid4().hex
+        base=Path(self.knowledge.config.get('project_directory') or self.knowledge.config_directory/'runtime')
+        directory=(base/'eg-rag-designs'/identifier).resolve();directory.mkdir(parents=True,exist_ok=False)
+        record={'design_id':identifier,'kind':'tmp117_design','title':f"TMP117 · {req['supply_v']:g} V · {req['i2c_speed_hz']/1000:g} kHz · {req['address']}",
+                'session_id':session_id,'status':'failed','directory':str(directory),'files':[],
+                'requirements':req,'evidence':evidence,
+                'assumptions':['TMP117AIDRVR / WSON-6 DRV',f"主机电平和上拉电源等于 {req['supply_v']:g} V；开漏 I²C；无其他并联上拉",
+                               '假设主机开漏输出支持 3 mA、VOL≤0.4 V；须用实际主机规格核实',
+                               f"假设总线电容 {req['bus_capacitance_pf']:g} pF；SDA/SCL 上拉 {req['pullup_ohms']:g} Ω ±5%",
+                               f"ALERT={req['alert_mode']}；阈值和极性须由主机按初始化配置写入；未烧录硬件"],
+                'not_validated':['功能仿真','PCB 布局布线 / DRC','制造与实物性能']}
+        if generate_pcb:
+            record['kind']='tmp117_pcb';record['title']='PCB · '+record['title']
+            record['assumptions'].append(f"双层矩形板 {options['width_mm']} × {options['height_mm']} mm；0.2mm线宽/间距，0.6/0.3mm过孔")
+        request=directory/'request.json'
+        payload={'requirements':req,'rules':rules,'evidence':evidence}
+        if generate_pcb:payload['pcb']=options
+        request.write_text(json.dumps(payload,ensure_ascii=False,indent=2),encoding='utf-8')
+        try:
+            with BUILD_LOCK:
+                result=subprocess.run([str(python),str(ROOT/'scripts/design_tmp117.py'),'--request',str(request),'--out',str(directory)],
+                                      cwd=ROOT,capture_output=True,timeout=540 if generate_pcb else 300)
+            (directory/'build.log').write_bytes(result.stdout+b'\n'+result.stderr)
+            summary=directory/'reports/validation-summary.json'
+            if summary.is_file():
+                checks=json.loads(summary.read_text(encoding='utf-8'))
+                violations=checks.get('erc_violations',[])
+                record['checks']={'passed':checks.get('passed') is True and checks.get('requirements_passed') is True and result.returncode==0,
+                    'netlist_passed':checks.get('netlist_passed') is True,'erc_exit_code':checks.get('erc_exit_code'),
+                    'erc_errors':sum(v.get('severity')=='error' for v in violations),
+                    'erc_warnings':sum(v.get('severity')=='warning' for v in violations),'violations':violations,
+                    'erc_ignored_checks':checks.get('erc_ignored_checks',[])}
+                record['checks']['requirements_passed']=checks.get('requirements_passed') is True
+                record['checks']['repairs_applied']=checks.get('repairs_applied',0)
+                record['status']='verified' if record['checks']['passed'] else 'failed'
+            if generate_pcb and (directory/'reports/pcb-validation.json').is_file():
+                record['pcb']=json.loads((directory/'reports/pcb-validation.json').read_text(encoding='utf-8'))
+                record.setdefault('checks',{})['pcb_passed']=record['pcb']['passed']
+                if record['pcb']['passed']:record['not_validated']=['功能仿真','EMC、热设计及测温精度','制造与组装验收','实物功能']
+            if record['status']=='failed':record['error']='PCB 生成或核验未通过，原理图结果见报告。' if generate_pcb else '原理图生成或核验未通过，请查看已产生的报告。'
+            if record['status']=='verified':
+                with zipfile.ZipFile(directory/'tmp117-kicad.zip','w',zipfile.ZIP_DEFLATED) as archive:
+                    for path in sorted(directory.rglob('*')):
+                        if path.is_file() and path.name not in {'tmp117-kicad.zip','build.log'}:
+                            archive.write(path,path.relative_to(directory))
+            files=dict(FILES)
+            preview=directory/'preview.svg' if (directory/'preview.svg').is_file() else next((directory/'rendered-svg').glob('*.svg'),None)
+            if preview:files['preview']=(preview.relative_to(directory).as_posix(),'原理图预览','image/svg+xml')
+            for key,(relative,label,mime) in files.items():
+                path=directory/relative
+                if path.is_file():record['files'].append({'key':key,'relative':relative,'label':label,'mime':mime,'sha256':digest(path)})
+        except (OSError,ValueError,subprocess.TimeoutExpired) as exc:
+            record['status']='failed'
+            if 'checks' in record:record['checks']['passed']=False
+            record['error']='EDA 工具执行失败：'+str(exc)
+        self.save(record)
+        return self.public(record)
+
+    @staticmethod
+    def public(record):
+        return {key:value for key,value in record.items() if key!='files'} | {
+            'files':[{'key':f['key'],'label':f['label']} for f in record['files']]}

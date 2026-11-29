@@ -1,0 +1,4 @@
+# Isolated from the chat/retrieval environment: .venv-eda
+kicad-sch-api==0.5.6
+sexpdata==1.0.2
+jsonschema==4.26.0

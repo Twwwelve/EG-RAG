@@ -1,0 +1,70 @@
+"""DeepSeek and compatible Chat Completions transport."""
+
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+
+from ..tools import TOOLS, KNOWLEDGE_TOOLS, DESIGN_TOOLS
+
+
+def api_chat(messages, config, *, allow_tools=True):
+    base_env = config.get("api_base_env", "EG_RAG_API_BASE")
+    key_env = config.get("api_key_env", "EG_RAG_API_KEY")
+    model_env = config.get("model_env", "EG_RAG_MODEL")
+    base = (os.environ.get(base_env) or config.get("api_base", "")).rstrip("/")
+    key = (os.environ.get(key_env) or config.get("api_key", "")).strip()
+    model = os.environ.get(model_env) or config.get("model", "")
+    missing = [name for name, value in ((base_env, base), (key_env, key), (model_env, model)) if not value]
+    if missing:
+        raise ValueError("请在配置文件填写 API 地址、模型和 api_key，或设置环境变量 " + "、".join(missing) + "。")
+    tools = TOOLS if config.get("project_directory") else KNOWLEDGE_TOOLS + DESIGN_TOOLS
+    payload = {"model": model, "messages": messages}
+    if config.get('_json_output') and not allow_tools:
+        payload['response_format'] = {'type': 'json_object'}
+        payload['max_tokens'] = 10000
+    if allow_tools:
+        payload.update(tools=tools, tool_choice="auto")
+    if config.get("provider") == "deepseek":
+        effort = config.get("reasoning_effort", "high")
+        if effort not in {"low", "high", "max"}:
+            raise ValueError("reasoning_effort 必须为 low、high 或 max。")
+        payload["thinking"] = {"type": "enabled"}
+        payload["reasoning_effort"] = effort
+    request = urllib.request.Request(
+        base + "/chat/completions", data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Authorization": "Bearer " + key})
+    started = time.monotonic()
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=90) as response:
+                result = json.load(response)
+            break
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            exc.close()
+            if code in {429, 500, 502, 503, 504} and attempt < 2:
+                time.sleep(2 ** attempt)
+                continue
+            hints = {401: "请检查 API Key", 402: "请检查账户余额", 429: "请求受限，请稍后重试"}
+            hint = hints.get(code, "请检查接口地址、模型名及工具调用支持")
+            raise ValueError(f"模型 API 返回 HTTP {code}，{hint}。") from None
+        except (urllib.error.URLError, TimeoutError):
+            raise ValueError(f"无法连接模型 API，请检查网络及 {base_env} 或 config.json 的 api_base。") from None
+        except (ValueError, UnicodeError):
+            raise ValueError("模型 API 返回了无效的 JSON 响应。") from None
+    try:
+        message = result["choices"][0]["message"]
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            raise TypeError
+        # DeepSeek thinking-mode tool turns require this field in subsequent requests.
+        output = {name: value for name, value in message.items()
+                  if name in {"role", "content", "tool_calls", "reasoning_content"}}
+        from ..observability import normalize_usage
+        output["_metrics"] = {"model": result.get("model", model), "usage": normalize_usage(result.get("usage")),
+                              "latency_ms": round((time.monotonic() - started) * 1000, 2), "retries": attempt,
+                              'finish_reason':result['choices'][0].get('finish_reason')}
+        return output
+    except (KeyError, IndexError, TypeError):
+        raise ValueError("模型 API 响应不符合 Chat Completions 格式。") from None

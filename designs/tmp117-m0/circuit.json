@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "name": "tmp117_m0",
+  "scope": "Fixed M0 fixture, not a production-ready design",
+  "requirements": {
+    "supply_v": 3.3,
+    "temperature_c": [
+      -40,
+      85
+    ],
+    "package": "WSON-6 DRV",
+    "i2c_speed_hz": 100000,
+    "assumed_bus_capacitance_pf": 100,
+    "host": "External 3.3 V open-drain I2C host; no other pullups",
+    "alert": "Unused, intentionally left unconnected",
+    "thermal_pad": "Leave unsoldered for best temperature accuracy; PCB not generated"
+  },
+  "sources": [
+    {
+      "url": "https://www.ti.com/lit/ds/symlink/tmp117.pdf",
+      "document": "SNOSD82D Rev. D",
+      "pages": [
+        4,
+        6,
+        17,
+        33,
+        35
+      ],
+      "local_snapshot": "runtime/downloads/tmp117-rev-d.pdf"
+    }
+  ],
+  "components": [
+    {
+      "ref": "U1",
+      "symbol": "Sensor_Temperature:TMP117xxDRV",
+      "value": "TMP117AIDRVR",
+      "footprint": "Package_SON:WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm",
+      "position": [
+        101.6,
+        76.2
+      ],
+      "pins": {
+        "1": "SCL",
+        "2": "GND",
+        "3": "ALERT",
+        "4": "ADD0",
+        "5": "V+",
+        "6": "SDA"
+      }
+    },
+    {
+      "ref": "C1",
+      "symbol": "Device:C",
+      "value": "100nF",
+      "footprint": "Capacitor_SMD:C_0603_1608Metric",
+      "position": [
+        139.7,
+        76.2
+      ],
+      "pins": {
+        "1": "",
+        "2": ""
+      }
+    },
+    {
+      "ref": "R1",
+      "symbol": "Device:R",
+      "value": "5k",
+      "footprint": "Resistor_SMD:R_0603_1608Metric",
+      "position": [
+        55.88,
+        60.96
+      ],
+      "pins": {
+        "1": "",
+        "2": ""
+      }
+    },
+    {
+      "ref": "R2",
+      "symbol": "Device:R",
+      "value": "5k",
+      "footprint": "Resistor_SMD:R_0603_1608Metric",
+      "position": [
+        76.2,
+        60.96
+      ],
+      "pins": {
+        "1": "",
+        "2": ""
+      }
+    },
+    {
+      "ref": "J1",
+      "symbol": "Connector_Generic:Conn_01x04",
+      "value": "HOST_3V3_GND_SDA_SCL",
+      "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+      "position": [
+        38.1,
+        106.68
+      ],
+      "pins": {
+        "1": "Pin_1",
+        "2": "Pin_2",
+        "3": "Pin_3",
+        "4": "Pin_4"
+      }
+    }
+  ],
+  "nets": {
+    "VDD_3V3": [
+      "U1.5",
+      "C1.1",
+      "R1.1",
+      "R2.1",
+      "J1.1"
+    ],
+    "GND": [
+      "U1.2",
+      "U1.4",
+      "C1.2",
+      "J1.2"
+    ],
+    "SDA": [
+      "U1.6",
+      "R1.2",
+      "J1.3"
+    ],
+    "SCL": [
+      "U1.1",
+      "R2.2",
+      "J1.4"
+    ]
+  },
+  "no_connect": [
+    "U1.3"
+  ],
+  "external_power_nets": [
+    "VDD_3V3",
+    "GND"
+  ]
+}

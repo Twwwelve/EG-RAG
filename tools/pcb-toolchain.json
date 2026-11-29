@@ -1,0 +1,9 @@
+{
+  "router_version": "2.6.0",
+  "router": "tools/freerouting/2.6.0/freerouting-cli.exe",
+  "router_sha256": "a5ab740d1bde66baf66221ca3ad2e4bcf816c57b9e0f1f7688eef22528ee2d5f",
+  "download_url": "https://github.com/freerouting/freerouting/releases/download/v2.6.0/freerouting-cli-2.6.0-windows-x64.zip",
+  "archive_sha256": "2a93b1521468a2c8f27dadd2ac891b831448968e1ab8d5d3cf390d73b7fec263",
+  "kicad_version": "10.0.8",
+  "python": "tools/kicad/10.0/bin/python.exe"
+}

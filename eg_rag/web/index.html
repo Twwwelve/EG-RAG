@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>
+      EG-RAG · 电路工作区
+    </title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/app.js" defer>
+    </script>
+    <script src="/monitor.js" defer></script>
+    <script src="/tasks.js" defer></script>
+  </head>
+  <body>
+    <div class="workspace">
+      <aside class="sidebar" id="sidebar">
+        <button class="icon-button sidebar-close" id="close-sidebar" aria-label="收起会话列表">×</button>
+        <a class="brand" href="/" aria-label="EG-RAG 首页">
+          <span class="brand-mark">
+            E
+            <span>
+              G
+            </span>
+          </span>
+          <span>
+            EG-RAG
+          </span>
+          <span class="brand-sub">
+            工作区
+          </span>
+        </a>
+        <button id="project-folder" class="project-folder hidden" title="复制项目文件夹路径"></button>
+        <button class="new-chat" id="new-chat">
+          <span class="plus">
+            ＋
+          </span>
+          新建会话
+          <span class="shortcut">
+            Ctrl K
+          </span>
+        </button>
+        <button class="nav-button" id="library-button" title="在 Obsidian 打开知识库">
+          <span class="book-icon" aria-hidden="true">
+          </span>
+          知识库
+          <span class="nav-count" id="document-count">
+            —
+          </span>
+        </button>
+        <button class="nav-button" id="monitor-button"><span aria-hidden="true">◷</span>测试中台</button>
+        <button class="nav-button" id="tasks-button"><span aria-hidden="true">◎</span>任务模式</button>
+        <div class="session-heading">
+          <span>
+            历史会话
+          </span>
+          <span id="session-count">
+          </span>
+        </div>
+        <div class="session-filter">
+          <span class="search-icon" aria-hidden="true">
+          </span>
+          <input id="session-filter" placeholder="搜索会话" aria-label="搜索历史会话">
+        </div>
+        <nav class="sessions" id="sessions" aria-label="历史会话">
+        </nav>
+        <div class="sidebar-footer">
+          <span class="connection-dot" id="connection-dot">
+          </span>
+          <div>
+            <strong>
+              DeepSeek
+            </strong>
+            <span id="connection-label">
+              正在读取配置
+            </span>
+          </div>
+          <button class="icon-button" id="settings-button" title="API 设置" aria-label="打开 API 设置">
+            ⚙
+          </button>
+        </div>
+      </aside>
+      <button class="sidebar-backdrop" id="sidebar-backdrop" aria-label="关闭侧栏，返回对话" tabindex="-1"></button>
+      <main class="main">
+        <header class="topbar">
+          <button class="icon-button mobile-menu" id="menu-button" aria-label="展开会话列表" aria-expanded="false" aria-controls="sidebar">
+            ☰
+          </button>
+          <div class="breadcrumb">
+            <button class="workspace-name project-switch" id="projects-button" title="切换项目或绑定文件夹" aria-label="项目文件夹">
+              电路工作区
+            </button>
+            <span class="breadcrumb-slash">
+              /
+            </span>
+            <strong id="conversation-title">
+              新会话
+            </strong>
+          </div>
+          <button class="references-toggle" id="references-toggle">
+            <span class="book-icon" aria-hidden="true">
+            </span>
+            引用资料
+          </button>
+        </header>
+        <section class="conversation-scroll" id="conversation-scroll" aria-label="对话内容">
+          <div class="welcome" id="welcome">
+            <div class="welcome-mark">
+              EG
+              <span>
+                /
+              </span>
+              RAG
+            </div>
+            <h1>
+              今天想解决什么问题？
+            </h1>
+            <p>
+              日常问答、代码与写作，也可以查阅器件资料。
+            </p>
+            <div class="suggestions">
+              <button data-prompt="TMP117 的去耦电容应该怎么连接？请引用手册依据。">
+                <span>
+                  ↗
+                </span>
+                TMP117 的去耦电容怎么接？
+              </button>
+              <button data-prompt="如何根据总线条件选择 I²C 上拉电阻？">
+                <span>
+                  ↗
+                </span>
+                如何选择 I²C 上拉电阻？
+              </button>
+              <button data-prompt="请设计 TMP117 电路板：3.3 V、400 kHz、地址 0x49，ALERT 为 therm 低有效、30/40°C 阈值。使用默认双层矩形模块，生成原理图和 PCB，自动布局布线并运行 ERC、网表核验和 DRC。">
+                <span>
+                  ↗
+                </span>
+                生成 TMP117 电路板并核验
+              </button>
+            </div>
+          </div>
+          <div class="messages" id="messages" aria-live="polite">
+          </div>
+        </section>
+        <div class="composer-area">
+          <section id="task-progress" class="task-progress hidden" aria-label="目标任务进度"></section>
+          <div class="pending-notice hidden" id="pending-notice">
+            <span>
+              上一条请求尚未完成，可以从检查点继续。
+            </span>
+            <button id="resume-button">
+              恢复执行 ↗
+            </button>
+          </div>
+          <div class="chat-error hidden" id="chat-error" role="alert">
+          </div>
+          <div class="working hidden" id="working">
+            <span class="spinner">
+            </span>
+            <span id="working-label">
+              正在思考
+            </span>
+          </div>
+          <form class="composer" id="composer">
+            <textarea id="question" rows="2" maxlength="50000" placeholder="向 Agent 提问，或描述你的电路需求…" aria-label="消息内容"></textarea>
+            <div class="composer-bottom">
+              <span class="model-label">
+                <span class="model-glyph">
+                  ✦
+                </span>
+                <span id="model-label">
+                  DeepSeek
+                </span>
+              </span>
+              <button id="new-task-button" class="task-mode-button" type="button" title="设定目标并持续迭代">◎ 任务</button>
+              <div class="reasoning-control">
+                <button id="reasoning-trigger" class="reasoning-trigger" type="button" aria-expanded="false" aria-controls="reasoning-popover"><span id="reasoning-label">High</span>⌄</button>
+                <div id="reasoning-popover" class="reasoning-popover hidden">
+                  <label for="reasoning-range">Reasoning effort <output id="reasoning-value">High</output></label>
+                  <input id="reasoning-range" type="range" min="0" max="2" step="1" value="1" aria-label="Reasoning effort">
+                  <div class="range-labels"><button type="button" data-effort="low">Low</button><button type="button" data-effort="high">High</button><button type="button" data-effort="max">Max</button></div>
+                </div>
+              </div>
+              <div class="composer-actions">
+                <span class="enter-hint">
+                  Enter 发送 · Shift Enter 换行
+                </span>
+                <button class="send-button" id="send-button" type="submit" aria-label="发送消息" disabled>
+                  ↑
+                </button>
+              </div>
+            </div>
+          </form>
+          <div class="composer-footnote">
+            <span class="tiny-dot">
+            </span>
+            Obsidian 知识库
+            <span class="footnote-divider">
+              ·
+            </span>
+            <span id="knowledge-summary">
+              正在加载
+            </span>
+          </div>
+        </div>
+      </main>
+      <aside class="reference-panel" id="reference-panel">
+        <div class="panel-heading">
+          <h2 id="panel-title">
+            引用资料
+          </h2>
+          <button class="icon-button" id="close-references" aria-label="关闭资料面板">
+            ×
+          </button>
+        </div>
+        <div class="panel-mode-tabs" role="group" aria-label="右侧栏内容">
+          <button type="button" id="panel-references-tab" aria-pressed="true">引用资料</button>
+          <button type="button" id="panel-files-tab" aria-pressed="false">生成文件</button>
+        </div>
+        <div id="reference-body" class="reference-body">
+        <form class="knowledge-search" id="knowledge-search">
+          <span class="search-icon" aria-hidden="true">
+          </span>
+          <input id="knowledge-query" placeholder="检索知识库" aria-label="检索知识库">
+          <button aria-label="搜索资料" type="submit">
+            ↵
+          </button>
+        </form>
+        <details class="vault-location">
+          <summary>Obsidian 文件夹</summary>
+          <p id="vault-path"></p>
+          <button id="copy-vault-path" type="button">复制路径</button>
+        </details>
+        <div class="panel-meta">
+          <span id="reference-count">
+            本轮引用
+          </span>
+          <button id="reindex-button" title="同步 Obsidian 文件变更">
+            同步索引
+          </button>
+        </div>
+        <div class="reference-list" id="reference-list">
+          <div class="empty-references">
+            <span class="empty-book" aria-hidden="true">
+              ▤
+            </span>
+            <p>
+              回答使用的资料会出现在这里
+            </p>
+            <span>
+              也可以直接搜索器件型号或参数
+            </span>
+          </div>
+        </div>
+        </div>
+        <section id="artifact-browser" class="artifact-browser hidden" aria-label="生成文件预览">
+          <div id="artifact-title" class="artifact-title">本轮生成文件</div>
+          <nav id="artifact-files" class="artifact-files" aria-label="选择生成文件"></nav>
+          <div id="artifact-toolbar" class="artifact-toolbar"></div>
+          <div id="artifact-content" class="artifact-content" tabindex="0"></div>
+        </section>
+      </aside>
+    </div>
+    <dialog id="settings-dialog">
+      <form id="settings-form" class="settings-form">
+        <div class="dialog-heading">
+          <div>
+            <span class="eyebrow">
+              模型服务
+            </span>
+            <h2>
+              DeepSeek API
+            </h2>
+          </div>
+          <button class="icon-button" id="close-settings" type="button" aria-label="关闭 API 设置">
+            ×
+          </button>
+        </div>
+        <label>
+          API 基础地址
+          <input id="api-base" type="url" required spellcheck="false" placeholder="https://api.deepseek.com">
+        </label>
+        <label>
+          模型名称
+          <input id="api-model" required spellcheck="false" placeholder="deepseek-flash">
+        </label>
+        <label>
+          API 密钥
+          <input id="api-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="填写 API Key">
+        </label>
+        <div class="settings-result hidden" id="settings-result" role="status">
+        </div>
+        <div class="settings-footer">
+          <button class="primary-button" type="submit" id="save-settings">
+            保存设置
+          </button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="workspace-dialog">
+      <form id="workspace-form" class="settings-form">
+        <div class="dialog-heading">
+          <h2>项目文件夹</h2>
+          <button id="close-workspace" class="icon-button" type="button" aria-label="关闭新建项目">×</button>
+        </div>
+        <div id="project-list" class="project-list" aria-label="已有项目"></div>
+        <label>
+          项目名称
+          <input id="workspace-name" required maxlength="60" placeholder="例如，传感器接口设计">
+        </label>
+        <label>
+          操作文件夹
+          <input id="workspace-path" required spellcheck="false" placeholder="项目文件夹的绝对路径">
+        </label>
+        <p class="field-note">Agent 的文件读取和生成在此文件夹内进行。</p>
+        <div id="workspace-result" class="settings-result error hidden" role="alert"></div>
+        <div class="settings-footer"><button id="save-workspace" class="primary-button" type="submit">创建项目</button></div>
+      </form>
+    </dialog>
+    <dialog id="source-dialog">
+      <div class="dialog-heading">
+        <div>
+          <span class="eyebrow" id="source-kind">
+            知识库原文
+          </span>
+          <h2 id="source-title">
+          </h2>
+        </div>
+        <button class="icon-button" id="close-source" aria-label="关闭详情">
+          ×
+        </button>
+      </div>
+      <div class="document-content markdown" id="source-content">
+      </div>
+    </dialog>
+    <dialog id="monitor-dialog" class="monitor-dialog">
+      <div class="dialog-heading"><h2>测试中台</h2><div class="monitor-actions"><button id="refresh-monitor" class="secondary-button">刷新</button><button id="close-monitor" class="icon-button" aria-label="关闭测试中台">×</button></div></div>
+      <div class="monitor-body">
+        <div id="monitor-error" class="settings-result error hidden" role="alert"></div>
+        <div id="monitor-summary" class="metric-grid"></div>
+        <p class="monitor-note">回答完成后自动评估，每 3 秒更新。分数为模型估计；未评估或证据不足不会计为通过。</p>
+        <details class="metric-definitions"><summary>自动检查规则与覆盖范围</summary><p>回答相关性 ≥ 70%，器件事实证据支持度 ≥ 80%，召回相关性 ≥ 50%。事实或条件冲突触发告警；工程条件未确认、输入截断、引用不存在触发风险提示。超过 30 秒或 12000 Tokens 的运行单独提示。通过率只统计已完成自动评估的回答，不等同于真实准确率。普通问答只评相关性。</p><p>后台自动恢复待评估记录，失败最多重试 3 次；本机抽样率由 config.json 的 online_review_sample_rate 控制。评估失败、未抽样与等待状态分别保留，额外用量单独统计。</p></details>
+        <h3>质量趋势 <small>每日自动检查通过率 · UTC</small></h3>
+        <div id="monitor-trend" class="monitor-trend" aria-label="每日自动检查通过率趋势"></div>
+        <h3>异常监控</h3><div id="monitor-alerts" class="monitor-alerts"></div>
+        <div class="evaluation-heading"><h3>运行记录</h3><button id="export-monitor" class="secondary-button">导出监控数据</button></div>
+        <div class="monitor-filters"><input id="monitor-search" placeholder="搜索问题" aria-label="搜索监控问题"><select id="monitor-filter" aria-label="筛选运行"><option value="all">全部运行</option><option value="attention">异常运行</option><option value="pending">尚未评估</option></select></div>
+        <div id="monitor-runs" class="table-wrap"></div>
+        <section id="run-quality-detail" aria-live="polite"><p class="monitor-note">选择一轮问答，查看回答、引用和质量评审。</p></section>
+      </div>
+    </dialog>
+    <dialog id="tasks-dialog" class="tasks-dialog">
+      <div class="dialog-heading"><h2>任务模式</h2><button id="close-tasks" class="icon-button" aria-label="关闭任务模式">×</button></div>
+      <form id="task-form" class="task-form">
+        <label for="task-goal">目标</label><textarea id="task-goal" rows="3" maxlength="12000" required placeholder="例如：生成 3.3V、400kHz 的 TMP117 PCB，修正问题直至网表、ERC 和 DRC 通过"></textarea>
+        <label for="task-acceptance">验收条件</label><textarea id="task-acceptance" rows="2" maxlength="12000" placeholder="可选：地址 0x49、therm 低有效、32×24mm 双层板，附完整项目"></textarea>
+        <label for="task-deliverable">交付内容</label><select id="task-deliverable"><option value="auto">自动判断</option><option value="text">分析与文字</option><option value="tmp117_schematic">TMP117 原理图</option><option value="tmp117_pcb">TMP117 PCB</option><option value="project_files">项目文本文件</option></select>
+        <details><summary>执行限额</summary><div class="task-limits"><label>最多迭代<input id="task-max-iterations" type="number" min="0" max="100000000" value="0"></label><label>Token 软限额<input id="task-max-tokens" type="number" min="0" max="100000000" value="0"></label></div><p class="task-muted">0 表示不限。持续调用 API；可随时请求暂停，当前调用结束后生效。</p></details>
+        <p id="task-form-error" class="reference-warning" role="alert"></p>
+        <button type="submit" class="primary-button" id="start-task">开始任务</button>
+      </form>
+      <h3>当前项目任务</h3><div id="task-list" class="task-list"></div>
+    </dialog>
+    <dialog id="task-detail-dialog" class="tasks-dialog">
+      <div class="dialog-heading"><h2>任务进度</h2><button id="close-task-detail" class="icon-button" aria-label="关闭任务进度">×</button></div>
+      <div id="task-detail-content"></div>
+    </dialog>
+    <div class="toast hidden" id="toast" role="status">
+    </div>
+  </body>
+</html>

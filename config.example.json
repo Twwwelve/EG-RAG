@@ -1,0 +1,15 @@
+{
+  "vault": "vault",
+  "database": "runtime/knowledge.sqlite3",
+  "conversation_database": "runtime/conversations.sqlite3",
+  "exclude_dirs": ["模板", ".obsidian"],
+  "provider": "deepseek",
+  "api_base": "https://api.deepseek.com",
+  "model": "REPLACE_WITH_YOUR_MODEL",
+  "api_key": "",
+  "api_key_env": "DEEPSEEK_API_KEY",
+  "api_base_env": "DEEPSEEK_API_BASE",
+  "model_env": "DEEPSEEK_MODEL",
+  "thinking": "enabled",
+  "reasoning_effort": "high"
+}
