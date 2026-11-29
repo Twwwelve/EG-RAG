@@ -78,6 +78,8 @@ class Monitor:
                 "citations": len(citations), "valid_citations": len(citations & available)}
         data['designs'] = final.get('designs', []) or [e['result'] for e in tools
             if e.get('name') in {'build_tmp117_schematic','build_tmp117_pcb'} and isinstance(e.get('result'), dict) and e['result'].get('design_id')]
+        data['circuit_reviews'] = final.get('circuit_reviews', []) or [e['result'] for e in tools
+            if e.get('name') == 'review_circuit_claim' and isinstance(e.get('result'), dict) and 'document_hash' in e['result']]
         projections = [e for e in events if e['kind']=='context_prepared']
         data['context'] = {'request_chars':max((p['request_chars'] for p in projections),default=0),
                            'saved_chars':sum(p['saved_chars'] for p in projections), 'version':'eg-harness-v1'}
@@ -161,6 +163,6 @@ class Monitor:
         automatic_summary,alerts,trends=report(runs)
         summary.update(automatic_summary)
         # Full answer/evidence is loaded on demand, keeping live polling small.
-        compact = [{k:v for k,v in r.items() if k not in {'answer','evidence','tools','history','model_spans','designs'}} for r in runs[:100]]
+        compact = [{k:v for k,v in r.items() if k not in {'answer','evidence','tools','history','model_spans','designs','circuit_reviews'}} for r in runs[:100]]
         return {"summary": summary, "runs": compact, "evaluations": evaluations,
                 "alerts":alerts[:100],"trends":trends,"policy":POLICY}

@@ -22,7 +22,7 @@ class WorkspaceFlow(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         (self.root / 'vault').mkdir()
         (self.root / 'vault/器件.md').write_text('# TMP117\n共享器件知识', encoding='utf-8')
         self.folder = self.root / 'design'

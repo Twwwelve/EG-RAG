@@ -53,6 +53,29 @@ class Knowledge:
         db.commit()
         return db
 
+    def install_circuit_notes(self):
+        """Copy public starter notes into Obsidian, preserving existing user edits."""
+        from shutil import copyfileobj
+        source = Path(__file__).resolve().parents[1] / 'knowledge-pack'
+        notes = sorted(source.glob('*.md'))
+        if not notes or not self.vault.is_dir():
+            raise ValueError('公共电路知识包或 Obsidian vault 不存在。')
+        folder = self.vault / '电路参考'
+        if not folder.resolve().is_relative_to(self.vault):
+            raise ValueError('电路参考目录超出 vault。')
+        folder.mkdir(exist_ok=True)
+        added, existing = [], []
+        for note in notes:
+            destination = folder / note.name
+            try:
+                with note.open('rb') as src, destination.open('xb') as dst:
+                    copyfileobj(src, dst)
+            except FileExistsError:
+                existing.append(note.name)
+            else:
+                added.append(note.name)
+        return {'added': added, 'existing': existing, 'index': self.index()}
+
     def segments(self, path):
         if path.suffix.lower() == ".pdf":
             try:

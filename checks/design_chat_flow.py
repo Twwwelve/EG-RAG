@@ -43,7 +43,7 @@ class DesignChatFlow(unittest.TestCase):
             self.assertNotIn('write_project_file',names)
             return io.BytesIO(json.dumps({'choices':[{'message':{'role':'assistant','content':'ok'}}]}).encode())
         with patch('eg_rag.integrations.llm.urllib.request.urlopen',side_effect=response):
-            api_chat([{'role':'user','content':'hello'}],self.kb.config)
+            api_chat([{'role':'user','content':'生成 TMP117 原理图'}],{**self.kb.config, '_cad_enabled': True})
 
     def test_tool_failure_is_retained_without_pass_claim(self):
         from types import SimpleNamespace
@@ -115,7 +115,7 @@ class DesignChatFlow(unittest.TestCase):
             if count==1:return {'tool_calls':[{'id':'once','type':'function','function':{'name':'build_tmp117_schematic','arguments':'{}'}}]}
             raise ValueError('simulated provider failure after CAD')
         with patch('eg_rag.conversation_graph.execute_tool',return_value=design) as tool:
-            with self.assertRaises(ValueError):run_query(self.kb,'generate',session_id='recover-cad',chat=chat)
+            with self.assertRaises(ValueError):run_query(self.kb,'generate TMP117 schematic',session_id='recover-cad',chat=chat)
             self.assertEqual(tool.call_count,1)
             history=conversation_history(self.kb,'recover-cad')
             self.assertEqual(history['messages'][-1]['designs'],[design])

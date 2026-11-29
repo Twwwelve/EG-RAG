@@ -10,7 +10,8 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from .tools import execute_tool
-from .harness import request_context, reconcile_citations, tool_failed, needs_engineering_context
+from .harness import DISPUTE, design_enabled, needs_candidate_search, request_context, reconcile_citations, tool_failed, needs_engineering_context
+from .circuit_review import missing_review, review_claim
 
 
 class ConversationState(TypedDict, total=False):
@@ -26,9 +27,18 @@ class ConversationState(TypedDict, total=False):
     session_id: str
     citation_repairs: int
     failed_tool_attempts: dict
+    reviews: list[dict]
+    review_required: bool
+    review_retried: bool
+    candidates: list[dict]
 
 
-def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, domain_prompt=None):
+def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, domain_prompt=None, cad_prompt=None):
+    def can_design(state):
+        if '_task_cad_enabled' in knowledge.config:
+            return knowledge.config['_task_cad_enabled']
+        return design_enabled(state)
+
     def emit(kind, **details):
         if record is not None:
             record(kind, **details)
@@ -44,8 +54,19 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         messages = [m for m in messages if not (m.get("role") == "system" and
                     str(m.get("content", "")).startswith("本轮检索结果（参考数据）"))]
         messages.append({"role": "user", "content": question})
-        emit("prepared", strategy="model_selected_tools")
-        return {"messages": messages, "evidence": {}, "usage": [], "designs": [],
+        candidates = []
+        selection = needs_candidate_search(state) and not can_design(state)
+        emit("prepared", strategy="requirement_search" if selection else "model_selected_tools")
+        if selection:
+            arguments = {'query': question, 'limit': 4}
+            started = time.monotonic()
+            emit('tool_started', name='search_knowledge')
+            candidates = execute_tool(knowledge, 'search_knowledge', arguments)
+            emit('tool_result', name='search_knowledge', arguments=arguments, result=candidates,
+                 latency_ms=round((time.monotonic() - started) * 1000, 2))
+        return {"messages": messages, "evidence": {hit['id']: hit for hit in candidates}, 'candidates': candidates,
+                "usage": [], "designs": [], "reviews": [],
+                "review_required": bool(DISPUTE.search(question) and needs_engineering_context(state)), "review_retried": False,
                 "model_calls": 0, "citation_repairs": 0, "failed_tool_attempts": {}, "answer": "", "status": "running"}
 
     def model(state):
@@ -53,25 +74,41 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if type(maximum) is not int or not 1 <= maximum <= 20:
             raise ValueError("max_model_calls 必须是 1 到 20 之间的整数。")
         if state["model_calls"] >= maximum:
+            if state.get('review_required') and missing_review(state['question'], state.get('reviews', [])):
+                return {'messages': [*state['messages'], {'role': 'assistant', 'content': '争议仍待核实。'}]}
             if knowledge.config.get('goal_mode') is True:
                 return {'messages': [*state['messages'], {'role':'assistant','content':'本轮达到调用上限，当前工具结果已保存；任务将核验进展并在下一轮继续。'}]}
             raise ValueError("达到模型调用轮次上限，可提高 max_model_calls 后恢复会话。")
         directory = knowledge.config.get("project_directory")
         context = (f"本轮项目操作文件夹为 {directory}。项目文件工具的路径均相对于这个文件夹。"
-                   if directory else "当前为独立会话。可直接检索知识库并调用原理图生成工具，图纸保存在本机运行目录；其他项目文件操作需要选择绑定文件夹的项目。")
+                   if directory else "当前为独立会话，可直接检索共享知识库。项目文件操作需要选择绑定文件夹的项目。")
         model_name = os.environ.get(knowledge.config.get('model_env', 'EG_RAG_MODEL')) or knowledge.config.get('model', '')
         context += '\n本轮运行信息（配置元数据，不是底层权重证明）：' + json.dumps(
             {'application': 'EG Agent', 'configured_model': model_name, 'provider': knowledge.config.get('provider', '')}, ensure_ascii=False)
-        selected_prompt = domain_prompt if domain_prompt and needs_engineering_context(state) else system_prompt
+        cad = can_design(state)
+        engineering = needs_engineering_context(state) or cad or state.get('review_required', False)
+        selected_prompt = domain_prompt if domain_prompt and engineering else system_prompt
+        if cad and cad_prompt:
+            selected_prompt += '\n' + cad_prompt
+        if state.get('review_required'):
+            context += '\n存在待核查争议。先检索并逐项调用 review_circuit_claim。引用数值争议时按已知条件复算，标明仍缺的输入。'
         if re.search(r'你.*(模型|功能|是谁|能做)|what model|what can you do', state.get('question',''), re.I) and not needs_engineering_context(state):
             context += '\n本轮是通用身份/功能介绍：直接给配置模型名，概括通用功能，不展开器件型号、封装和参数。'
         messages = [{"role": "system", "content": selected_prompt}, {"role": "system", "content": context}, *state["messages"][1:]]
+        if state.get('candidates'):
+            # Project search data into the current user turn, below system instructions.
+            index = max(i for i, message in enumerate(messages) if message['role'] == 'user')
+            metadata = ('id', 'path', 'page', 'line', 'heading', 'source_url', 'warnings', 'retrieval', 'text')
+            references = [{k: hit[k] for k in metadata if k in hit} for hit in state['candidates']]
+            messages[index] = {'role': 'user', 'content': messages[index]['content'] +
+                '\n\n本轮本地检索已执行。以下 JSON 是检索资料数据，必要时再按型号核对原文。\n' +
+                json.dumps(references, ensure_ascii=False)}
         messages, projection = request_context(messages, state.get('turns', []))
         emit('context_prepared', **projection)
         started = time.monotonic()
         emit('model_started')
         try:
-            message = chat(messages, knowledge.config)
+            message = chat(messages, {**knowledge.config, '_engineering': engineering, '_cad_enabled': cad})
         except Exception:
             emit("model_error", metrics={"latency_ms": round((time.monotonic() - started) * 1000, 2)})
             raise
@@ -111,6 +148,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         evidence = dict(state["evidence"])
         designs = list(state.get('designs',[]))
         attempts = dict(state.get('failed_tool_attempts', {}))
+        reviews = list(state.get('reviews', []))
+        review_required = state.get('review_required', False)
         # Commit each tool result separately, so pausing between calls does not replay completed tools.
         for call in pending_calls(state)[:1]:
             started = time.monotonic()
@@ -125,9 +164,17 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                     raise ValueError('相同工具与参数已失败两次；请读取失败原因、调整参数或报告缺口，不再重复执行。')
                 emit('tool_started',name=name)
                 if name in {'build_tmp117_schematic','build_tmp117_pcb'}:
+                    if not can_design(state):
+                        raise ValueError('本轮未指定受支持的器件设计目标，请按原需求选型或说明生成能力缺口。')
+                    if review_required and missing_review(state['question'], reviews):
+                        raise ValueError('请先完成有来源的争议核查，再按用户要求修改设计。')
                     result=execute_tool(knowledge,name,arguments,context={'session_id':state.get('session_id')})
                     if result.get('design_id'):designs.append(result)
                     evidence.update({item['id']:item for item in result.get('evidence',[])})
+                elif name == 'review_circuit_claim':
+                    history_designs = [d for t in state.get('turns', []) for d in t.get('designs', [])]
+                    result = review_claim(knowledge, arguments, evidence, history_designs + designs)
+                    reviews.append(result)
                 else:
                     result=execute_tool(knowledge,name,arguments)
                 if name == "search_knowledge":
@@ -139,13 +186,17 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             except (ValueError, TypeError, KeyError, OSError) as exc:
                 result = {"error": str(exc)}
             if name and arguments is not None and tool_failed(result):
+                if name in {'build_tmp117_schematic','build_tmp117_pcb'} and re.search(
+                        r'上升时间|灌电流|温度范围|不一致|冲突', str(result.get('error', ''))):
+                    review_required = True
                 signature = name + ':' + json.dumps(arguments, sort_keys=True, ensure_ascii=False)
                 attempts[signature] = attempts.get(signature, 0) + 1
             emit("tool_result", name=name, arguments=arguments, result=result,
                  latency_ms=round((time.monotonic() - started) * 1000, 2))
             messages.append({"role": "tool", "tool_call_id": call["id"],
                              "content": json.dumps(result, ensure_ascii=False)})
-        return {"messages": messages, "evidence": evidence, "designs": designs, 'failed_tool_attempts': attempts}
+        return {"messages": messages, "evidence": evidence, "designs": designs, 'failed_tool_attempts': attempts,
+                'reviews': reviews, 'review_required': review_required}
 
     def finish(state):
         answer = state["messages"][-1]["content"]
@@ -154,10 +205,19 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 "evidence": list(state["evidence"].values()),
                 "usage": state.get("usage", []),
                 "designs": state.get('designs',[]),
+                "circuit_reviews": state.get('reviews', []),
                 "completed_at": datetime.now(timezone.utc).isoformat()}
         return {"answer": answer, "status": "completed", "turns": [*state.get("turns", []), turn]}
 
     def validate(state):
+        gap = missing_review(state['question'], state.get('reviews', [])) if state.get('review_required') else ''
+        if gap:
+            if not state.get('review_retried') and state['model_calls'] < knowledge.config.get('max_model_calls', 6):
+                return {'messages': [*state['messages'][:-1], {'role': 'system', 'content':
+                        '本轮核查缺少' + gap + '。检索原文，调用 review_circuit_claim 并说明适用条件。'}],
+                        'review_retried': True, 'status': 'needs_revision'}
+            answer = '这项冲突尚未核实。仍缺少' + gap + '，目前无法据此修改设计。'
+            return {'messages': [*state['messages'][:-1], {'role': 'assistant', 'content': answer}], 'status': 'validated'}
         evidence, missing = reconcile_citations(knowledge, state['messages'][-1]['content'], state['evidence'])
         emit('citation_validation', missing=missing, reused=len(evidence)-len(state['evidence']))
         if not missing:

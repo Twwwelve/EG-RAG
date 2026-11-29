@@ -23,8 +23,7 @@ def response(message):
 
 class DeepSeekTests(unittest.TestCase):
     def setUp(self):
-        self.config = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
-        self.config["api_key"] = ""
+        self.config = json.loads((ROOT / "config.example.json").read_text(encoding="utf-8"))
 
     @patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}, clear=True)
     def test_default_deepseek_request(self):
@@ -38,7 +37,7 @@ class DeepSeekTests(unittest.TestCase):
             self.assertEqual(body["model"], self.config["model"])
             self.assertEqual(body["thinking"], {"type": "enabled"})
             self.assertEqual({t['function']['name'] for t in body['tools']},
-                             {'search_knowledge', 'read_evidence', 'read_url', 'build_tmp117_schematic', 'build_tmp117_pcb'})
+                             {'search_knowledge', 'read_evidence', 'read_url'})
             self.assertIs(api_chat, transport)
 
     @patch.dict(os.environ, {}, clear=True)
@@ -106,7 +105,12 @@ class DeepSeekTests(unittest.TestCase):
     def test_cli_from_external_working_directory(self):
         env = dict(os.environ, PYTHONPATH=str(ROOT))
         with tempfile.TemporaryDirectory() as directory:
-            result = subprocess.run([sys.executable, "-m", "eg_rag", "search", "去耦电容", "--part", "TMP117", "--limit", "1"],
+            root = Path(directory)
+            (root / 'notes').mkdir()
+            (root / 'notes/TMP117.md').write_text('# TMP117\n去耦电容 0.1 µF', encoding='utf-8')
+            path = root / 'fixture.json'
+            path.write_text(json.dumps({'vault': 'notes', 'database': 'index.db'}), encoding='utf-8')
+            result = subprocess.run([sys.executable, "-m", "eg_rag", "--config", str(path), "search", "去耦电容", "--part", "TMP117", "--limit", "1"],
                                     cwd=directory, env=env, capture_output=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("0.1 µF", json.loads(result.stdout)[0]["text"])

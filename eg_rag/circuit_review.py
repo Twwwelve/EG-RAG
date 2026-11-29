@@ -1,0 +1,116 @@
+"""Conditioned calculations and source checks for electronic circuit questions."""
+import math
+import re
+
+
+INPUTS = {
+    'rc_lowpass': ('r_ohm', 'c_nf'),
+    'noninverting_gain': ('rf_ohm', 'rg_ohm'),
+    'buck_ccm': ('vin_v', 'vout_v', 'l_uh', 'frequency_khz'),
+    'i2c_pullup': ('pullup_ohm', 'bus_pf', 'tolerance_pct', 'rise_limit_ns',
+                   'vpull_v', 'vol_max_v', 'iol_ma'),
+}
+
+
+def missing_review(question, reviews):
+    """Report missing verification methods without declaring a claim true."""
+    if not reviews:
+        return '对应版本的资料原文与适用条件'
+    formulas = {
+        'i2c_pullup': r'上拉|pull.?up',
+        'rc_lowpass': r'截止频率|cutoff',
+        'noninverting_gain': r'同相.{0,6}增益',
+        'buck_ccm': r'电感纹波|电感.{0,8}峰峰',
+    }
+    quantitative = re.search(r'\d\s*(?:[kmunpµμ]?Ω|欧|[knpµμ]?F\b|[kM]?Hz|[nµμm]?s\b|倍)|复算|计算', question, re.I)
+    for method, pattern in formulas.items():
+        if quantitative and re.search(pattern, question, re.I) and not any(
+                r.get('calculation', {}).get('method') == method for r in reviews):
+            return '复算所需的输入、单位和结果（' + ', '.join(INPUTS[method]) + '）'
+    if re.search(r'这(?:次|个|块|张).{0,12}(?:网表|ERC|DRC)|(?:ERC|DRC|网表).{0,8}(?:已?通过|零错误|0错误)', question, re.I):
+        if not any(r.get('recorded_design') for r in reviews):
+            return '本会话对应的实际设计检查记录'
+    return ''
+
+
+def calculate(kind, values):
+    if not isinstance(kind, str) or kind not in INPUTS:
+        raise ValueError('计算类型未知。')
+    if not isinstance(values, dict) or set(values) != set(INPUTS[kind]):
+        raise ValueError('需要完整输入（单位见字段名）：' + ', '.join(INPUTS[kind]))
+    for name, value in values.items():
+        if type(value) not in (int, float) or not 0 <= value <= 1e20 or (not value and name != 'tolerance_pct'):
+            raise ValueError('数值无效：' + name)
+    if kind == 'rc_lowpass':
+        tau = values['r_ohm'] * values['c_nf'] * 1e-9
+        result = {'cutoff_hz': 1 / (2 * math.pi * tau), 'time_constant_s': tau}
+        scope = '一阶无源低通，理想电压源、高阻负载，标称值。'
+    elif kind == 'noninverting_gain':
+        result = {'gain_v_per_v': 1 + values['rf_ohm'] / values['rg_ohm']}
+        scope = '理想运放在线性负反馈区的低频增益；实际带宽、共模和摆幅另核对。'
+    elif kind == 'buck_ccm':
+        duty = values['vout_v'] / values['vin_v']
+        if duty >= 1:
+            raise ValueError('理想降压模型需要 Vin 大于 Vout。')
+        result = {'duty': duty, 'ripple_pp_a': (values['vin_v'] - values['vout_v']) * duty /
+                  (values['l_uh'] * values['frequency_khz'] * 1e-3)}
+        scope = '理想稳态连续导通 Buck 的峰峰电感纹波；实际开关频率、损耗及限流另核对。'
+    else:
+        r = values['pullup_ohm']
+        tol = values['tolerance_pct'] / 100
+        drop = values['vpull_v'] - values['vol_max_v']
+        if tol >= 1 or drop <= 0:
+            raise ValueError('公差须小于 100%，上拉电压须大于 VOLmax。')
+        high_r = r * (1 + tol)
+        rise = .8473 * high_r * values['bus_pf'] * .001
+        sink = 1000 * drop / (r * (1 - tol))
+        result = {'worst_rise_ns': rise, 'worst_sink_ma': sink,
+                  'max_bus_pf': values['rise_limit_ns'] / (.0008473 * high_r),
+                  'within_limits': rise <= values['rise_limit_ns'] and sink <= values['iol_ma']}
+        scope = '单电源无源等效上拉、集中总线电容和给定阻值公差；输入电容应取设计上界。'
+    if any(not math.isfinite(v) for v in result.values()):
+        raise ValueError('输入超出计算范围。')
+    return {'method': kind, 'inputs': values, 'result': result, 'scope': scope}
+
+
+REVIEW_TOOL = {'type': 'function', 'function': {
+    'name': 'review_circuit_claim',
+    'description': '逐项核查手册、设计计算和工具结论。先检索本轮证据，提供逐字摘录。'
+                   '计算时传明确输入和单位，缺少条件时说明。原理图/PCB检查可引用本会话实际 design_id。',
+    'parameters': {'type': 'object', 'properties': {
+        'claim': {'type': 'string'}, 'source_id': {'type': 'string'}, 'quote': {'type': 'string'},
+        'source_kind': {'type': 'string', 'enum': ['limit', 'recommendation', 'example', 'principle']},
+        'assumptions': {'type': 'string'}, 'design_id': {'type': 'string'},
+        'calculation': {'type': 'string', 'enum': list(INPUTS)},
+        'inputs': {'type': 'object', 'description': '每种计算的必填字段：' + str(INPUTS),
+                   'properties': {key: {'type': 'number'} for keys in INPUTS.values() for key in keys},
+                   'additionalProperties': False}},
+        'required': ['claim', 'source_id', 'quote', 'source_kind', 'assumptions'], 'additionalProperties': False}}}
+
+
+def review_claim(knowledge, arguments, evidence, designs):
+    schema = REVIEW_TOOL['function']['parameters']
+    if (not isinstance(arguments, dict) or set(arguments) - schema['properties'].keys() or
+            any(not isinstance(arguments.get(k), str) or not arguments[k].strip() for k in schema['required'])):
+        raise ValueError('请提供争议、来源、摘录、来源类别和适用假设。')
+    if arguments['source_kind'] not in schema['properties']['source_kind']['enum']:
+        raise ValueError('来源类别无效。')
+    identifier = arguments['source_id']
+    if identifier not in evidence:
+        raise ValueError('请先在本轮读取对应证据。')
+    hit = knowledge.read(identifier)
+    if arguments['quote'] not in hit['text']:
+        raise ValueError('摘录与当前版本证据不匹配。')
+    report = {k: arguments[k] for k in schema['required']}
+    report.update(path=hit['path'], document_hash=hit['document_hash'])
+    if 'calculation' in arguments or 'inputs' in arguments:
+        try:
+            report['calculation'] = calculate(arguments.get('calculation'), arguments.get('inputs'))
+        except (ZeroDivisionError, OverflowError):
+            raise ValueError('输入超出计算范围。') from None
+    if 'design_id' in arguments:
+        design = next((d for d in designs if d.get('design_id') == arguments['design_id']), None)
+        if not design:
+            raise ValueError('本会话没有对应的设计工具记录。')
+        report['recorded_design'] = {k: design[k] for k in ('design_id', 'status', 'requirements', 'checks', 'pcb') if k in design}
+    return report

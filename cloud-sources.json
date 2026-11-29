@@ -1,6 +1,9 @@
 {
   "description": "电子电路原厂资料清单；sync-sources 实际读取正文后才成为技术证据。",
   "sources": [
+    {"title": "TI TLV9002 双运放 信号调理 同相放大", "url": "https://www.ti.com/lit/ds/symlink/tlv9002.pdf"},
+    {"title": "TI TLV7031 TLV7041 比较器 阈值检测 推挽 开漏", "url": "https://www.ti.com/lit/ds/symlink/tlv7031.pdf"},
+    {"title": "TI TPS62160 同步降压 可调电源", "url": "https://www.ti.com/lit/ds/symlink/tps62160.pdf"},
     {"title": "TI TMP117 温度传感器 I2C 供电 去耦", "url": "https://www.ti.com/lit/ds/symlink/tmp117.pdf"},
     {"title": "TI LM358 LM358B 双运放 放大器", "url": "https://www.ti.com/lit/ds/symlink/lm358.pdf"},
     {"title": "TI NE555 定时器 振荡器", "url": "https://www.ti.com/lit/ds/symlink/ne555.pdf"},

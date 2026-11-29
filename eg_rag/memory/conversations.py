@@ -52,6 +52,8 @@ class Conversations:
             raise ValueError("conversation_database 需要与知识索引 database 使用不同文件。")
         self.vault = str(knowledge.vault)
         self.legacy_vault = knowledge.config.get("legacy_vault")
+        if self.legacy_vault:
+            self.legacy_path = str((knowledge.config_directory / self.legacy_vault).resolve())
 
     def connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -68,7 +70,8 @@ class Conversations:
                 if "duplicate column" not in str(exc).lower():
                     raise
         if self.legacy_vault:
-            connection.execute("UPDATE agent_sessions SET vault=? WHERE vault=?", (self.vault, self.legacy_vault))
+            connection.execute("UPDATE agent_sessions SET vault=? WHERE vault IN (?,?)",
+                               (self.vault, self.legacy_vault, self.legacy_path))
         connection.commit()
         return connection
 

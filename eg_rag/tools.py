@@ -1,8 +1,9 @@
 """Tool schemas exposed to the model by the Agent."""
+from .circuit_review import REVIEW_TOOL
 
 KNOWLEDGE_TOOLS = [
     {"type": "function", "function": {
-        "name": "search_knowledge", "description": "检索本地器件知识库，返回证据 ID、来源、条件警告和内容。query 保留封装、温度及比较/设计意图。单型号传 part，多型号全部写进 query、part 留空。",
+        "name": "search_knowledge", "description": "检索电路原理、模块、设计计算与器件资料。无指定型号时用功能和条件检索，part 留空；明确单型号时传 part。返回证据 ID、来源和正文。",
         "parameters": {"type": "object", "properties": {
             "query": {"type": "string"}, "part": {"type": "string"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 20}
@@ -58,6 +59,17 @@ DESIGN_TOOLS.append({'type':'function','function':{
         'board_height_mm':{'type':'number','minimum':24,'maximum':60}}}}})
 
 TOOLS = KNOWLEDGE_TOOLS + PROJECT_TOOLS + DESIGN_TOOLS
+
+
+def tools_for_turn(config):
+    selected = list(KNOWLEDGE_TOOLS)
+    if config.get('_engineering'):
+        selected.append(REVIEW_TOOL)
+    if config.get('project_directory'):
+        selected.extend(PROJECT_TOOLS)
+    if config.get('_cad_enabled'):
+        selected.extend(DESIGN_TOOLS)
+    return selected
 
 
 def execute_tool(knowledge, name, arguments, *, context=None):

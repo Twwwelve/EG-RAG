@@ -151,6 +151,12 @@ def search(kb, query, limit, part='', path=None, page=None):
             for rank,row in enumerate(group,1): ranks[row['id']]=ranks.get(row['id'],0)+1/(60+rank)
         candidates=[by_id[i] for i in sorted(ranks,key=lambda i:(-ranks[i],i))[:count]]
         reranked=0
+        # In an open-ended circuit question, a precise lexical hit can have no dense
+        # vote at all. Keep one such source visible in a multi-result response.
+        if not filters['models'] and not filters['complex'] and limit >= 2 and lexical:
+            first = lexical[0]
+            if all(r['id'] != first['id'] for r in candidates[:limit]):
+                candidates = [*candidates[:limit-1], first, *(r for r in candidates[limit-1:] if r['id'] != first['id'])]
         if filters['complex']:
             maximum=kb.config.get('adaptive_rerank_candidates',6)
             if type(maximum) is not int or not 2<=maximum<=12: maximum=6

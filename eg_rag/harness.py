@@ -3,14 +3,51 @@ import copy
 import hashlib
 import json
 import re
+from .engineering_retrieval import models
 
 VERSION = 'eg-harness-v1'
+
+CAD_OBJECT = r'原理图|电路图|电路板|PCB|schematic|布线|板图|KiCad\s*(?:工程|项目)'
+CAD_ACTION = r'生成|画|绘制|导出|制作|布局|布线|重跑|重新核验|设计|build|generate|draw|route|export|design'
+DISPUTE = re.compile(r'冲突|矛盾|不一致|不相符|相悖|相反|工具拒绝|手册.{0,24}(?:但是|但|却)|(?:datasheet|manual).{0,60}(?:conflict|contradict|disagree)', re.I)
+
+
+def requested_cad(question):
+    """Recognize an artifact request independently of the planner's proposal."""
+    if re.search(r'不要(?:生成|画|设计)|不需要(?:生成|画)|仅分析|只(?:需)?(?:解释|分析|说明)|(?:解释|介绍|如何|怎样).{0,4}(?:生成|绘制|设计)', question):
+        return False
+    return bool(re.search(CAD_OBJECT, question, re.I) and re.search(CAD_ACTION, question, re.I))
+
+
+def tmp117_only(question):
+    parts = models(question)
+    return bool(parts) and parts <= {'TMP117', 'TMP117AIDRVR'} and not re.search(
+        r'(?:不要|不用|排除|替代|替换掉|参照|参考|类似|without)\s*TMP117|'
+        r'TMP117\s*(?:只是示例|仅作参考|替换为|换成|换为|为例)', question, re.I)
+
+
+def needs_candidate_search(state):
+    question = state['question']
+    return bool(not models(question) and needs_engineering_context(state)
+                and re.search(r'选型|选哪|选什么|怎么选|如何选|怎样选|推荐.{0,8}(?:器件|芯片|运放)|选择.{0,12}(?:器件|模块|运放|转换器|比较器)', question))
+
+
+def design_enabled(state):
+    question = state['question']
+    if requested_cad(question) and tmp117_only(question):
+        return True
+    previous = state.get('turns', [])[-1:]
+    return bool(previous and previous[0].get('designs') and
+                re.match(r'^(改成|改为|改用|把.{0,12}改|重新生成|重跑|继续生成|再生成)', question) and
+                re.search(r'供电|电压|地址|上拉|温度|阈值|尺寸|速率|alert|therm|0x|\d\s*(?:v|k?hz|mm|pf|度|℃)|原理图|pcb|板图|^重跑$', question, re.I) and
+                (not models(question) or tmp117_only(question)) and
+                not re.search(r'其他器件|别的器件|换型号|另一种|另外一种|换个', question))
 
 
 def needs_engineering_context(state):
     question = state.get('question', '')
-    pattern = r'电子|器件|电路|PCB|KiCad|TMP\d|LM\d|I[²2]C|供电|引脚|封装|电容|电阻|测温|ALERT|上拉|风机|吹风机|寄存器|网表|ERC|DRC'
-    if re.search(pattern, question, re.I):
+    pattern = r'电子|器件|电路|PCB|KiCad|I[²2]C|供电|引脚|封装|电容|电阻|测温|ALERT|上拉|风机|寄存器|网表|ERC|DRC|降压|升压|运放|分压|滤波|带宽|比较器|迟滞|采样|稳压|放大器|阈值|BUCK|MOSFET|op.?amp|voltage divider|low.pass|comparator|ADC|LDO'
+    if models(question) or re.search(pattern + r'|数据手册|手册.{0,16}(推荐|典型)|上升时间|\d\s*V\s*(转|降至|升至)\s*\d', question, re.I):
         return True
     if re.search(r'你.*(模型|功能|是谁|能做)|what model|what can you do', question, re.I):
         return False
@@ -23,7 +60,7 @@ def needs_engineering_context(state):
     # Explicit short follow-ups inherit the topic; a new general question does not.
     if re.search(r'^(方案|继续|改成|改为|其他不变|保持|下一步|可以|确认|用这个)', question):
         prior = state.get('turns', [])[-1:]
-        return bool(prior and re.search(pattern, prior[0]['question'], re.I))
+        return bool(prior and (models(prior[0]['question']) or re.search(pattern, prior[0]['question'], re.I)))
     return False
 
 

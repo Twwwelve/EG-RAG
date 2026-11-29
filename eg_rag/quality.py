@@ -33,7 +33,7 @@ def review_answer(run, config, chat=api_chat):
     truncated = False
     for item in run.get('evidence', []):
         for source in [item, *item.get('source_context', [])]:
-            if source.get('id') in evidence:
+            if not source.get('id') or source['id'] in evidence:
                 continue
             metadata = {k: source.get(k, item.get(k)) for k in ('path','page','line','heading','source_url') if source.get(k,item.get(k)) is not None}
             content = source.get('text', '') + '\n来源元数据：' + json.dumps(metadata, ensure_ascii=False)
@@ -42,6 +42,9 @@ def review_answer(run, config, chat=api_chat):
             if kept:
                 evidence[source['id']] = kept
                 budget -= len(kept)
+    for index, review in enumerate(run.get('circuit_reviews', [])[-8:]):
+        if 'calculation' in review:
+            evidence[f'tool:calculation:{index}'] = json.dumps(review['calculation'], ensure_ascii=False)
     for design in run.get('designs', [])[-3:]:
         facts = {key: design[key] for key in ('status','kind','title','requirements','checks','pcb','assumptions','error') if key in design}
         def flatten(value, path=''):

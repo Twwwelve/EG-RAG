@@ -25,6 +25,7 @@ def main():
     web = commands.add_parser("web", help="启动可视化聊天界面")
     web.add_argument("--port", type=int, default=8765)
     commands.add_parser("index", help="增量同步 Markdown 和 PDF 索引")
+    commands.add_parser("install-circuit-notes", help="将公共电路笔记安装到 Obsidian 并建立索引")
     search = commands.add_parser("search", help="本地检索，返回 JSON")
     search.add_argument("query")
     search.add_argument("--part", default="", help="精确型号词过滤，例如 TMP117")
@@ -65,6 +66,9 @@ def main():
             workspace = Workspaces(Configuration(args.config)).get(args.workspace)
             overrides = Workspaces(Configuration(args.config)).overrides(workspace)
         knowledge = Knowledge(args.config, overrides=overrides)
+        if args.command == 'install-circuit-notes':
+            print(json.dumps(knowledge.install_circuit_notes(), ensure_ascii=False, indent=2))
+            return 0
         if args.command == "chat":
             return chat_console(knowledge, args.session)
         if args.command == "history":

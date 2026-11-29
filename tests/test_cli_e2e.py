@@ -50,10 +50,13 @@ class CliEndToEndTests(unittest.TestCase):
             thread.start()
             try:
                 with tempfile.TemporaryDirectory() as directory:
-                    config = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+                    config = json.loads((ROOT / "config.example.json").read_text(encoding="utf-8"))
                     # This CLI contract check must not download models based on local preferences.
                     config["retrieval_strategy"] = "bm25"
-                    config["vault"] = str(ROOT / "vault")
+                    config["vault"] = "notes"
+                    notes = Path(directory) / "notes"
+                    notes.mkdir()
+                    (notes / "TMP117.md").write_text("# TMP117\n去耦电容 0.1 µF", encoding="utf-8")
                     config["database"] = str(Path(directory) / "index.sqlite3")
                     config_path = Path(directory) / "config.json"
                     config_path.write_text(json.dumps(config), encoding="utf-8")

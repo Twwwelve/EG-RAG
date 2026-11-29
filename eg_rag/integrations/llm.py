@@ -6,7 +6,7 @@ import time
 import urllib.error
 import urllib.request
 
-from ..tools import TOOLS, KNOWLEDGE_TOOLS, DESIGN_TOOLS
+from ..tools import tools_for_turn
 
 
 def api_chat(messages, config, *, allow_tools=True):
@@ -19,13 +19,12 @@ def api_chat(messages, config, *, allow_tools=True):
     missing = [name for name, value in ((base_env, base), (key_env, key), (model_env, model)) if not value]
     if missing:
         raise ValueError("请在配置文件填写 API 地址、模型和 api_key，或设置环境变量 " + "、".join(missing) + "。")
-    tools = TOOLS if config.get("project_directory") else KNOWLEDGE_TOOLS + DESIGN_TOOLS
     payload = {"model": model, "messages": messages}
     if config.get('_json_output') and not allow_tools:
         payload['response_format'] = {'type': 'json_object'}
         payload['max_tokens'] = 10000
     if allow_tools:
-        payload.update(tools=tools, tool_choice="auto")
+        payload.update(tools=tools_for_turn(config), tool_choice="auto")
     if config.get("provider") == "deepseek":
         effort = config.get("reasoning_effort", "high")
         if effort not in {"low", "high", "max"}:

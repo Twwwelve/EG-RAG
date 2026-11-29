@@ -120,11 +120,11 @@
               日常问答、代码与写作，也可以查阅器件资料。
             </p>
             <div class="suggestions">
-              <button data-prompt="TMP117 的去耦电容应该怎么连接？请引用手册依据。">
+              <button data-prompt="3.3 V 电源下要放大慢速传感器信号，该怎样选择运放？">
                 <span>
                   ↗
                 </span>
-                TMP117 的去耦电容怎么接？
+                如何选择传感器前端运放？
               </button>
               <button data-prompt="如何根据总线条件选择 I²C 上拉电阻？">
                 <span>
@@ -132,11 +132,11 @@
                 </span>
                 如何选择 I²C 上拉电阻？
               </button>
-              <button data-prompt="请设计 TMP117 电路板：3.3 V、400 kHz、地址 0x49，ALERT 为 therm 低有效、30/40°C 阈值。使用默认双层矩形模块，生成原理图和 PCB，自动布局布线并运行 ERC、网表核验和 DRC。">
+              <button data-prompt="12 V 输入要得到 3.3 V、0.5 A 输出，比较降压方案并列出选型条件。">
                 <span>
                   ↗
                 </span>
-                生成 TMP117 电路板并核验
+                如何设计 12 V 转 3.3 V 电源？
               </button>
             </div>
           </div>
@@ -354,8 +354,8 @@
     <dialog id="tasks-dialog" class="tasks-dialog">
       <div class="dialog-heading"><h2>任务模式</h2><button id="close-tasks" class="icon-button" aria-label="关闭任务模式">×</button></div>
       <form id="task-form" class="task-form">
-        <label for="task-goal">目标</label><textarea id="task-goal" rows="3" maxlength="12000" required placeholder="例如：生成 3.3V、400kHz 的 TMP117 PCB，修正问题直至网表、ERC 和 DRC 通过"></textarea>
-        <label for="task-acceptance">验收条件</label><textarea id="task-acceptance" rows="2" maxlength="12000" placeholder="可选：地址 0x49、therm 低有效、32×24mm 双层板，附完整项目"></textarea>
+        <label for="task-goal">目标</label><textarea id="task-goal" rows="3" maxlength="12000" required placeholder="例如：比较 12 V 转 3.3 V 的电源方案，按负载选择器件"></textarea>
+        <label for="task-acceptance">验收条件</label><textarea id="task-acceptance" rows="2" maxlength="12000" placeholder="可选：给出输入范围、输出电流和电感选型依据"></textarea>
         <label for="task-deliverable">交付内容</label><select id="task-deliverable"><option value="auto">自动判断</option><option value="text">分析与文字</option><option value="tmp117_schematic">TMP117 原理图</option><option value="tmp117_pcb">TMP117 PCB</option><option value="project_files">项目文本文件</option></select>
         <details><summary>执行限额</summary><div class="task-limits"><label>最多迭代<input id="task-max-iterations" type="number" min="0" max="100000000" value="0"></label><label>Token 软限额<input id="task-max-tokens" type="number" min="0" max="100000000" value="0"></label></div><p class="task-muted">0 表示不限。持续调用 API；可随时请求暂停，当前调用结束后生效。</p></details>
         <p id="task-form-error" class="reference-warning" role="alert"></p>
