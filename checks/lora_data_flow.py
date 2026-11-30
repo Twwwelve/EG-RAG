@@ -12,10 +12,34 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'scripts'))
 from eg_rag.circuit_review import calculate
 from lora_data import DATA, load_data, messages, read_rows, score, write_rows
-from lora_local import supervised_tokens
+from lora_local import supervised_tokens, explicit_prompt
+from lora_diagnose import diagnose
 
 
 class PublicLoraFlow(unittest.TestCase):
+    def test_prompt_examples_use_training_rows_and_keep_current_question(self):
+        sources, splits = load_data()
+        original = messages(splits['eval'][0], sources)
+        changed = explicit_prompt(original)
+        self.assertEqual(changed[-1], original[-1])
+        self.assertEqual([m['role'] for m in changed],
+                         ['system', 'user', 'assistant', 'user', 'assistant', 'user', 'assistant', 'user'])
+        train_answers = [r['target'] for r in splits['train']]
+        self.assertTrue(all(json.loads(m['content']) in train_answers
+                            for m in changed if m['role'] == 'assistant'))
+
+    def test_diagnostics_does_not_convert_bad_fields_into_correct_answers(self):
+        sources, splits = load_data()
+        row = splits['eval'][0]
+        invalid = {**row['target'], 'value': {'nested': 5}}
+        raw = '```json\n' + json.dumps(invalid) + '\n```'
+        prediction = {'id': row['id'], 'answer': None, 'raw': raw}
+        result = diagnose([row], [prediction])['counts']
+        self.assertEqual(result['json_after_fence_removal'], 1)
+        self.assertEqual(result['schema_after_fence_removal'], 0)
+        self.assertEqual(result['action_field_correct'], 1)
+        self.assertEqual(score([row],[prediction])['total']['correct'], 0)
+
     def test_frozen_baseline_replays_from_cli(self):
         with TemporaryDirectory() as tmp:
             command = [sys.executable, '-X', 'utf8', str(ROOT/'scripts/lora_data.py')]

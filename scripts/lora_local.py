@@ -5,9 +5,27 @@ import time
 from importlib.metadata import version
 from pathlib import Path
 
-from lora_data import ROOT, read_rows, write_rows
+from lora_data import ROOT, read_rows, write_rows, load_data, messages, completion
 
 DATA = ROOT / 'runtime/lora-data'
+
+
+def explicit_prompt(original):
+    """Add a fixed contract and demonstrations exclusively from the training split."""
+    sources, splits = load_data()
+    instructions = (
+        '只输出一个 JSON 对象，禁止代码围栏。完整字段为 action, part, value, unit, reason。'
+        'value 必须是数字或 null，禁止对象、列表和数值字符串；unit 必须是字符串或 null。'
+        '选择型号时 action=candidate；part 只在 candidate 时填型号，其余一律 null。'
+        '无需计算时 value 和 unit 均为 null。'
+        '先核对需求与所给资料，包括具体后缀和总速率。资料充足时作决定；'
+        '决定性条件缺失用 need_info；当前工具无法交付用 unavailable；读取既有资料用 inspect。'
+        'reason 用一句话给出依据。以下是训练集示例。')
+    output = [{'role': 'system', 'content': instructions}]
+    for identifier in ('train-003', 'train-009', 'train-017'):
+        row = next(r for r in splits['train'] if r['id'] == identifier)
+        output.extend([messages(row, sources)[1], completion(row)])
+    return output + original[1:]
 
 
 def supervised_tokens(tokenizer, conversation, max_length):
@@ -67,7 +85,8 @@ def run(args):
         for row in rows:
             if [m['role'] for m in row['messages']] != ['system', 'user']:
                 raise ValueError('评测输入必须只含系统说明和用户问题。')
-            prompt = tokenizer.apply_chat_template(row['messages'], tokenize=True, add_generation_prompt=True,
+            conversation = explicit_prompt(row['messages']) if args.prompt_profile == 'schema-examples' else row['messages']
+            prompt = tokenizer.apply_chat_template(conversation, tokenize=True, add_generation_prompt=True,
                                                    return_tensors='pt').to(model.device)
             if prompt.shape[1] + args.new_tokens > args.max_length:
                 raise ValueError('盲评题与生成预算超出最大上下文。')
@@ -86,6 +105,7 @@ def run(args):
                'rows': len(rows), 'seed': 42, 'max_length': args.max_length,
                'max_new_tokens': getattr(args, 'new_tokens', None),
                'max_steps': getattr(args, 'max_steps', None),
+               'prompt_profile': getattr(args, 'prompt_profile', 'original'),
                'elapsed_s': round(time.monotonic()-started, 2),
                'peak_allocated_gib': round(torch.cuda.max_memory_allocated()/2**30, 3),
                'peak_reserved_gib': round(torch.cuda.max_memory_reserved()/2**30, 3),
@@ -104,6 +124,7 @@ def main():
     evaluate = modes.add_parser('evaluate')
     evaluate.add_argument('--adapter', type=Path)
     evaluate.add_argument('--new-tokens', type=int, default=160)
+    evaluate.add_argument('--prompt-profile', choices=['original', 'schema-examples'], default='original')
     for sub in (train, evaluate):
         sub.add_argument('--model', type=Path, required=True, help='本地模型快照目录')
         sub.add_argument('--out', type=Path, required=True)
