@@ -28,7 +28,11 @@
   }
   async function selectRun(id) {
     selected=id; error();
-    try {detail=await api(`/api/monitor/runs/${encodeURIComponent(id)}`); renderDetail(detail);} catch(e) {error(e.message);}
+    try {
+      const run=await api(`/api/monitor/runs/${encodeURIComponent(id)}`);
+      if (selected!==id) return;
+      detail=run; renderDetail(detail);
+    } catch(e) {if(selected===id) error(e.message);}
   }
   function renderDetail(run) {
     revision=version(run); const box=$('#run-quality-detail'); box.replaceChildren();

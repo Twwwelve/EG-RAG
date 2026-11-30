@@ -154,6 +154,8 @@ class OnlineReviewer:
                 if config.get('online_review_enabled',False): self.monitor.automatic(run_id,{'status':'not_sampled'})
                 return {'status':'not_sampled'}
         with self.lock:
+            if self.stop.is_set():
+                raise ValueError('自动评审服务已关闭。')
             latest=self.monitor.run(run_id).get('automatic_review') or {}
             if not manual and latest.get('status')=='completed': return {'status':'completed'}
             if run_id in self.pending:

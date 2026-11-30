@@ -58,7 +58,7 @@ DESIGN_TOOLS.append({'type':'function','function':{
         'board_width_mm':{'type':'number','minimum':28,'maximum':60},
         'board_height_mm':{'type':'number','minimum':24,'maximum':60}}}}})
 
-TOOLS = KNOWLEDGE_TOOLS + PROJECT_TOOLS + DESIGN_TOOLS
+TOOLS = KNOWLEDGE_TOOLS + [REVIEW_TOOL] + PROJECT_TOOLS + DESIGN_TOOLS
 
 
 def tools_for_turn(config):
@@ -76,6 +76,10 @@ def execute_tool(knowledge, name, arguments, *, context=None):
     """Validate model-supplied arguments before invoking a local tool."""
     if not isinstance(arguments, dict):
         raise ValueError("工具参数必须是 JSON 对象。")
+    if name == 'review_circuit_claim':
+        from .circuit_review import review_claim
+        context = context or {}
+        return review_claim(knowledge, arguments, context.get('evidence', {}), context.get('designs', []))
     if name in {'build_tmp117_schematic','build_tmp117_pcb'}:
         from .design.chat import DesignArtifacts
         return DesignArtifacts(knowledge).build(arguments,session_id=(context or {}).get('session_id'),generate_pcb=name=='build_tmp117_pcb')
@@ -107,6 +111,9 @@ def execute_tool(knowledge, name, arguments, *, context=None):
         allowed = {"path", "content", "expected_sha256"} if name == "write_project_file" else {"path"}
         if set(arguments) - allowed:
             raise ValueError("项目文件工具包含未知参数。")
+        required = {'path', 'content'} if name == 'write_project_file' else {'path'} if name == 'read_project_file' else set()
+        if required - set(arguments):
+            raise ValueError('项目文件工具缺少参数：' + ', '.join(sorted(required - set(arguments))))
         operations = {"list_project_files": "list", "read_project_file": "read", "write_project_file": "write"}
         return getattr(ProjectFiles(knowledge), operations[name])(**arguments)
     raise ValueError("未知工具。")

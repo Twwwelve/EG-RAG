@@ -31,7 +31,7 @@ Obsidian 知识库 · 可追溯证据 · 多轮对话 · KiCad 核验
 
 ### 1. 安装基础环境
 
-推荐 Python 3.12；最低 Python 3.10，SQLite 需支持 FTS5。以下命令在项目根目录的 PowerShell 中执行：
+推荐 Python 3.12；最低 Python 3.11，SQLite 需支持 FTS5。以下命令在项目根目录的 PowerShell 中执行：
 
 ```powershell
 python -m venv .venv
@@ -135,6 +135,7 @@ EG-RAG/
 | 知识与资料 | [云端资料](docs/cloud-sources.md) · [检索升级](docs/retrieval-upgrade.md) |
 | 电路设计 | [固定样例](docs/m0-tmp117.md) · [参数设计](docs/tmp117-design.md) · [PCB](docs/tmp117-pcb.md) |
 | 开发维护 | [缓存、验证与 GitHub 同步](docs/maintenance.md) |
+| 项目审查 | [问题清单与修复结果](docs/project-audit.md) · [逐文件范围](docs/audit-inventory.md) |
 | LoRA 试验 | [公开样本、基线与本机训练命令](docs/lora-local.md) |
 
 ## 开发验证

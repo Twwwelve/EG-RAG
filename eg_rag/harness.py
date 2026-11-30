@@ -36,8 +36,14 @@ def design_enabled(state):
     question = state['question']
     if requested_cad(question) and tmp117_only(question):
         return True
-    previous = state.get('turns', [])[-1:]
-    return bool(previous and previous[0].get('designs') and
+    previous = None
+    for turn in reversed(state.get('turns', [])):
+        if models(turn.get('question', '')) and not tmp117_only(turn['question']):
+            break
+        if turn.get('designs'):
+            previous = turn
+            break
+    return bool(previous and
                 re.match(r'^(改成|改为|改用|把.{0,12}改|重新生成|重跑|继续生成|再生成)', question) and
                 re.search(r'供电|电压|地址|上拉|温度|阈值|尺寸|速率|alert|therm|0x|\d\s*(?:v|k?hz|mm|pf|度|℃)|原理图|pcb|板图|^重跑$', question, re.I) and
                 (not models(question) or tmp117_only(question)) and

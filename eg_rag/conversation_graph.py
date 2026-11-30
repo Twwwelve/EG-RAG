@@ -11,7 +11,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .tools import execute_tool
 from .harness import DISPUTE, design_enabled, needs_candidate_search, request_context, reconcile_citations, tool_failed, needs_engineering_context
-from .circuit_review import missing_review, review_claim
+from .circuit_review import missing_review
 
 
 class ConversationState(TypedDict, total=False):
@@ -173,7 +173,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                     evidence.update({item['id']:item for item in result.get('evidence',[])})
                 elif name == 'review_circuit_claim':
                     history_designs = [d for t in state.get('turns', []) for d in t.get('designs', [])]
-                    result = review_claim(knowledge, arguments, evidence, history_designs + designs)
+                    result = execute_tool(knowledge, name, arguments,
+                                          context={'evidence': evidence, 'designs': history_designs + designs})
                     reviews.append(result)
                 else:
                     result=execute_tool(knowledge,name,arguments)

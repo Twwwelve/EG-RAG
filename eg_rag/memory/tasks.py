@@ -53,7 +53,7 @@ class Tasks:
             raise ValueError('请输入目标，最多 12000 字符。')
         if not isinstance(acceptance, str) or len(acceptance) > 12000:
             raise ValueError('验收条件最多 12000 字符。')
-        if kind not in {'auto', 'text', 'tmp117_schematic', 'tmp117_pcb', 'project_files'}:
+        if not isinstance(kind, str) or kind not in {'auto', 'text', 'tmp117_schematic', 'tmp117_pcb', 'project_files'}:
             raise ValueError('不支持的任务交付类型。')
         task = {'task_id': uuid4().hex, 'session_id': 'task_' + uuid4().hex,
                 'workspace_id': workspace, 'goal': goal.strip(), 'acceptance': acceptance.strip(),

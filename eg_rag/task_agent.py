@@ -151,7 +151,7 @@ class TaskAgent:
         if not isinstance(extra, list) or len(extra) > 8 or not all(isinstance(s, str) and 0 < len(s) <= 1500 for s in extra):
             raise ValueError('任务验收条件格式无效。')
         kind = task['deliverable'] if task['deliverable'] != 'auto' else value.get('deliverable')
-        if kind not in {'text', 'tmp117_schematic', 'tmp117_pcb', 'project_files'}:
+        if not isinstance(kind, str) or kind not in {'text', 'tmp117_schematic', 'tmp117_pcb', 'project_files'}:
             raise ValueError('任务交付类型无效。')
         if explicit.startswith('tmp117_') and models(request) and not tmp117_only(request):
             kind = 'unsupported_cad'
@@ -181,7 +181,9 @@ class TaskAgent:
                 result = details.get('result', {})
                 events.append({'name': details.get('name'), 'arguments': details.get('arguments'),
                                'result': result if details.get('name') in {'write_project_file','read_project_file'} else
-                               {k: result[k] for k in ('error','design_id','status','checks') if isinstance(result, dict) and k in result}})
+                               {k: result[k] for k in ('error','design_id','status','checks','calculation','claim',
+                                'source_id','quote','source_kind','assumptions','document_hash','recorded_design')
+                                if isinstance(result, dict) and k in result}})
             self.store.update(identifier, change)
 
     def execute(self, task, turn, kb):

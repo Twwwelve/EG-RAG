@@ -117,15 +117,18 @@ class AgentService:
             with self.lock:
                 job.update(status="failed", phase="请求未完成", error=str(exc))
 
-    def job(self, job_id):
+    def job(self, job_id, workspace_id=None):
         with self.lock:
             if job_id not in self.jobs:
                 raise ValueError("运行记录已过期，请重新打开会话查看状态。")
+            if workspace_id is not None and self.jobs[job_id]['workspace_id'] != workspace_id:
+                raise ValueError('未找到当前项目的运行记录。')
             return copy.deepcopy(self.jobs[job_id])
 
     def connection(self):
         started = time.monotonic()
-        message = api_chat([{"role": "user", "content": "接口联通测试，请只回复：连接成功。"}], self.settings.read())
+        message = api_chat([{"role": "user", "content": "接口联通测试，请只回复：连接成功。"}],
+                           self.settings.read(), allow_tools=False)
         if message.get("tool_calls") or not message.get("content"):
             raise ValueError("接口已响应，但未返回预期的文字答复。")
         return {"connected": True, "reply": message["content"], "elapsed_seconds": round(time.monotonic() - started, 2)}

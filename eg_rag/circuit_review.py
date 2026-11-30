@@ -39,7 +39,8 @@ def calculate(kind, values):
     if not isinstance(values, dict) or set(values) != set(INPUTS[kind]):
         raise ValueError('需要完整输入（单位见字段名）：' + ', '.join(INPUTS[kind]))
     for name, value in values.items():
-        if type(value) not in (int, float) or not 0 <= value <= 1e20 or (not value and name != 'tolerance_pct'):
+        if type(value) not in (int, float) or not 0 <= value <= 1e20 or (
+                not value and name not in {'tolerance_pct', 'rf_ohm', 'vol_max_v'}):
             raise ValueError('数值无效：' + name)
     if kind == 'rc_lowpass':
         tau = values['r_ohm'] * values['c_nf'] * 1e-9

@@ -18,7 +18,15 @@ from eg_rag.workspaces import Workspaces
 
 
 def main():
-    if '--live' not in sys.argv:
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--live', action='store_true')
+    parser.add_argument('--replay-history', action='store_true')
+    parser.add_argument('--run-id', help='显式指定允许重评的运行记录')
+    args = parser.parse_args()
+    if args.replay_history and not args.run_id:
+        parser.error('--replay-history 需要明确的 --run-id。')
+    if not args.live:
         print('Pass --live to invoke the configured API and consume provider tokens.'); return
     settings=Configuration(ROOT/'config.json'); config=settings.read(); ws=Workspaces(settings)
     kb=Knowledge(settings.path,overrides=ws.overrides(ws.get('default')))
@@ -32,14 +40,14 @@ def main():
         'concise':len(answer)<600,'characters':len(answer),'usage':result.get('usage')}
     print(json.dumps({'identity':report['identity']},ensure_ascii=False),flush=True)
     identity_passed=all(report['identity'][key] for key in ('model_name_present','no_unsolicited_device_details','concise'))
-    if '--replay-history' not in sys.argv:
+    if not args.replay_history:
         report.update(passed=identity_passed, historical_replay='not_requested')
         (ROOT/'runtime/harness-live-validation.json').write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding='utf-8')
         print('Identity-only validation passed:',identity_passed,flush=True)
         if not identity_passed:raise SystemExit(1)
         return
     monitor=Monitor(ROOT/'runtime/observability.sqlite3')
-    sample=monitor.run('a625056aeafe45c19a435cc58b73e39d')
+    sample=monitor.run(args.run_id)
     # Snapshot fact source is the original recorded tool result, not new CAD claims.
     review=review_answer(sample,config)
     report['cad_review_replay']={'run_id':sample['run_id'],'previous_status':(sample.get('automatic_review') or {}).get('status'),

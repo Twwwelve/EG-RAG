@@ -87,7 +87,8 @@ class AgentHandler(BaseHTTPRequestHandler):
             elif path.startswith("/api/sessions/"):
                 self.send(service.history(path.rsplit("/", 1)[1], workspace_id))
             elif path.startswith("/api/jobs/"):
-                self.send(service.job(path.rsplit("/", 1)[1]))
+                workspace = service.workspaces.get(workspace_id)
+                self.send(service.job(path.rsplit("/", 1)[1], workspace['id']))
             elif path == "/api/search":
                 self.send(service.knowledge(workspace_id).search(query.get("q", [""])[0], limit=12))
             elif path == "/api/document":

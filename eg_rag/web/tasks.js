@@ -33,9 +33,11 @@ function renderTaskList() {
 }
 
 async function taskAction(identifier, values) {
+  const workspace = state.workspaceId;
   try {
-    const task = await api('/api/tasks/' + identifier, values);
-    await refresh(); updateComposer();
+    const task = await api('/api/tasks/' + identifier, values, workspace);
+    if (workspace !== state.workspaceId) return;
+    await refresh(workspace); updateComposer();
     if (taskDetail === identifier && $('#task-detail-dialog').open) renderTaskDetail(task);
   } catch (error) { toast(error.message); }
 }
@@ -85,8 +87,13 @@ function renderTaskDetail(task) {
 }
 
 async function openTaskDetail(identifier) {
-  try { const task = await api('/api/tasks/' + identifier); renderTaskDetail(task); $('#task-detail-dialog').showModal(); }
-  catch (error) { toast(error.message); }
+  const workspace = state.workspaceId;
+  taskDetail = identifier;
+  try {
+    const task = await api('/api/tasks/' + identifier, undefined, workspace);
+    if (workspace !== state.workspaceId || taskDetail !== identifier) return;
+    renderTaskDetail(task); $('#task-detail-dialog').showModal();
+  } catch (error) { if (workspace === state.workspaceId && taskDetail === identifier) toast(error.message); }
 }
 
 async function openTasks() {

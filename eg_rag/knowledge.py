@@ -171,17 +171,15 @@ class Knowledge:
             db.close()
 
     def search(self, query, limit=5, part="", path=None, page=None, strategy=None):
+        self.validate_search(query, limit, part, path, page)
         strategy = strategy or self.config.get('retrieval_strategy', 'bm25')
-        if not 1 <= limit <= 20:
-            raise ValueError('limit 必须在 1 到 20 之间')
         if strategy == 'bm25':
             return self.lexical_search(query, limit, part, path, page)
         from .retrieval import search
         return search(self, query, limit, part, path, page, strategy)
 
     def lexical_search(self, query, limit=5, part="", path=None, page=None):
-        if not 1 <= limit <= 20:
-            raise ValueError("limit 必须在 1 到 20 之间")
+        self.validate_search(query, limit, part, path, page)
         terms = list(dict.fromkeys(tokens(query)))[:80]
         if not terms:
             return []
@@ -207,6 +205,17 @@ class Knowledge:
             return results
         finally:
             db.close()
+
+    @staticmethod
+    def validate_search(query, limit, part, path, page):
+        if not isinstance(query, str) or not isinstance(part, str):
+            raise ValueError('query 和 part 必须是字符串。')
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError('limit 必须为 1 到 20 的整数。')
+        if path is not None and not isinstance(path, str):
+            raise ValueError('path 必须是字符串。')
+        if page is not None and (type(page) is not int or page < 1):
+            raise ValueError('page 必须是正整数。')
 
     def read(self, chunk_id):
         db = self.connect()

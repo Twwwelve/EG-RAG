@@ -130,6 +130,10 @@ def main():
         sub.add_argument('--out', type=Path, required=True)
         sub.add_argument('--max-length', type=int, default=512)
     args = parser.parse_args()
+    if args.max_length <= 0 or (args.mode == 'train' and args.max_steps != -1 and args.max_steps <= 0):
+        parser.error('max-length 必须为正整数，max-steps 必须为 -1 或正整数。')
+    if args.mode == 'evaluate' and not 0 < args.new_tokens < args.max_length:
+        parser.error('new-tokens 必须为正整数并小于 max-length。')
     if not args.model.is_dir() or (getattr(args, 'adapter', None) and not args.adapter.is_dir()):
         parser.error('本地模型或适配器目录不存在。')
     if args.out.exists():

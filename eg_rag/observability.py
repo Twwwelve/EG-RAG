@@ -104,7 +104,7 @@ class Monitor:
         return result
 
     def feedback(self, run_id, verdict, note=''):
-        if verdict not in {'correct', 'partial', 'incorrect', 'unreviewed'} or not isinstance(note, str) or len(note) > 2000:
+        if not isinstance(verdict, str) or verdict not in {'correct', 'partial', 'incorrect', 'unreviewed'} or not isinstance(note, str) or len(note) > 2000:
             raise ValueError('请选择有效结论，备注最多 2000 字。')
         if self.run(run_id)['status'] != 'completed':
             raise ValueError('只能审核已完成的回答。')
