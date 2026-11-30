@@ -1,6 +1,8 @@
 """Local Qwen2.5 4-bit baseline generation and optional supervised adapter training."""
 import argparse
 import json
+import time
+from importlib.metadata import version
 from pathlib import Path
 
 from lora_data import ROOT, read_rows, write_rows
@@ -22,6 +24,7 @@ def supervised_tokens(tokenizer, conversation, max_length):
 
 
 def run(args):
+    started = time.monotonic()
     import torch
     from peft import LoraConfig, PeftModel, get_peft_model, prepare_model_for_kbit_training
     from transformers import (AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, Trainer,
@@ -30,6 +33,7 @@ def run(args):
     if not torch.cuda.is_available():
         raise ValueError('需要可用的 CUDA 显卡与 GPU 版 PyTorch。')
     set_seed(42)
+    print(torch.cuda.get_device_name(0), flush=True)
     train = args.mode == 'train'
     rows = read_rows(DATA / ('sft-train.jsonl' if train else 'blind-eval.jsonl'))
     if not rows:
@@ -76,8 +80,20 @@ def run(args):
             except ValueError:
                 answer = None
             predictions.append({'id': row['id'], 'answer': answer, 'raw': text})
+            print(f"{len(predictions)}/{len(rows)} {row['id']}", flush=True)
         write_rows(args.out, predictions)
-    print(f'峰值 GPU allocated 显存 {torch.cuda.max_memory_allocated()/2**30:.2f} GiB')
+    metrics = {'mode': args.mode, 'model': str(args.model), 'adapter': str(getattr(args, 'adapter', None)),
+               'rows': len(rows), 'seed': 42, 'max_length': args.max_length,
+               'max_new_tokens': getattr(args, 'new_tokens', None),
+               'max_steps': getattr(args, 'max_steps', None),
+               'elapsed_s': round(time.monotonic()-started, 2),
+               'peak_allocated_gib': round(torch.cuda.max_memory_allocated()/2**30, 3),
+               'peak_reserved_gib': round(torch.cuda.max_memory_reserved()/2**30, 3),
+               'gpu': torch.cuda.get_device_name(0),
+               'packages': {name: version(name) for name in ('torch','transformers','peft','bitsandbytes','accelerate')}}
+    path = args.out/'run.json' if train else args.out.with_suffix('.metrics.json')
+    path.write_text(json.dumps(metrics, ensure_ascii=False, indent=2), encoding='utf-8')
+    print(json.dumps(metrics, ensure_ascii=False), flush=True)
 
 
 def main():
