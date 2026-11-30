@@ -135,6 +135,7 @@ EG-RAG/
 | 知识与资料 | [云端资料](docs/cloud-sources.md) · [检索升级](docs/retrieval-upgrade.md) |
 | 电路设计 | [固定样例](docs/m0-tmp117.md) · [参数设计](docs/tmp117-design.md) · [PCB](docs/tmp117-pcb.md) |
 | 开发维护 | [缓存、验证与 GitHub 同步](docs/maintenance.md) |
+| LoRA 试验 | [公开样本、基线与本机训练命令](docs/lora-local.md) |
 
 ## 开发验证
 
