@@ -6,6 +6,7 @@ import re
 INPUTS = {
     'rc_lowpass': ('r_ohm', 'c_nf'),
     'noninverting_gain': ('rf_ohm', 'rg_ohm'),
+    'voltage_divider': ('vin_v', 'r_top_ohm', 'r_bottom_ohm', 'load_ohm'),
     'buck_ccm': ('vin_v', 'vout_v', 'l_uh', 'frequency_khz'),
     'i2c_pullup': ('pullup_ohm', 'bus_pf', 'tolerance_pct', 'rise_limit_ns',
                    'vpull_v', 'vol_max_v', 'iol_ma'),
@@ -20,6 +21,7 @@ def missing_review(question, reviews):
         'i2c_pullup': r'上拉|pull.?up',
         'rc_lowpass': r'截止频率|cutoff',
         'noninverting_gain': r'同相.{0,6}增益',
+        'voltage_divider': r'分压|divider',
         'buck_ccm': r'电感纹波|电感.{0,8}峰峰',
     }
     quantitative = re.search(r'\d\s*(?:[kmunpµμ]?Ω|欧|[knpµμ]?F\b|[kM]?Hz|[nµμm]?s\b|倍)|复算|计算', question, re.I)
@@ -56,6 +58,10 @@ def calculate(kind, values):
         result = {'duty': duty, 'ripple_pp_a': (values['vin_v'] - values['vout_v']) * duty /
                   (values['l_uh'] * values['frequency_khz'] * 1e-3)}
         scope = '理想稳态连续导通 Buck 的峰峰电感纹波；实际开关频率、损耗及限流另核对。'
+    elif kind == 'voltage_divider':
+        lower = 1 / (1 / values['r_bottom_ohm'] + 1 / values['load_ohm'])
+        result = {'loaded_v': values['vin_v'] * lower / (values['r_top_ohm'] + lower)}
+        scope = '理想直流电压源，上臂串联电阻，下臂与给定纯电阻负载并联；未包含 ADC 动态采样负载。'
     else:
         r = values['pullup_ohm']
         tol = values['tolerance_pct'] / 100

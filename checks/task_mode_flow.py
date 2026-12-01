@@ -126,6 +126,28 @@ class TaskModeFlow(unittest.TestCase):
         with self.assertRaises(ValueError):self.agent.store.get(identifier,'other-workspace')
         with self.assertRaises(ValueError):self.agent.action(identifier,'other-workspace',{'action':'resume'})
 
+    def test_pending_covers_final_database_access(self):
+        entered=threading.Event();release=threading.Event()
+        original=self.agent.store.get
+        reads=0
+        def get(identifier,*args,**kwargs):
+            nonlocal reads
+            if threading.current_thread().name.startswith('goal'):
+                reads+=1
+                if reads==2:
+                    entered.set();release.wait(5)
+            return original(identifier,*args,**kwargs)
+        self.agent.store.get=get
+        self.agent._loop=lambda identifier:self.agent._set(identifier,status='completed')
+        task=self.agent.store.create('default',{'goal':'close the worker'})
+        self.agent.launch(task['task_id'])
+        try:
+            self.assertTrue(entered.wait(5))
+            self.assertIn(task['task_id'],self.agent.pending)
+        finally:
+            release.set()
+        self.wait_idle()
+
     def test_completed_checkpoint_is_recovered_without_reexecution(self):
         task=self.agent.store.create('default',{'goal':'explain'})
         with Conversations(self.kb).open(task['session_id'],create=True,title='goal'):pass

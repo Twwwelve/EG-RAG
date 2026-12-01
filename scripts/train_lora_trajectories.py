@@ -1,0 +1,283 @@
+"""Local, credential-free multi-turn QLoRA training and closed-loop evaluation."""
+import argparse
+import json
+import math
+import re
+import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from lora_trajectories import (DATA, SYSTEM, TOOLS, ToolSession, create_knowledge, digest,
+                               read_rows, score, sources, validate_splits, write_rows)
+
+
+def supervised(tokenizer, messages, maximum):
+    """Learn every assistant turn; never learn source/tool/user text."""
+    full = tokenizer.apply_chat_template(messages, tools=TOOLS, tokenize=True)
+    if len(full) > maximum:
+        raise ValueError(f'Untruncated trajectory needs {len(full)} tokens, budget {maximum}')
+    labels = [-100]*len(full)
+    for index, message in enumerate(messages):
+        if message['role'] != 'assistant':
+            continue
+        before = tokenizer.apply_chat_template(messages[:index], tools=TOOLS, tokenize=True,
+                                               add_generation_prompt=True)
+        through = tokenizer.apply_chat_template(messages[:index+1], tools=TOOLS, tokenize=True)
+        if full[:len(before)] != before or full[:len(through)] != through:
+            raise ValueError('Native chat template prefix changed across assistant/tool turns')
+        labels[len(before):len(through)] = full[len(before):len(through)]
+    if not any(x != -100 for x in labels):
+        raise ValueError('No assistant supervision')
+    return dict(input_ids=full, attention_mask=[1]*len(full), labels=labels)
+
+
+def parse_completion(raw):
+    """Only native tool calls or a bare JSON final. Never repair malformed answers."""
+    blocks = re.findall(r'<tool_call>\s*(.*?)\s*</tool_call>', raw, re.S)
+    if blocks:
+        if len(blocks)>4 or raw.count('<tool_call>')!=len(blocks) or raw.count('</tool_call>')!=len(blocks):
+            raise ValueError('Incomplete or excessive tool calls')
+        calls = [json.loads(block) for block in blocks]
+        if any(not isinstance(c, dict) or set(c) != {'name','arguments'} or
+               not isinstance(c['name'],str) or not isinstance(c['arguments'],dict) for c in calls):
+            raise ValueError('Invalid native tool call')
+        return calls, None
+    final = json.loads(raw)
+    if not isinstance(final, dict):
+        raise ValueError('Final must be an object')
+    return [], final
+
+
+def blind_messages(question):
+    return [{'role':'system','content':SYSTEM}, {'role':'user','content':question}]
+
+
+def assistant_loss(model, inputs):
+    """Exact masked causal CE, projecting only supervised positions to the vocabulary."""
+    import torch.nn.functional as functional
+    hidden=model.get_base_model().model(input_ids=inputs['input_ids'],
+                    attention_mask=inputs['attention_mask'],use_cache=False).last_hidden_state
+    shifted=inputs['labels'][:,1:]
+    active=shifted!=-100
+    logits=model.get_output_embeddings()(hidden[:,:-1,:][active])
+    return functional.cross_entropy(logits.float(),shifted[active])
+
+
+def verify_loss_equivalence(torch):
+    """Compare loss and both hidden/head gradients against dense masked CE."""
+    from types import SimpleNamespace
+    hidden=torch.randn(2,7,11,requires_grad=True)
+    head=torch.nn.Linear(11,17,bias=False)
+    labels=torch.tensor([[-100,-100,2,3,-100,5,6],[-100,1,-100,3,4,-100,6]])
+    fixture=SimpleNamespace(get_base_model=lambda:SimpleNamespace(model=lambda **kw:SimpleNamespace(last_hidden_state=hidden)),
+                            get_output_embeddings=lambda:head)
+    dense=torch.nn.functional.cross_entropy(head(hidden[:,:-1,:]).reshape(-1,17),labels[:,1:].reshape(-1),ignore_index=-100)
+    expected=torch.autograd.grad(dense,(hidden,head.weight),retain_graph=True)
+    sparse=assistant_loss(fixture,{'input_ids':labels,'attention_mask':labels,'labels':labels})
+    actual=torch.autograd.grad(sparse,(hidden,head.weight))
+    if not torch.allclose(dense,sparse,atol=1e-6) or any(not torch.allclose(a,b,atol=1e-6) for a,b in zip(actual,expected)):
+        raise ValueError('Masked projection changed causal loss or gradients')
+    return {'loss_abs_difference':abs(dense.item()-sparse.item()),
+            'maximum_gradient_abs_difference':max((a-b).abs().max().item() for a,b in zip(actual,expected))}
+
+
+def summarize(rows, predictions):
+    result = score(rows,predictions)
+    by_id={p['id']:p for p in predictions}
+    predictions=[by_id[r['id']] for r in rows]
+    grounded=[]
+    computed=[]
+    for row,prediction in zip(rows,predictions):
+        grounded.append(any(c['name']=='read_evidence' and isinstance(c['result'],dict) and
+                            c['result'].get('path')==row['source']+'.md' for c in prediction['calls']))
+        spec=row['calculation']
+        computed.append(any(c['name']=='review_circuit_claim' and isinstance(c['result'],dict) and
+                            'error' not in c['result'] and spec and
+                            c['arguments'].get('calculation')==spec['calculation'] and
+                            c['arguments'].get('inputs')==spec['inputs'] for c in prediction['calls']))
+    result['tools'] = {
+        'cases':len(rows),
+        'searched':sum(any(c['name']=='search_knowledge' for c in p['calls']) for p in predictions),
+        'read':sum(any(c['name']=='read_evidence' and 'error' not in c['result'] for c in p['calls']) for p in predictions),
+        'reviewed':sum(any(c['name']=='review_circuit_claim' and 'error' not in c['result'] for c in p['calls']) for p in predictions),
+        'calls':sum(len(p['calls']) for p in predictions),
+        'failed_calls':sum('error' in c['result'] if isinstance(c['result'],dict) else False for p in predictions for c in p['calls']),
+        'correct_source_read':sum(grounded),
+        'numeric_review_inputs_correct':sum(ok and r['target']['value'] is not None for r,ok in zip(rows,computed)),
+        'end_to_end_verified_correct':sum(item['structured_ok'] and g and (r['target']['value'] is None or c)
+                 for item,r,g,c in zip(result['items'],rows,grounded,computed)),
+    }
+    result['batched_generation_latency_s'] = {'mean':sum(p['seconds'] for p in predictions)/len(predictions),
+                            'maximum':max(p['seconds'] for p in predictions)}
+    return result
+
+
+def evaluate(args, model, tokenizer, rows, torch):
+    predictions = []
+    tokenizer.padding_side = 'left'
+    with TemporaryDirectory() as tmp:
+        kb = create_knowledge(Path(tmp))
+        for start in range(0,len(rows),args.batch_size):
+            batch = rows[start:start+args.batch_size]
+            sessions = [ToolSession(kb) for _ in batch]
+            conversations = [blind_messages(r['question']) for r in batch]
+            states = [dict(id=r['id'],answer=None,raw=[],seconds=0,error=None) for r in batch]
+            active = list(range(len(batch)))
+            for turn in range(args.turns):
+                if not active:
+                    break
+                ready, texts = [], []
+                for i in active:
+                    text = tokenizer.apply_chat_template(conversations[i],tools=TOOLS, tokenize=False,
+                                                          add_generation_prompt=True)
+                    if len(tokenizer.encode(text,add_special_tokens=False))+args.new_tokens>args.max_length:
+                        states[i]['error']='context_budget'
+                    else:
+                        ready.append(i)
+                        texts.append(text)
+                if not ready:
+                    break
+                tokens = tokenizer(texts,return_tensors='pt',padding=True,add_special_tokens=False).to(model.device)
+                clock = time.monotonic()
+                with torch.inference_mode():
+                    output = model.generate(**tokens, do_sample=False, max_new_tokens=args.new_tokens,
+                                            pad_token_id=tokenizer.pad_token_id)
+                seconds = time.monotonic()-clock
+                active = []
+                for i, completion in zip(ready,output[:,tokens.input_ids.shape[1]:]):
+                    raw = tokenizer.decode(completion,skip_special_tokens=False)
+                    raw = raw.split(tokenizer.eos_token)[0].strip()
+                    states[i]['raw'].append(raw)
+                    states[i]['seconds']+=seconds  # concurrent batch latency, not GPU compute per case
+                    try:
+                        calls, final = parse_completion(raw)
+                        if not calls:
+                            states[i]['answer']=final
+                            continue
+                        native = []
+                        for call in calls:
+                            native.append({'id':f'call_{len(sessions[i].calls)+len(native)+1}',
+                                           'type':'function','function':call})
+                        content=re.sub(r'<tool_call>.*?</tool_call>','',raw,flags=re.S).strip()
+                        conversations[i].append({'role':'assistant','content':content,'tool_calls':native})
+                        for call in native:
+                            result = sessions[i].execute(call['function']['name'],call['function']['arguments'])
+                            conversations[i].append({'role':'tool','tool_call_id':call['id'],
+                                                      'name':call['function']['name'],
+                                                      'content':json.dumps(result,ensure_ascii=False)})
+                        active.append(i)
+                    except (ValueError,TypeError,KeyError) as exc:
+                        states[i]['error']=str(exc)
+            for i in active:
+                states[i]['error']='turn_budget'
+            for state,session in zip(states,sessions):
+                state['calls']=session.calls
+                predictions.append(state)
+            write_rows(args.out.with_suffix('.partial.jsonl'),predictions)
+            print(f'evaluated {len(predictions)}/{len(rows)}',flush=True)
+    write_rows(args.out,predictions)
+    return summarize(rows,predictions)
+
+
+def run(args):
+    started=time.monotonic()
+    import torch
+    from peft import LoraConfig, PeftModel, get_peft_model, prepare_model_for_kbit_training
+    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, Trainer, TrainingArguments, set_seed
+    from importlib.metadata import version
+    set_seed(42)
+    loss_check=verify_loss_equivalence(torch)
+    set_seed(42)
+    splits={s:read_rows(DATA/f'{s}.jsonl') for s in ('train','dev','eval')}
+    validate_splits(splits,sources())
+    tokenizer=AutoTokenizer.from_pretrained(args.model,local_files_only=True)
+    report={'mode':args.mode,'seed':42,'max_length':args.max_length,'loss_equivalence':loss_check,
+            'data_sha256':{name:digest((DATA/name).read_bytes().replace(b'\r\n',b'\n'))
+                           for name in ('sources.json','train.jsonl','dev.jsonl','eval.jsonl')},
+            'packages':{n:version(n) for n in ('torch','transformers','peft','bitsandbytes','accelerate')}}
+    if args.mode in {'inspect','train'}:
+        encoded={s:[supervised(tokenizer,r['messages'],args.max_length) for r in splits[s]] for s in ('train','dev')}
+        report['tokens']={s:{'maximum':max(len(r['input_ids']) for r in rs),
+                              'mean':sum(len(r['input_ids']) for r in rs)/len(rs),
+                              'supervised':sum(sum(t!=-100 for t in r['labels']) for r in rs)} for s,rs in encoded.items()}
+        if args.mode=='inspect':
+            print(json.dumps(report,ensure_ascii=False,indent=2))
+            return
+    if not torch.cuda.is_available():
+        raise ValueError('Existing Conda must provide CUDA')
+    bf16=torch.cuda.is_bf16_supported()
+    dtype=torch.bfloat16 if bf16 else torch.float16
+    quant=BitsAndBytesConfig(load_in_4bit=True,bnb_4bit_quant_type='nf4',
+                            bnb_4bit_use_double_quant=True,bnb_4bit_compute_dtype=dtype)
+    model=AutoModelForCausalLM.from_pretrained(args.model,local_files_only=True,device_map={'':0},
+                                              torch_dtype=dtype,quantization_config=quant)
+    if args.mode=='train':
+        model.config.use_cache=False
+        model=prepare_model_for_kbit_training(model)
+        model=get_peft_model(model,LoraConfig(task_type='CAUSAL_LM',r=8,lora_alpha=16,lora_dropout=.05,
+                                             target_modules='all-linear',bias='none'))
+        report['trainable_parameters']=sum(p.numel() for p in model.parameters() if p.requires_grad)
+        settings=TrainingArguments(output_dir=str(args.out),num_train_epochs=args.epochs,max_steps=args.max_steps,
+             per_device_train_batch_size=1,per_device_eval_batch_size=1,gradient_accumulation_steps=4,
+             learning_rate=1e-4,logging_steps=10,save_strategy='epoch',eval_strategy='epoch',
+             load_best_model_at_end=True,metric_for_best_model='eval_loss',greater_is_better=False,
+             save_total_limit=2,report_to='none',bf16=bf16,fp16=not bf16,gradient_checkpointing=True,
+             seed=42,dataloader_num_workers=0,disable_tqdm=True)
+        class AssistantTrainer(Trainer):
+            def compute_loss(self,model,inputs,return_outputs=False,num_items_in_batch=None):
+                loss=assistant_loss(model,inputs)
+                return (loss,{'loss':loss}) if return_outputs else loss
+        training=sorted(encoded['train'],key=lambda r:len(r['input_ids']),reverse=True)[:4] if args.max_steps==1 else encoded['train']
+        trainer=AssistantTrainer(model=model,args=settings,train_dataset=training,eval_dataset=encoded['dev'])
+        trainer.model_accepts_loss_kwargs=False
+        trainer.train()
+        model.save_pretrained(args.out)
+        tokenizer.save_pretrained(args.out)
+        report.update(epochs=args.epochs,steps=trainer.state.global_step,
+                      best_checkpoint=trainer.state.best_model_checkpoint,
+                      best_dev_loss=trainer.state.best_metric,history=trainer.state.log_history,
+                      selection='minimum dev loss; no final evaluation used for selection')
+        report['loss']='exact assistant-only causal CE; project only supervised hidden positions'
+        path=args.out/'run.json'
+    else:
+        if args.adapter:
+            model=PeftModel.from_pretrained(model,args.adapter,local_files_only=True)
+        model.eval()
+        report.update(evaluate(args,model,tokenizer,splits[args.split],torch))
+        report.update(split=args.split,adapter=str(args.adapter),batch_size=args.batch_size,
+                      new_tokens=args.new_tokens,turns=args.turns)
+        path=args.out.with_suffix('.metrics.json')
+    report.update(elapsed_s=round(time.monotonic()-started,2),gpu=torch.cuda.get_device_name(0),
+                  peak_allocated_gib=round(torch.cuda.max_memory_allocated()/2**30,3),
+                  peak_reserved_gib=round(torch.cuda.max_memory_reserved()/2**30,3))
+    path.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+    print(json.dumps({k:v for k,v in report.items() if k not in {'items','history'}},ensure_ascii=False),flush=True)
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('mode',choices=['inspect','train','evaluate'])
+    parser.add_argument('--model',type=Path,required=True)
+    parser.add_argument('--out',type=Path)
+    parser.add_argument('--adapter',type=Path)
+    parser.add_argument('--max-length',type=int,default=3072)
+    parser.add_argument('--max-steps',type=int,default=-1)
+    parser.add_argument('--epochs',type=int,default=2)
+    parser.add_argument('--split',choices=['dev','eval'],default='eval')
+    parser.add_argument('--batch-size',type=int,default=4)
+    parser.add_argument('--new-tokens',type=int,default=512)
+    parser.add_argument('--turns',type=int,default=6)
+    args=parser.parse_args()
+    if not args.model.is_dir() or (args.adapter and not args.adapter.is_dir()):
+        parser.error('Local model/adapter directory missing')
+    if args.max_length<=0 or args.epochs<=0 or args.batch_size<=0 or args.turns<=0 or not 0<args.new_tokens<args.max_length or (args.max_steps!=-1 and args.max_steps<=0):
+        parser.error('Invalid token, epoch, step or batch budget')
+    if args.mode!='inspect' and (not args.out or args.out.exists() or args.out.with_suffix('.partial.jsonl').exists()):
+        parser.error('Choose a fresh output path')
+    if args.out:
+        args.out.parent.mkdir(parents=True,exist_ok=True)
+    run(args)
+
+
+if __name__=='__main__':
+    main()

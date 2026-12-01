@@ -140,11 +140,17 @@ class AgentHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            self.trusted()
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 1048576 or "application/json" not in self.headers.get("Content-Type", ""):
                 raise ValueError("需要有效的 JSON 请求。")
-            body = json.loads(self.rfile.read(size))
+            # Drain a bounded body before rejection; unread data can reset HTTP/1.0
+            # connections on Windows before the client receives the error response.
+            self.connection.settimeout(10)
+            raw = self.rfile.read(size)
+            self.trusted()
+            if len(raw) != size:
+                raise ValueError('请求体不完整。')
+            body = json.loads(raw)
             if not isinstance(body, dict):
                 raise ValueError("请求内容必须是对象。")
             service = self.server.service

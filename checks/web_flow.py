@@ -12,13 +12,31 @@ from pathlib import Path
 from unittest.mock import patch
 
 from eg_rag.agent import conversation_history, run_query
-from eg_rag.api.web import AgentHTTPServer
+from eg_rag.api.web import AgentHTTPServer, AgentHandler
 from eg_rag.configuration import Configuration
 from eg_rag.knowledge import Knowledge
 from eg_rag.memory.conversations import Conversations
 
 
 class WebFlow(unittest.TestCase):
+    def test_rejected_post_consumes_bounded_body_before_response(self):
+        import io
+        handler=object.__new__(AgentHandler)
+        handler.headers={'Content-Length':'2','Content-Type':'application/json'}
+        handler.rfile=io.BytesIO(b'{}')
+        timeouts=[]
+        from types import SimpleNamespace
+        handler.connection=SimpleNamespace(settimeout=timeouts.append)
+        def rejected():
+            self.assertEqual(handler.rfile.tell(),2)
+            self.assertEqual(timeouts,[10])
+            raise ValueError('request origin mismatch')
+        handler.trusted=rejected
+        replies=[]
+        handler.send=lambda body,**kw:replies.append(kw['status'])
+        handler.do_POST()
+        self.assertEqual(replies,[400])
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)

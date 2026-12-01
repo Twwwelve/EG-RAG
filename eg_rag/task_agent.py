@@ -291,10 +291,12 @@ class TaskAgent:
             elif self.closing.is_set() and task['status'] in ACTIVE:
                 self._set(identifier, status='interrupted', phase='服务停止，可继续')
             with self.lock:
-                self.pending.discard(identifier)
-            # A resume may arrive while this worker is just releasing its lease.
-            if self.store.get(identifier)['status'] == 'queued' and not self.closing.is_set():
-                self.launch(identifier)
+                # Keep pending until the final DB access; callers use it to await idle.
+                # Serialize this check with launch so a concurrent resume is not lost.
+                if self.store.get(identifier)['status'] == 'queued' and not self.closing.is_set():
+                    self.pool.submit(self._work, identifier)
+                else:
+                    self.pending.discard(identifier)
 
     def _loop(self, identifier):
         task = self.store.get(identifier)
@@ -391,4 +393,5 @@ class TaskAgent:
 
     def close(self):
         self.closing.set()
-        self.pool.shutdown(wait=False, cancel_futures=True)
+        with self.lock:
+            self.pool.shutdown(wait=False, cancel_futures=True)
