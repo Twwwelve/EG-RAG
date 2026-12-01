@@ -136,7 +136,7 @@ EG-RAG/
 | 电路设计 | [固定样例](docs/m0-tmp117.md) · [参数设计](docs/tmp117-design.md) · [PCB](docs/tmp117-pcb.md) |
 | 开发维护 | [缓存、验证与 GitHub 同步](docs/maintenance.md) |
 | 项目审查 | [问题清单与修复结果](docs/project-audit.md) · [逐文件范围](docs/audit-inventory.md) |
-| LoRA 试验 | [首批样本与基线](docs/lora-local.md) · [多轮工具轨迹训练与闭环对照](docs/lora-trajectories.md) |
+| LoRA 试验 | [首批样本与基线](docs/lora-local.md) · [V2闭环对照](docs/lora-trajectories.md) · [V3公式与约束训练](docs/lora-engineering-v3.md) |
 
 ## 开发验证
 

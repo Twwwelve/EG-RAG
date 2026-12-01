@@ -11,18 +11,18 @@ from lora_trajectories import (DATA, SYSTEM, TOOLS, ToolSession, create_knowledg
                                read_rows, score, sources, validate_splits, write_rows)
 
 
-def supervised(tokenizer, messages, maximum):
+def supervised(tokenizer, messages, maximum, tools=TOOLS):
     """Learn every assistant turn; never learn source/tool/user text."""
-    full = tokenizer.apply_chat_template(messages, tools=TOOLS, tokenize=True)
+    full = tokenizer.apply_chat_template(messages, tools=tools, tokenize=True)
     if len(full) > maximum:
         raise ValueError(f'Untruncated trajectory needs {len(full)} tokens, budget {maximum}')
     labels = [-100]*len(full)
     for index, message in enumerate(messages):
-        if message['role'] != 'assistant':
+        if message['role'] != 'assistant' or message.get('loss_weight',1)==0:
             continue
-        before = tokenizer.apply_chat_template(messages[:index], tools=TOOLS, tokenize=True,
+        before = tokenizer.apply_chat_template(messages[:index], tools=tools, tokenize=True,
                                                add_generation_prompt=True)
-        through = tokenizer.apply_chat_template(messages[:index+1], tools=TOOLS, tokenize=True)
+        through = tokenizer.apply_chat_template(messages[:index+1], tools=tools, tokenize=True)
         if full[:len(before)] != before or full[:len(through)] != through:
             raise ValueError('Native chat template prefix changed across assistant/tool turns')
         labels[len(before):len(through)] = full[len(before):len(through)]
@@ -112,15 +112,17 @@ def summarize(rows, predictions):
     return result
 
 
-def evaluate(args, model, tokenizer, rows, torch):
+def evaluate(args, model, tokenizer, rows, torch, profile=None):
+    import lora_trajectories
+    profile=profile or lora_trajectories
     predictions = []
     tokenizer.padding_side = 'left'
     with TemporaryDirectory() as tmp:
-        kb = create_knowledge(Path(tmp))
+        kb = profile.create_knowledge(Path(tmp))
         for start in range(0,len(rows),args.batch_size):
             batch = rows[start:start+args.batch_size]
-            sessions = [ToolSession(kb) for _ in batch]
-            conversations = [blind_messages(r['question']) for r in batch]
+            sessions = [profile.ToolSession(kb) for _ in batch]
+            conversations = [[{'role':'system','content':profile.SYSTEM},{'role':'user','content':r['question']}] for r in batch]
             states = [dict(id=r['id'],answer=None,raw=[],seconds=0,error=None) for r in batch]
             active = list(range(len(batch)))
             for turn in range(args.turns):
@@ -128,7 +130,7 @@ def evaluate(args, model, tokenizer, rows, torch):
                     break
                 ready, texts = [], []
                 for i in active:
-                    text = tokenizer.apply_chat_template(conversations[i],tools=TOOLS, tokenize=False,
+                    text = tokenizer.apply_chat_template(conversations[i],tools=profile.TOOLS, tokenize=False,
                                                           add_generation_prompt=True)
                     if len(tokenizer.encode(text,add_special_tokens=False))+args.new_tokens>args.max_length:
                         states[i]['error']='context_budget'
@@ -186,17 +188,22 @@ def run(args):
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, Trainer, TrainingArguments, set_seed
     from importlib.metadata import version
     set_seed(42)
+    import importlib
+    profile=importlib.import_module('lora_engineering_data' if args.dataset_version=='v3' else 'lora_trajectories')
+    data=profile.DATA
     loss_check=verify_loss_equivalence(torch)
     set_seed(42)
-    splits={s:read_rows(DATA/f'{s}.jsonl') for s in ('train','dev','eval')}
-    validate_splits(splits,sources())
+    splits={s:read_rows(data/f'{s}.jsonl') for s in ('train','dev','eval')}
+    profile.validate_splits(splits,profile.sources())
+    if hasattr(profile,'validate_frozen'):profile.validate_frozen()
     tokenizer=AutoTokenizer.from_pretrained(args.model,local_files_only=True)
     report={'mode':args.mode,'seed':42,'max_length':args.max_length,'loss_equivalence':loss_check,
-            'data_sha256':{name:digest((DATA/name).read_bytes().replace(b'\r\n',b'\n'))
+            'dataset_version':args.dataset_version,
+            'data_sha256':{name:digest((data/name).read_bytes().replace(b'\r\n',b'\n'))
                            for name in ('sources.json','train.jsonl','dev.jsonl','eval.jsonl')},
             'packages':{n:version(n) for n in ('torch','transformers','peft','bitsandbytes','accelerate')}}
     if args.mode in {'inspect','train'}:
-        encoded={s:[supervised(tokenizer,r['messages'],args.max_length) for r in splits[s]] for s in ('train','dev')}
+        encoded={s:[supervised(tokenizer,r['messages'],args.max_length,profile.TOOLS) for r in splits[s]] for s in ('train','dev')}
         report['tokens']={s:{'maximum':max(len(r['input_ids']) for r in rs),
                               'mean':sum(len(r['input_ids']) for r in rs)/len(rs),
                               'supervised':sum(sum(t!=-100 for t in r['labels']) for r in rs)} for s,rs in encoded.items()}
@@ -243,7 +250,7 @@ def run(args):
         if args.adapter:
             model=PeftModel.from_pretrained(model,args.adapter,local_files_only=True)
         model.eval()
-        report.update(evaluate(args,model,tokenizer,splits[args.split],torch))
+        report.update(evaluate(args,model,tokenizer,splits[args.split],torch,profile))
         report.update(split=args.split,adapter=str(args.adapter),batch_size=args.batch_size,
                       new_tokens=args.new_tokens,turns=args.turns)
         path=args.out.with_suffix('.metrics.json')
@@ -258,6 +265,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode',choices=['inspect','train','evaluate'])
     parser.add_argument('--model',type=Path,required=True)
+    parser.add_argument('--dataset-version',choices=['v2','v3'],default='v2')
     parser.add_argument('--out',type=Path)
     parser.add_argument('--adapter',type=Path)
     parser.add_argument('--max-length',type=int,default=3072)
