@@ -47,7 +47,7 @@ def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_token
     started = time.monotonic()
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(request, timeout=90) as response:
+            with urllib.request.urlopen(request, timeout=300 if config.get('provider')=='local' else 90) as response:
                 result = json.load(response)
             break
         except urllib.error.HTTPError as exc:

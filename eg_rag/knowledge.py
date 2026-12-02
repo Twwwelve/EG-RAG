@@ -174,6 +174,7 @@ class Knowledge:
 
     def search(self, query, limit=5, part="", path=None, page=None, strategy=None):
         self.validate_search(query, limit, part, path, page)
+        if re.fullmatch(r'\d+\.\d+',query.strip()):return self.lexical_search(query,limit,part,path,page)
         strategy = strategy or self.config.get('retrieval_strategy', 'bm25')
         if strategy == 'bm25':
             return self.lexical_search(query, limit, part, path, page)
@@ -186,6 +187,7 @@ class Knowledge:
         if not terms:
             return []
         expression = " OR ".join('"' + word + '"' for word in terms)
+        if re.fullmatch(r'\d+\.\d+',query.strip()):expression='"'+query.strip()+'"'
         db = self.connect()
         try:
             rows = db.execute("""

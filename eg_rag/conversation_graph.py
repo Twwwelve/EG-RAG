@@ -31,6 +31,7 @@ class ConversationState(TypedDict, total=False):
     review_required: bool
     review_retried: bool
     candidates: list[dict]
+    local_tool_retried: bool
 
 
 def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, domain_prompt=None, cad_prompt=None):
@@ -67,7 +68,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         return {"messages": messages, "evidence": {hit['id']: hit for hit in candidates}, 'candidates': candidates,
                 "usage": [], "designs": [], "reviews": [],
                 "review_required": bool(DISPUTE.search(question) and needs_engineering_context(state)), "review_retried": False,
-                "model_calls": 0, "citation_repairs": 0, "failed_tool_attempts": {}, "answer": "", "status": "running"}
+                "model_calls": 0, "citation_repairs": 0, "failed_tool_attempts": {}, 'local_tool_retried':False, "answer": "", "status": "running"}
 
     def model(state):
         maximum = knowledge.config.get("max_model_calls", 6)
@@ -211,6 +212,17 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         return {"answer": answer, "status": "completed", "turns": [*state.get("turns", []), turn]}
 
     def validate(state):
+        if knowledge.config.get('provider')=='local':
+            current=max((i for i,m in enumerate(state['messages']) if m.get('role')=='user'),default=-1)
+            latest=next((m for m in reversed(state['messages'][current+1:-1]) if m.get('role')=='tool'),None)
+            failed=latest and tool_failed(json.loads(latest['content']))
+            if failed:
+                if not state.get('local_tool_retried') and state['model_calls']<knowledge.config.get('max_model_calls',6):
+                    return {'messages':[*state['messages'][:-1],{'role':'system','content':
+                        '上次工具返回错误，尚未取得已核验证据。请按错误说明修正工具参数并重新调用；read_evidence仅传chunk_id，不传limit。无法完成就明确说明未核实，不得编造结论。'}],
+                        'local_tool_retried':True,'status':'needs_revision'}
+                return {'messages':[*state['messages'][:-1],{'role':'assistant','content':'本轮工具调用未完成，相关结论尚未核实。请调整检索条件或工具参数后重试。'}],
+                        'status':'validated'}
         gap = missing_review(state['question'], state.get('reviews', [])) if state.get('review_required') else ''
         if gap:
             if not state.get('review_retried') and state['model_calls'] < knowledge.config.get('max_model_calls', 6):

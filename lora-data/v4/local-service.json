@@ -1,0 +1,32 @@
+{
+  "model": "eg-qwen-lora-v4",
+  "runtime": "existing Deep_Learn Conda; NF4 Qwen2.5-1.5B + V4 LoRA",
+  "deployment": {
+    "agent": "http://127.0.0.1:8765",
+    "model_base": "http://127.0.0.1:8767/v1",
+    "external_api_called": false,
+    "healthy_at_final_check": true
+  },
+  "isolated_two_turn_checks": {
+    "two_turns": true,
+    "search_and_read": true,
+    "first_answer_values": true,
+    "followup_address": true,
+    "history_persisted": true
+  },
+  "actual_kb_validation": {
+    "status": "failed",
+    "search_interface_works": true,
+    "source_read_requirement_not_met": true,
+    "wrong_formula_or_direction_observed": true
+  },
+  "limits": [
+    "No claim of general engineering accuracy",
+    "Completed-turn history is projected for this specialist; full persistence retained",
+    "Specialist is not used as its own LLM quality judge"
+  ],
+  "code_checks": {
+    "passed": 170,
+    "skipped_native_eda": 6
+  }
+}

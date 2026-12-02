@@ -99,6 +99,8 @@ def execute_tool(knowledge, name, arguments, *, context=None):
             knowledge.index()
         return knowledge.search(query, limit=limit, part=part)
     if name == "read_evidence":
+        if set(arguments)-{'chunk_id'}:
+            raise ValueError('read_evidence 只支持 chunk_id；请移除多余参数：'+', '.join(sorted(set(arguments)-{'chunk_id'})))
         if set(arguments) != {"chunk_id"} or not isinstance(arguments["chunk_id"], str):
             raise ValueError("read_evidence 需要字符串参数 chunk_id。")
         return knowledge.read(arguments["chunk_id"])
