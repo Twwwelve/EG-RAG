@@ -19,7 +19,8 @@ def validate_completed(mode, out, report, extra):
         count=int(options.get('--train-limit',1080))
         if (not (out/'adapter_model.safetensors').is_file() or not report.get('base_frozen') or
                 report.get('rank')!=int(options['--rank']) or report.get('train_rows')!=count or
-                report.get('steps')!=(count+3)//4 or report.get('epochs')!=1):
+                report.get('steps')!=(count+3)//4 or report.get('epochs')!=1 or
+                report.get('alpha')!=2*int(options['--rank']) or report.get('learning_rate')!=.0001):
             raise ValueError('Incomplete or mismatched training artifact')
     else:
         from train_lora_trajectories import stratified_subset
@@ -31,6 +32,15 @@ def validate_completed(mode, out, report, extra):
             raise ValueError('Incomplete or mismatched evaluation artifact')
         recomputed=data.summarize(rows,data.read_rows(out))
         if any(report.get(k)!=v for k,v in recomputed.items()):raise ValueError('Completed scores differ from predictions')
+
+
+def publish_report(path, result):
+    if path.exists():
+        existing=json.loads(path.read_text(encoding='utf-8'))
+        if {k:v for k,v in existing.items() if k!='date'}!={k:v for k,v in result.items() if k!='date'}:
+            raise ValueError('Existing public experiment differs; never overwrite it')
+        return
+    path.write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
 
 
 def main():
@@ -101,8 +111,7 @@ def main():
         pilots={r:dict(training=p['training'],dev={k:v for k,v in p['dev'].items() if k!='items'}) for r,p in pilots.items()},
         expanded_training=train,evaluation=evaluations)
     output=data.DATA/'experiment.json'
-    if output.exists():raise ValueError('Public experiment already exists')
-    output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+    publish_report(output,result)
     print(json.dumps({k:v['total'] for k,v in evaluations.items()}),flush=True)
 
 

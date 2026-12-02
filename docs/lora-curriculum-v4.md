@@ -60,4 +60,8 @@ rank仅在小子集选择，不保证扩充后的最优rank；仅seed42，不宣
 
 正式运行使用runtime/lora-v4-offline。一次未完成的沙箱预跑存于runtime/lora-v4-suite，未纳入指标。正式训练每个优化步骤释放空闲CUDA缓存，降低8GB显存的缓存压力；底座和监督方法不变。数值容差边界仅吸收浮点舍入级误差，不放宽器件硬限值。
 
+rank8完成后发现峰值reserved仍高，后续V4训练在导入torch前设置进程级garbage_collection_threshold:0.75，主动回收空闲缓存，并记录allocator和inactive split峰值。依据为[PyTorch 2.5.1内存管理说明](https://github.com/pytorch/pytorch/blob/v2.5.1/docs/source/notes/cuda.rst)。未设置文档建议仅作为OOM最后手段的max_split_size_mb。该调整不改变监督与冻结方式，但不同阶段的运行耗时和缓存峰值不作为纯rank性能对照；推理评测协议保持一致。
+
+rank16结束后继续核对[2.5.1 native allocator源码](https://github.com/pytorch/pytorch/blob/v2.5.1/c10/cuda/CUDACachingAllocator.cpp)，发现GC分支要求set_fraction标志，仅设置环境参数尚不足。后续训练显式set_per_process_memory_fraction(0.9)，同时限制缓存总量并激活GC；实际参数记录在run.json。rank8/16较早的运行不回写为已启用该限制，也不据此宣称内存策略的因果速度收益。
+
 实验实际结果和验证记录待完成后补充。

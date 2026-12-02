@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+import os
 import re
 import random
 import time
@@ -198,6 +199,11 @@ def evaluate(args, model, tokenizer, rows, torch, profile=None):
 
 def run(args):
     started=time.monotonic()
+    allocator=args.cuda_allocator
+    if allocator is None:
+        allocator='garbage_collection_threshold:0.75' if args.mode=='train' and args.dataset_version=='v4' else os.environ.get('PYTORCH_CUDA_ALLOC_CONF','')
+    if allocator:
+        os.environ['PYTORCH_CUDA_ALLOC_CONF']=allocator
     import torch
     from peft import LoraConfig, PeftModel, get_peft_model, prepare_model_for_kbit_training
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, Trainer, TrainingArguments, set_seed
@@ -217,6 +223,7 @@ def run(args):
     tokenizer=AutoTokenizer.from_pretrained(args.model,local_files_only=True)
     report={'mode':args.mode,'seed':args.seed,'max_length':args.max_length,'loss_equivalence':loss_check,
             'dataset_version':args.dataset_version,
+            'cuda_allocator':allocator or 'default',
             'train_rows':len(splits['train']),'train_ids_sha256':digest('\n'.join(r['id'] for r in splits['train']).encode()),
             'data_sha256':{name:digest((data/name).read_bytes().replace(b'\r\n',b'\n'))
                            for name in ('sources.json','train.jsonl','dev.jsonl','eval.jsonl')},
@@ -231,6 +238,12 @@ def run(args):
             return
     if not torch.cuda.is_available():
         raise ValueError('Existing Conda must provide CUDA')
+    fraction=args.gpu_memory_fraction
+    if fraction is None and args.mode=='train' and args.dataset_version=='v4':fraction=.9
+    if fraction is not None:
+        # PyTorch 2.5 native GC is conditional on explicitly setting this fraction.
+        torch.cuda.set_per_process_memory_fraction(fraction,0)
+    report['gpu_memory_fraction']=fraction
     bf16=torch.cuda.is_bf16_supported()
     dtype=torch.bfloat16 if bf16 else torch.float16
     quant=BitsAndBytesConfig(load_in_4bit=True,bnb_4bit_quant_type='nf4',
@@ -281,7 +294,8 @@ def run(args):
         path=args.out.with_suffix('.metrics.json')
     report.update(elapsed_s=round(time.monotonic()-started,2),gpu=torch.cuda.get_device_name(0),
                   peak_allocated_gib=round(torch.cuda.max_memory_allocated()/2**30,3),
-                  peak_reserved_gib=round(torch.cuda.max_memory_reserved()/2**30,3))
+                  peak_reserved_gib=round(torch.cuda.max_memory_reserved()/2**30,3),
+                  peak_inactive_split_gib=round(torch.cuda.memory_stats().get('inactive_split_bytes.all.peak',0)/2**30,3))
     path.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps({k:v for k,v in report.items() if k not in {'items','history'}},ensure_ascii=False),flush=True)
 
@@ -306,10 +320,12 @@ def main():
     parser.add_argument('--seed',type=int,default=42)
     parser.add_argument('--train-limit',type=int,default=0)
     parser.add_argument('--eval-limit',type=int,default=0)
+    parser.add_argument('--cuda-allocator',help='Per-process CUDA allocator options; V4 training defaults to early cache reclamation')
+    parser.add_argument('--gpu-memory-fraction',type=float,help='Explicit per-process allocator cap; V4 training defaults to 0.9')
     args=parser.parse_args()
     if not args.model.is_dir() or (args.adapter and not args.adapter.is_dir()):
         parser.error('Local model/adapter directory missing')
-    if args.max_length<=0 or args.epochs<=0 or args.batch_size<=0 or args.turns<=0 or not 0<args.new_tokens<args.max_length or (args.max_steps!=-1 and args.max_steps<=0) or args.rank<=0 or (args.alpha is not None and args.alpha<=0) or not 0<args.learning_rate<=1 or args.train_limit<0 or args.eval_limit<0:
+    if args.max_length<=0 or args.epochs<=0 or args.batch_size<=0 or args.turns<=0 or not 0<args.new_tokens<args.max_length or (args.max_steps!=-1 and args.max_steps<=0) or args.rank<=0 or (args.alpha is not None and args.alpha<=0) or not 0<args.learning_rate<=1 or args.train_limit<0 or args.eval_limit<0 or (args.gpu_memory_fraction is not None and not 0<args.gpu_memory_fraction<=1):
         parser.error('Invalid token, epoch, step or batch budget')
     if args.mode!='inspect' and (not args.out or args.out.exists() or args.out.with_suffix('.partial.jsonl').exists()):
         parser.error('Choose a fresh output path')

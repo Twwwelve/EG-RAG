@@ -39,6 +39,10 @@ class CurriculumFlow(unittest.TestCase):
                       dict(field='within_limits',reference=1,unit='V/V',tolerance_pct=1),
                       dict(field='gain_v_per_v',reference=True,unit='V/V',tolerance_pct=1)]:
             with self.assertRaises(ValueError):compare_numeric(calc,claim)
+        large={'result':{'gain_v_per_v':1e308}}
+        self.assertEqual(compare_numeric(large,dict(field='gain_v_per_v',reference=0,unit='V/V',tolerance_pct=10))['action'],'reject')
+        with self.assertRaises(ValueError):
+            compare_numeric(large,dict(field='gain_v_per_v',reference=-1e308,unit='V/V',tolerance_pct=10))
 
     def test_balanced_tools_and_no_positive_failed_actions(self):
         from collections import Counter
@@ -79,15 +83,25 @@ class CurriculumFlow(unittest.TestCase):
     def test_resume_rejects_incomplete_or_wrong_rank(self):
         from run_lora_curriculum import validate_completed
         report=dict(data_sha256=data.data_hashes(),dataset_version='v4',seed=42,max_length=6144,
-                    base_frozen=True,rank=8,train_rows=256,steps=64,epochs=1)
+                    base_frozen=True,rank=8,alpha=16,learning_rate=.0001,train_rows=256,steps=64,epochs=1)
         extra=['--epochs','1','--train-limit','256','--rank','8']
         with TemporaryDirectory() as tmp:
             path=Path(tmp)
             with self.assertRaises(ValueError):validate_completed('train',path,report,extra)
             (path/'adapter_model.safetensors').write_bytes(b'fixture-not-a-model')
             validate_completed('train',path,report,extra)
-            for field,value in [('rank',16),('steps',63),('train_rows',1080),('base_frozen',False)]:
+            for field,value in [('rank',16),('steps',63),('train_rows',1080),('base_frozen',False),('alpha',32),('learning_rate',.001)]:
                 with self.assertRaises(ValueError):validate_completed('train',path,{**report,field:value},extra)
+
+    def test_report_is_idempotent_but_never_overwrites_different_results(self):
+        from run_lora_curriculum import publish_report
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/'report.json'
+            publish_report(path,dict(date='2026-12-02',score=1))
+            original=path.read_bytes()
+            publish_report(path,dict(date='2026-12-03',score=1))
+            self.assertEqual(path.read_bytes(),original)
+            with self.assertRaises(ValueError):publish_report(path,dict(date='2026-12-02',score=2))
 
 
 if __name__=='__main__':unittest.main()

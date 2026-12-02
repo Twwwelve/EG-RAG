@@ -167,6 +167,10 @@ def compare_numeric(calculation, claim):
     actual = calculation['result'][field]
     delta = abs(claim['reference'] - actual)
     allowance = abs(actual) * claim['tolerance_pct'] / 100
+    if not math.isfinite(allowance):
+        allowance = abs(actual) * (claim['tolerance_pct'] / 100)
+    if not math.isfinite(delta) or not math.isfinite(allowance):
+        raise ValueError('数值差异超出有限浮点计算范围。')
     # Only absorb floating point roundoff at the tolerance boundary, not an engineering margin.
     within = delta <= allowance or math.isclose(delta, allowance, rel_tol=2e-15, abs_tol=0)
     return {'action': 'accept' if within else 'reject', 'actual': actual,
