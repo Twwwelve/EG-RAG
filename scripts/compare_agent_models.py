@@ -158,9 +158,15 @@ def publish(args):
         measured_batch_generation_s=local_meta.get('measured_batch_generation_s'),
         resumed_cases=local_meta.get('resumed_cases',0),
         current_segment_elapsed_s=local_meta['elapsed_s'])
+    result['local_runtime']={k:local_meta[k] for k in ('gpu','packages','seed','usage_basis')}
+    if local_meta.get('prior_segment_elapsed_unknown'):
+        result['limits'].append('Local process interrupted after saved cases; full wall time unknown; reported generation sum excludes downtime/loading/tools')
+        backup=args.run_dir/'qwen.disconnected-64.jsonl'
+        result['artifacts']['recovered_checkpoint' if backup.exists() else 'recovery_protocol']=file_info(
+            backup if backup.exists() else local_path.with_suffix('.protocol.json'))
     (args.run_dir/'comparison.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     Monitor(ROOT/'runtime/observability.sqlite3').save_evaluation(result)
-    public=ROOT/'benchmarks/model-comparison-v4.json'
+    public=ROOT/'lora-data/v4/model-comparison.json'
     public.write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     print(json.dumps(result,ensure_ascii=False))
 
