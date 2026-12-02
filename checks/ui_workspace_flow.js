@@ -1,0 +1,79 @@
+/* Run shipped HTML/CSS/JS in headless Edge using an isolated origin and mock API. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const http = require('node:http');
+const {spawn} = require('node:child_process');
+const web = path.resolve(__dirname, '../eg_rag/web');
+const browser = process.env.EDGE_BINARY || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const html = fs.readFileSync(path.join(web,'index.html'),'utf8');
+async function exercise() {
+  const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
+  const button = id => document.getElementById(id);
+  const check = (ok, reason) => { if (!ok) throw Error(reason); };
+    const mobile = location.search === '?mobile';
+  try {
+    while (!state.workspaceId) await wait(20);
+    check(mobile === matchMedia('(max-width:760px)').matches, 'breakpoint');
+    button('menu-button').click();
+    check(mobile === (getComputedStyle(button('sidebar')).display !== 'none'), 'sidebar toggle');
+    if (mobile) button('sidebar-backdrop').click();
+    else button('menu-button').click();
+    button('question').value='unsent new';
+    button('question').dispatchEvent(new Event('input'));
+    await selectSession('first');
+    check(button('question').value === '', 'draft leaked into history');
+    button('question').value='unsent history';
+    button('question').dispatchEvent(new Event('input'));
+    button('new-chat').click();
+    check(button('question').value === 'unsent new', 'new draft lost');
+    await selectSession('first');
+    check(button('question').value === 'unsent history', 'history draft lost');
+    button('files-toggle').click();
+    check(getComputedStyle(button('reference-panel')).display !== 'none','preview missing');
+    if (innerWidth <= 1190) {
+      check(getComputedStyle(button('preview-backdrop')).display !== 'none','preview backdrop missing');
+      button('preview-backdrop').click();
+    } else button('files-toggle').click();
+    check(getComputedStyle(button('reference-panel')).display === 'none','preview did not close');
+    check(document.documentElement.scrollWidth <= innerWidth,'horizontal overflow');
+    document.body.dataset.result='passed';
+  } catch (error) { document.body.dataset.result=error.message; }
+}
+async function run() {
+  const server = http.createServer((req,res) => {
+    const url = new URL(req.url,'http://localhost');
+    if (url.pathname.startsWith('/api/')) {
+      const payload = url.pathname === '/api/bootstrap' ? {
+        workspace:{id:'default',name:'演示',directory:''}, workspaces:[],settings:{},tasks:[],active_jobs:[],
+        sessions:[{session_id:'first',title:'历史'}],knowledge:{vault:'notes',documents:3,chunks:6}
+      } : {messages:[],status:'completed'};
+      res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(payload));
+    }
+    if (url.pathname === '/') {
+      res.setHeader('Content-Type','text/html; charset=utf-8');
+      return res.end(html.replace('</body>', '<script>window.addEventListener("load",'+exercise.toString()+')</script></body>'));
+    }
+    const name=url.pathname.slice(1);
+    if (!['app.js','tasks.js','monitor.js','style.css'].includes(name)) {res.statusCode=404;return res.end();}
+    res.setHeader('Content-Type',name.endsWith('.css')?'text/css':'text/javascript');
+    res.end(fs.readFileSync(path.join(web,name)));
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try {
+    for (const [width,mode] of [[1340,'desktop'],[1000,'tablet'],[477,'mobile']]) {
+      const profile=fs.mkdtempSync(path.join(os.tmpdir(),'eg-ui-'));
+      try {
+        const child=spawn(browser,['--headless','--disable-gpu','--disable-extensions','--no-first-run',
+          '--user-data-dir='+profile,'--window-size='+width+',800','--virtual-time-budget=5000','--dump-dom',
+          'http://127.0.0.1:'+server.address().port+'/?'+mode],{windowsHide:true,stdio:['ignore','pipe','ignore']});
+        let output='';child.stdout.on('data',chunk=>{output+=chunk.toString();});
+        await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',code=>code===0?resolve():reject(Error('Edge exit '+code)));});
+        assert.equal(/<body[^>]*data-result="([^"]*)"/.exec(output)?.[1],'passed',mode+' layout');
+        console.log(mode+' browser flow passed');
+      } finally {fs.rmSync(profile,{recursive:true,force:true,maxRetries:4,retryDelay:150});}
+    }
+  } finally {server.close();}
+}
+run().catch(error=>{console.error(error);process.exitCode=1;});

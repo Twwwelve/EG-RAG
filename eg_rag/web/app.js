@@ -490,6 +490,7 @@ function renderSessions() {
   for (const session of sessions) {
     const button = element('button', `session-button${state.sessionId === session.session_id ? ' active' : ''}`, session.title);
     button.title = session.title;
+    if (state.sessionId === session.session_id) button.setAttribute('aria-current', 'page');
     button.onclick = () => selectSession(session.session_id, session.title);
     list.append(button);
   }
@@ -507,9 +508,34 @@ function updateComposer() {
   if (window.taskUI) window.taskUI.renderProgress();
 }
 
+// Drafts belong to a project and conversation for the lifetime of this tab.
+const drafts = new Map();
+function rememberDraft() {
+  if (!state.workspaceId) return;
+  const key = jobKey(state.sessionId);
+  if ($('#question').value) drafts.set(key, $('#question').value);
+  else drafts.delete(key);
+}
+function restoreDraft() {
+  const field = $('#question');
+  field.value = drafts.get(jobKey(state.sessionId)) || '';
+  field.style.height = '';
+  if (field.value) field.style.height = Math.min(field.scrollHeight, 180) + 'px';
+}
+
 async function selectSession(id, title, keepPreview = false) {
   const workspaceId = state.workspaceId;
+  const scrollArea = $('#conversation-scroll');
+  const switching = id !== state.sessionId;
+  if (id !== state.sessionId) {
+    rememberDraft();
+    state.messages = [];
+    state.artifact = null;
+    $('.workspace').classList.add('references-hidden');
+    renderMessages();
+  }
   state.sessionId = id;
+  restoreDraft();
   localStorage.setItem(sessionStorageKey(), id);
   if (workspaceId === 'default') localStorage.removeItem('eg-rag-session');
   $('#conversation-title').textContent = title || state.sessions.find((session) => session.session_id === id)?.title || '会话';
@@ -520,7 +546,8 @@ async function selectSession(id, title, keepPreview = false) {
     if (state.sessionId !== id || state.workspaceId !== workspaceId) return;
     state.messages = history.messages;
     state.pending = history.status === 'pending';
-    renderMessages(!keepPreview);
+    const nearEnd = scrollArea.scrollHeight - scrollArea.clientHeight - scrollArea.scrollTop < 72;
+    renderMessages(!keepPreview && (switching || nearEnd));
     const latest = [...state.messages].reverse().find((message) => message.evidence?.length);
     if (!keepPreview) {
       state.artifact = null;
@@ -532,6 +559,7 @@ async function selectSession(id, title, keepPreview = false) {
 }
 
 function newChat() {
+  rememberDraft();
   state.artifact = null;
   state.sessionId = null;
   state.messages = [];
@@ -539,7 +567,7 @@ function newChat() {
   localStorage.removeItem(sessionStorageKey());
   if (state.workspaceId === 'default') localStorage.removeItem('eg-rag-session');
   $('#conversation-title').textContent = '新会话';
-  $('#question').value = '';
+  restoreDraft();
   setSidebar(false);
   showError(''); renderSessions(); renderMessages(); showReferences([], null, false); updateComposer();
   $('.workspace').classList.add('references-hidden');
@@ -589,6 +617,9 @@ async function restoreWorkspaceConversation() {
 }
 
 async function activateWorkspace(data) {
+  rememberDraft();
+  $('#question').value = '';
+  state.workspaceId = null;
   state.sessionId = null;
   state.messages = [];
   state.pending = false;
@@ -598,6 +629,7 @@ async function activateWorkspace(data) {
   showReferences([], null, false);
   showError('');
   applyBootstrap(data);
+  restoreDraft();
   await restoreWorkspaceConversation();
 }
 
@@ -605,6 +637,7 @@ async function sendMessage(event) {
   event.preventDefault();
   const question = $('#question').value.trim();
   if (!state.workspaceId || !question || state.jobs.has(jobKey(state.sessionId)) || state.pending) return;
+  drafts.delete(jobKey(state.sessionId));
   if (!state.sessionId) {
     state.sessionId = crypto.randomUUID();
     localStorage.setItem(sessionStorageKey(), state.sessionId);
@@ -722,6 +755,7 @@ async function saveSettings(check = false) {
 
 $('#composer').onsubmit = sendMessage;
 $('#question').oninput = () => {
+  rememberDraft();
   $('#question').style.height = 'auto';
   $('#question').style.height = Math.min($('#question').scrollHeight, 180) + 'px';
   updateComposer();
@@ -792,19 +826,46 @@ $('#workspace-form').onsubmit = async (event) => {
     $('#workspace-result').classList.remove('hidden');
   } finally { button.disabled = false; }
 };
-$('#files-toggle').onclick = () => $('#panel-files-tab').click();
-$('#close-references').onclick = () => $('.workspace').classList.add('references-hidden');
+function closePanel() {
+  $('.workspace').classList.add('references-hidden');
+  $('#files-toggle').focus();
+}
+$('#files-toggle').onclick = () => {
+  if ($('.workspace').matches('.file-preview-open:not(.references-hidden)')) closePanel();
+  else $('#panel-files-tab').click();
+};
+$('#close-references').onclick = closePanel;
+$('#preview-backdrop').onclick = closePanel;
+const mobileSidebar = window.matchMedia('(max-width:760px)');
+const desktopPreference = 'eg-rag-sidebar-collapsed';
+let desktopCollapsed = false;
+try { desktopCollapsed = localStorage.getItem(desktopPreference) === '1'; } catch {}
+function syncSidebar() {
+  const collapsed = !mobileSidebar.matches && desktopCollapsed;
+  $('.workspace').classList.toggle('sidebar-collapsed', collapsed);
+  const visible = mobileSidebar.matches ? $('#sidebar').classList.contains('open') : !collapsed;
+  const toggle = $('#menu-button');
+  toggle.setAttribute('aria-expanded', String(visible));
+  toggle.title = visible ? '收起会话列表' : '展开会话列表';
+  toggle.setAttribute('aria-label', toggle.title);
+}
 function setSidebar(open, restoreFocus = false) {
   $('#sidebar').classList.toggle('open', open);
   document.body.classList.toggle('sidebar-open', open);
-  $('#menu-button').setAttribute('aria-expanded', String(open));
+  syncSidebar();
   if (open) $('#close-sidebar').focus();
   else if (restoreFocus) $('#menu-button').focus();
 }
-$('#menu-button').onclick = () => setSidebar(!$('#sidebar').classList.contains('open'));
+$('#menu-button').onclick = () => {
+  if (mobileSidebar.matches) return setSidebar(!$('#sidebar').classList.contains('open'));
+  desktopCollapsed = !desktopCollapsed;
+  try { localStorage.setItem(desktopPreference, desktopCollapsed ? '1' : '0'); } catch {}
+  syncSidebar();
+};
 $('#sidebar-backdrop').onclick = () => setSidebar(false, true);
 $('#close-sidebar').onclick = () => setSidebar(false, true);
-window.matchMedia('(max-width:760px)').addEventListener('change', () => setSidebar(false));
+mobileSidebar.addEventListener('change', () => setSidebar(false));
+syncSidebar();
 $('#library-button').onclick = async () => {
   setSidebar(false);
   try { await api('/api/obsidian/open', {}); toast('已请求在 Obsidian 打开知识库'); }
@@ -848,9 +909,10 @@ $('#resume-button').onclick = async () => {
   catch (error) { showError(error.message); }
 };
 document.querySelectorAll('[data-prompt]').forEach((button) => {
-  button.onclick = () => { $('#question').value = button.dataset.prompt; $('#question').focus(); updateComposer(); };
+  button.onclick = () => { $('#question').value = button.dataset.prompt; $('#question').focus(); $('#question').oninput(); };
 });
 document.addEventListener('keydown', (event) => {
+  if (event.isComposing || document.querySelector('dialog[open]')) return;
   if (event.key === 'Tab' && $('#sidebar').classList.contains('open')) {
     const items = [...$('#sidebar').querySelectorAll('button, a, input')].filter(node => !node.disabled && node.getClientRects().length);
     const first = items[0], last = items[items.length - 1];
@@ -859,9 +921,11 @@ document.addEventListener('keydown', (event) => {
   }
   if (event.key === 'Escape') {
     if ($('#sidebar').classList.contains('open')) setSidebar(false, true);
-    $('#reasoning-popover').classList.add('hidden');
-    $('#reasoning-trigger').setAttribute('aria-expanded', 'false');
-    if (!document.querySelector('dialog[open]')) $('.workspace').classList.add('references-hidden');
+    else if (!$('#reasoning-popover').classList.contains('hidden')) {
+      $('#reasoning-popover').classList.add('hidden');
+      $('#reasoning-trigger').setAttribute('aria-expanded', 'false');
+      $('#reasoning-trigger').focus();
+    } else if (!$('.workspace').classList.contains('references-hidden')) closePanel();
   }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); newChat(); }
 });
@@ -895,11 +959,14 @@ $('#panel-files-tab').onclick = () => {
   } catch { /* Storage can be disabled. */ }
   function bounds(side) {
     const size = workspace.getBoundingClientRect().width;
-    const other = side === 'left' ? (innerWidth > 1190 && !workspace.classList.contains('references-hidden') ? widths.right : 0) : widths.left;
+    const other = side === 'left' ? (innerWidth > 1190 && !workspace.classList.contains('references-hidden') ? widths.right : 0) : workspace.classList.contains('sidebar-collapsed') ? 0 : widths.left;
     return {min:side === 'left' ? 180 : 280,
       max:Math.max(side === 'left' ? 180 : 280, Math.min(side === 'left' ? 360 : 640, size - other - 420))};
   }
   function render() {
+    const filesOpen = workspace.matches('.file-preview-open:not(.references-hidden)');
+    $('#files-toggle').setAttribute('aria-expanded', String(filesOpen));
+    $('#files-toggle').setAttribute('aria-label', filesOpen ? '收起生成文件' : '打开生成文件');
     for (const side of ['left','right']) {
       const range = bounds(side);
       const visible = Math.round(Math.max(range.min, Math.min(widths[side], range.max)));

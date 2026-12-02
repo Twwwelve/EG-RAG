@@ -27,9 +27,6 @@
           <span>
             EG-RAG
           </span>
-          <span class="brand-sub">
-            工作区
-          </span>
         </a>
         <button id="project-folder" class="project-folder hidden" title="复制项目文件夹路径"></button>
         <button class="new-chat" id="new-chat">
@@ -85,7 +82,7 @@
       <main class="main">
         <header class="topbar">
           <button class="icon-button mobile-menu" id="menu-button" aria-label="展开会话列表" aria-expanded="false" aria-controls="sidebar">
-            ☰
+            <span class="split-icon" aria-hidden="true"></span>
           </button>
           <div class="breadcrumb">
             <button class="workspace-name project-switch" id="projects-button" title="切换项目或绑定文件夹" aria-label="项目文件夹">
@@ -98,7 +95,7 @@
               新会话
             </strong>
           </div>
-          <button class="references-toggle" id="files-toggle" aria-label="打开生成文件">
+          <button class="references-toggle" id="files-toggle" aria-label="打开生成文件" aria-controls="reference-panel" aria-expanded="false">
             <span class="book-icon" aria-hidden="true">
             </span>
             文件
@@ -106,19 +103,9 @@
         </header>
         <section class="conversation-scroll" id="conversation-scroll" aria-label="对话内容">
           <div class="welcome" id="welcome">
-            <div class="welcome-mark">
-              EG
-              <span>
-                /
-              </span>
-              RAG
-            </div>
             <h1>
               今天想解决什么问题？
             </h1>
-            <p>
-              日常问答、代码与写作，也可以查阅器件资料。
-            </p>
             <div class="suggestions">
               <button data-prompt="3.3 V 电源下要放大慢速传感器信号，该怎样选择运放？">
                 <span>
@@ -126,11 +113,11 @@
                 </span>
                 如何选择传感器前端运放？
               </button>
-              <button data-prompt="如何根据总线条件选择 I²C 上拉电阻？">
+              <button data-prompt="帮我把下面这段文字整理成清晰的要点：">
                 <span>
                   ↗
                 </span>
-                如何选择 I²C 上拉电阻？
+                整理一段文字
               </button>
               <button data-prompt="12 V 输入要得到 3.3 V、0.5 A 输出，比较降压方案并列出选型条件。">
                 <span>
@@ -205,7 +192,8 @@
           </div>
         </div>
       </main>
-      <aside class="reference-panel" id="reference-panel">
+      <button class="preview-backdrop" id="preview-backdrop" aria-label="关闭预览并返回对话" tabindex="-1"></button>
+      <aside class="reference-panel" id="reference-panel" aria-labelledby="panel-title">
         <div id="right-resizer" class="panel-resizer right-resizer" role="separator" aria-orientation="vertical" aria-label="调整右侧栏宽度" tabindex="0"></div>
         <div class="panel-heading">
           <h2 id="panel-title">

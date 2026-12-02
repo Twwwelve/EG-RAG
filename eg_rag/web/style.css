@@ -1716,3 +1716,46 @@ dialog::backdrop {
 }
 .resizing-panels,.resizing-panels * { cursor:col-resize!important; user-select:none!important; }
 .resizing-panels iframe { pointer-events:none; }
+
+/* Keep navigation, the active conversation and the file inspector independently sized. */
+.mobile-menu { display:inline-flex; flex-shrink:0; }
+.preview-backdrop { display:none; }
+@media(max-width:1190px) {
+  .workspace:not(.references-hidden) .preview-backdrop { display:block; position:fixed; inset:0; z-index:7; background:#20232120; }
+}
+.split-icon { display:block; width:17px; height:14px; border:1.5px solid currentColor; border-radius:3px; }
+.split-icon::before { content:""; display:block; width:4px; height:100%; border-right:1px solid currentColor; }
+.topbar { height:54px; padding-inline:clamp(12px,2vw,24px); }
+.references-toggle[aria-expanded="true"] { background:var(--sidebar); color:var(--accent); }
+.main { background:#fff; }
+.session-button[aria-current="page"] { font-weight:600; }
+.welcome h1 { font-size:clamp(23px,2.4vw,32px); }
+.suggestions { flex-flow:row wrap; gap:7px; }
+.suggestions button { border:1px solid var(--line); border-radius:18px; padding:7px 12px; color:#566052; }
+.suggestions button span { margin-right:4px; }
+.suggestions button:hover { background:var(--sidebar); }
+.composer { border-radius:18px; box-shadow:0 2px 9px #1c251908; }
+.composer-actions { margin-left:auto; }
+.composer textarea { font-size:14px; }
+.send-button { border-radius:50%; }
+@media(min-width:761px) {
+  .workspace.sidebar-collapsed .sidebar { display:none; }
+  .workspace.sidebar-collapsed, .workspace.sidebar-collapsed.references-hidden { grid-template-columns:minmax(0,1fr); }
+}
+@media(min-width:1191px) {
+  .workspace.sidebar-collapsed:not(.references-hidden) { grid-template-columns:minmax(0,1fr) var(--right-panel-width,340px); }
+}
+@media(min-width:761px) and (min-height:540px) {
+  .main:has(.welcome:not(.hidden)) .conversation-scroll { flex:0 1 auto; margin-top:auto; }
+  .main:has(.welcome:not(.hidden)) .composer-area { margin-bottom:auto; }
+  .welcome { max-width:850px; margin:0 auto 12px; padding:0 30px; }
+  .welcome h1 { margin-bottom:16px; }
+  .messages:empty { display:none; }
+}
+@media(max-width:760px) {
+  .sidebar { width:min(282px,calc(100vw - 56px)); }
+  .welcome { margin:clamp(20px,9vh,68px) auto 12px; padding:0 18px; }
+  .composer-area { padding-bottom:max(12px,env(safe-area-inset-bottom)); }
+  .composer textarea { font-size:16px; }
+  .references-toggle, .mobile-menu { min-height:40px; }
+}
