@@ -1,5 +1,6 @@
 """Run a resumable, local-only V4 rank pilot, data expansion and blinded comparison."""
 import argparse
+import copy
 from datetime import datetime
 import json
 from pathlib import Path
@@ -34,11 +35,29 @@ def validate_completed(mode, out, report, extra):
         if any(report.get(k)!=v for k,v in recomputed.items()):raise ValueError('Completed scores differ from predictions')
 
 
+def normalize_report(result):
+    """Evaluation partition size is not the evaluated adapter's training size."""
+    result=copy.deepcopy(result)
+    records=list(result.get('evaluation',{}).values())
+    records += [p['dev'] for p in result.get('pilots',{}).values()]
+    for record in records:
+        for old,new in [('train_rows','dataset_train_partition_rows'),
+                        ('train_ids_sha256','dataset_train_partition_ids_sha256')]:
+            if old in record:
+                if new in record and record[new]!=record[old]:raise ValueError('Conflicting partition metadata')
+                record[new]=record.pop(old)
+    return result
+
+
 def publish_report(path, result):
+    result=normalize_report(result)
     if path.exists():
         existing=json.loads(path.read_text(encoding='utf-8'))
-        if {k:v for k,v in existing.items() if k!='date'}!={k:v for k,v in result.items() if k!='date'}:
+        normalized=normalize_report(existing)
+        if {k:v for k,v in normalized.items() if k!='date'}!={k:v for k,v in result.items() if k!='date'}:
             raise ValueError('Existing public experiment differs; never overwrite it')
+        if normalized!=existing:
+            path.write_text(json.dumps(normalized,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
         return
     path.write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
 

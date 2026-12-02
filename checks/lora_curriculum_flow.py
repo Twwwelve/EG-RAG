@@ -103,5 +103,16 @@ class CurriculumFlow(unittest.TestCase):
             self.assertEqual(path.read_bytes(),original)
             with self.assertRaises(ValueError):publish_report(path,dict(date='2026-12-02',score=2))
 
+    def test_evaluation_partition_count_is_not_adapter_training_count(self):
+        from run_lora_curriculum import normalize_report
+        report=dict(pilots={'8':dict(training=dict(train_rows=256),dev=dict(train_rows=1080))},
+                    evaluation={'old':dict(train_rows=1080,total=dict(correct=1))})
+        normalized=normalize_report(report)
+        self.assertEqual(normalized['pilots']['8']['training']['train_rows'],256)
+        self.assertEqual(normalized['evaluation']['old']['dataset_train_partition_rows'],1080)
+        self.assertNotIn('train_rows',normalized['evaluation']['old'])
+        self.assertEqual(normalized['evaluation']['old']['total'],report['evaluation']['old']['total'])
+        self.assertIn('train_rows',report['evaluation']['old'])
+
 
 if __name__=='__main__':unittest.main()

@@ -64,4 +64,6 @@ rank8完成后发现峰值reserved仍高，后续V4训练在导入torch前设置
 
 rank16结束后继续核对[2.5.1 native allocator源码](https://github.com/pytorch/pytorch/blob/v2.5.1/c10/cuda/CUDACachingAllocator.cpp)，发现GC分支要求set_fraction标志，仅设置环境参数尚不足。后续训练显式set_per_process_memory_fraction(0.9)，同时限制缓存总量并激活GC；实际参数记录在run.json。rank8/16较早的运行不回写为已启用该限制，也不据此宣称内存策略的因果速度收益。
 
+评测元数据中的dataset_train_partition_rows仅表示评测所用V4数据包的训练分区大小，不是被评估适配器的训练样本数。旧开发日志曾使用含糊的train_rows字段，公开汇总会规范化该名称；真实训练规模来自各training/run.json。此修正不改变任何预测、分数、数据或权重。
+
 实验实际结果和验证记录待完成后补充。

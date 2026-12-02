@@ -228,6 +228,9 @@ def run(args):
             'data_sha256':{name:digest((data/name).read_bytes().replace(b'\r\n',b'\n'))
                            for name in ('sources.json','train.jsonl','dev.jsonl','eval.jsonl')},
             'packages':{n:version(n) for n in ('torch','transformers','peft','bitsandbytes','accelerate')}}
+    if args.mode=='evaluate':
+        report['dataset_train_partition_rows']=report.pop('train_rows')
+        report['dataset_train_partition_ids_sha256']=report.pop('train_ids_sha256')
     if args.mode in {'inspect','train'}:
         encoded={s:[supervised(tokenizer,r['messages'],args.max_length,profile.TOOLS) for r in splits[s]] for s in ('train','dev')}
         report['tokens']={s:{'maximum':max(len(r['input_ids']) for r in rs),
