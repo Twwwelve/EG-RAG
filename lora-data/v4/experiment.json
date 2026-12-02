@@ -1,0 +1,1252 @@
+{
+  "date": "2026-12-02",
+  "protocol": {
+    "dataset_hashes": {
+      "sources.json": "03e31fa5be71494d10caf67aafd69fd9397777444efddeeef56439e39287a413",
+      "train.jsonl": "87c403fce498bb5146317e7d383a702479c9c1df791df144be4024409f05652e",
+      "dev.jsonl": "aa8878a8ac3938043d9e3a66ad7cdd81f92bb33d8c0c826dd9ebfa2d0585df1e",
+      "eval.jsonl": "ebf366084bfad31422ec66d249933e15af68fe1738ec22d6422ef7b3a0b698ef"
+    },
+    "seed": 42,
+    "pilot_rows": 256,
+    "expanded_rows": 1080,
+    "epochs": 1,
+    "ranks": [
+      8,
+      16,
+      32
+    ],
+    "dev_cases": 60,
+    "final_cases": 120,
+    "max_length": 6144,
+    "new_tokens": 768,
+    "base_frozen": true,
+    "alpha_rule": "2*rank",
+    "learning_rate": 0.0001,
+    "selection": "maximum dev decision_checks.strict_correct, then structured correct, then lower dev loss; final unseen",
+    "limits": [
+      "single seed; rank selected on 256-row pilot, not proof of best rank at expanded scale",
+      "same epochs, not equal supervised tokens or compute between data sizes",
+      "parameterized author-written cases; new references do not mean new physical laws",
+      "related amplifier/LDO architectures may cross source groups; not architecture-disjoint",
+      "initial selection covers explicitly listed constraints, not complete circuit design"
+    ]
+  },
+  "selection": {
+    "rank": 16,
+    "basis": "dev only",
+    "data_sha256": {
+      "sources.json": "03e31fa5be71494d10caf67aafd69fd9397777444efddeeef56439e39287a413",
+      "train.jsonl": "87c403fce498bb5146317e7d383a702479c9c1df791df144be4024409f05652e",
+      "dev.jsonl": "aa8878a8ac3938043d9e3a66ad7cdd81f92bb33d8c0c826dd9ebfa2d0585df1e",
+      "eval.jsonl": "ebf366084bfad31422ec66d249933e15af68fe1738ec22d6422ef7b3a0b698ef"
+    }
+  },
+  "sizes": {
+    "train": 1080,
+    "dev": 120,
+    "eval": 120
+  },
+  "model": {
+    "filename": "model.safetensors",
+    "bytes": 3087467144,
+    "sha256": "dd924a11b4c220f385b51ffa522daea7c9f3d850e31b162bb5661df483c6d3ee"
+  },
+  "pilots": {
+    "8": {
+      "training": {
+        "mode": "train",
+        "seed": 42,
+        "max_length": 6144,
+        "loss_equivalence": {
+          "loss_abs_difference": 0.0,
+          "maximum_gradient_abs_difference": 7.450580596923828e-09
+        },
+        "dataset_version": "v4",
+        "train_rows": 256,
+        "train_ids_sha256": "99c882135096d039e3f8da40b4220d484dd83eb539dd0251a241c306a5b755d2",
+        "data_sha256": {
+          "sources.json": "03e31fa5be71494d10caf67aafd69fd9397777444efddeeef56439e39287a413",
+          "train.jsonl": "87c403fce498bb5146317e7d383a702479c9c1df791df144be4024409f05652e",
+          "dev.jsonl": "aa8878a8ac3938043d9e3a66ad7cdd81f92bb33d8c0c826dd9ebfa2d0585df1e",
+          "eval.jsonl": "ebf366084bfad31422ec66d249933e15af68fe1738ec22d6422ef7b3a0b698ef"
+        },
+        "packages": {
+          "torch": "2.5.1+cu121",
+          "transformers": "4.55.4",
+          "peft": "0.17.1",
+          "bitsandbytes": "0.48.2",
+          "accelerate": "1.10.1"
+        },
+        "tokens": {
+          "train": {
+            "maximum": 3296,
+            "mean": 2574.03515625,
+            "supervised": 85037
+          },
+          "dev": {
+            "maximum": 3268,
+            "mean": 2541.8333333333335,
+            "supervised": 39484
+          }
+        },
+        "trainable_parameters": 9232384,
+        "rank": 8,
+        "alpha": 16,
+        "learning_rate": 0.0001,
+        "base_frozen": true,
+        "total_parameters": 1552946688,
+        "trainable_percent": 0.5945074657965335,
+        "epochs": 1,
+        "steps": 64,
+        "best_checkpoint": "G:\\biancheng\\python(code)\\EG-RAG\\runtime\\lora-v4-offline\\pilot-r8\\checkpoint-64",
+        "best_dev_loss": 0.03403594344854355,
+        "history": [
+          {
+            "loss": 0.5702,
+            "grad_norm": 0.5433743000030518,
+            "learning_rate": 8.593750000000001e-05,
+            "epoch": 0.15625,
+            "step": 10
+          },
+          {
+            "loss": 0.3235,
+            "grad_norm": 0.5819923281669617,
+            "learning_rate": 7.031250000000001e-05,
+            "epoch": 0.3125,
+            "step": 20
+          },
+          {
+            "loss": 0.1999,
+            "grad_norm": 0.4018568694591522,
+            "learning_rate": 5.46875e-05,
+            "epoch": 0.46875,
+            "step": 30
+          },
+          {
+            "loss": 0.1014,
+            "grad_norm": 0.5077648758888245,
+            "learning_rate": 3.90625e-05,
+            "epoch": 0.625,
+            "step": 40
+          },
+          {
+            "loss": 0.0493,
+            "grad_norm": 0.45974475145339966,
+            "learning_rate": 2.34375e-05,
+            "epoch": 0.78125,
+            "step": 50
+          },
+          {
+            "loss": 0.0337,
+            "grad_norm": 0.37087783217430115,
+            "learning_rate": 7.8125e-06,
+            "epoch": 0.9375,
+            "step": 60
+          },
+          {
+            "eval_loss": 0.03403594344854355,
+            "eval_runtime": 383.726,
+            "eval_samples_per_second": 0.313,
+            "eval_steps_per_second": 0.313,
+            "epoch": 1.0,
+            "step": 64
+          },
+          {
+            "train_runtime": 2828.3528,
+            "train_samples_per_second": 0.091,
+            "train_steps_per_second": 0.023,
+            "total_flos": 5217219490784256.0,
+            "train_loss": 0.20169679960235953,
+            "epoch": 1.0,
+            "step": 64
+          }
+        ],
+        "selection": "minimum dev loss; no final evaluation used for selection",
+        "loss": "exact assistant-only causal CE; project only supervised hidden positions",
+        "elapsed_s": 2874.39,
+        "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "peak_allocated_gib": 4.326,
+        "peak_reserved_gib": 8.23
+      },
+      "dev": {
+        "mode": "evaluate",
+        "seed": 42,
+        "max_length": 6144,
+        "loss_equivalence": {
+          "loss_abs_difference": 0.0,
+          "maximum_gradient_abs_difference": 7.450580596923828e-09
+        },
+        "dataset_version": "v4",
+        "data_sha256": {
+          "sources.json": "03e31fa5be71494d10caf67aafd69fd9397777444efddeeef56439e39287a413",
+          "train.jsonl": "87c403fce498bb5146317e7d383a702479c9c1df791df144be4024409f05652e",
+          "dev.jsonl": "aa8878a8ac3938043d9e3a66ad7cdd81f92bb33d8c0c826dd9ebfa2d0585df1e",
+          "eval.jsonl": "ebf366084bfad31422ec66d249933e15af68fe1738ec22d6422ef7b3a0b698ef"
+        },
+        "packages": {
+          "torch": "2.5.1+cu121",
+          "transformers": "4.55.4",
+          "peft": "0.17.1",
+          "bitsandbytes": "0.48.2",
+          "accelerate": "1.10.1"
+        },
+        "total": {
+          "n": 60,
+          "valid": 59,
+          "action": 39,
+          "correct": 39,
+          "numeric": 18,
+          "numeric_correct": 15
+        },
+        "categories": {
+          "capability": {
+            "n": 20,
+            "valid": 20,
+            "action": 4,
+            "correct": 4,
+            "numeric": 0,
+            "numeric_correct": 0
+          },
+          "conflict": {
+            "n": 20,
+            "valid": 19,
+            "action": 15,
+            "correct": 15,
+            "numeric": 18,
+            "numeric_correct": 15
+          },
+          "selection": {
+            "n": 20,
+            "valid": 20,
+            "action": 20,
+            "correct": 20,
+            "numeric": 0,
+            "numeric_correct": 0
+          }
+        },
+        "tools": {
+          "cases": 60,
+          "searched": 60,
+          "read": 60,
+          "reviewed": 54,
+          "calls": 177,
+          "failed_calls": 3,
+          "correct_source_read": 60,
+          "numeric_review_inputs_correct": 16,
+          "end_to_end_verified_correct": 39
+        },
+        "batched_generation_latency_s": {
+          "mean": 86.07895000000062,
+          "maximum": 97.7329999999929
+        },
+        "decision_checks": {
+          "required": 33,
+          "executed_correctly": 31,
+          "strict_correct": 39
+        },
+        "split": "dev",
+        "adapter": "G:\\biancheng\\python(code)\\EG-RAG\\runtime\\lora-v4-offline\\pilot-r8",
+        "batch_size": 4,
+        "new_tokens": 768,
+        "turns": 6,
+        "elapsed_s": 1321.89,
+        "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "peak_allocated_gib": 3.082,
+        "peak_reserved_gib": 5.088,
+        "dataset_train_partition_rows": 1080,
+        "dataset_train_partition_ids_sha256": "110eafa1a6e45004d192199c411567e76587af2a2b1a1c0fb00c550b929df149"
+      }
+    },
+    "16": {
+      "training": {
+        "mode": "train",
+        "seed": 42,
+        "max_length": 6144,
+        "loss_equivalence": {
+          "loss_abs_difference": 0.0,
+          "maximum_gradient_abs_difference": 7.450580596923828e-09
+        },
+        "dataset_version": "v4",
+        "cuda_allocator": "garbage_collection_threshold:0.75",
+        "train_rows": 256,
+        "train_ids_sha256": "99c882135096d039e3f8da40b4220d484dd83eb539dd0251a241c306a5b755d2",
+        "data_sha256": {
+          "sources.json": "03e31fa5be71494d10caf67aafd69fd9397777444efddeeef56439e39287a413",
+          "train.jsonl": "87c403fce498bb5146317e7d383a702479c9c1df791df144be4024409f05652e",
+          "dev.jsonl": "aa8878a8ac3938043d9e3a66ad7cdd81f92bb33d8c0c826dd9ebfa2d0585df1e",
+          "eval.jsonl": "ebf366084bfad31422ec66d249933e15af68fe1738ec22d6422ef7b3a0b698ef"
+        },
+        "packages": {
+          "torch": "2.5.1+cu121",
+          "transformers": "4.55.4",
+          "peft": "0.17.1",
+          "bitsandbytes": "0.48.2",
+          "accelerate": "1.10.1"
+        },
+        "tokens": {
+          "train": {
+            "maximum": 3296,
+            "mean": 2574.03515625,
+            "supervised": 85037
+          },
+          "dev": {
+            "maximum": 3268,
+            "mean": 2541.8333333333335,
+            "supervised": 39484
+          }
+        },
+        "trainable_parameters": 18464768,
+        "rank": 16,
+        "alpha": 32,
+        "learning_rate": 0.0001,
+        "base_frozen": true,
+        "total_parameters": 1562179072,
+        "trainable_percent": 1.1819879251333358,
+        "epochs": 1,
+        "steps": 64,
+        "best_checkpoint": "G:\\biancheng\\python(code)\\EG-RAG\\runtime\\lora-v4-offline\\pilot-r16\\checkpoint-64",
+        "best_dev_loss": 0.0064795794896781445,
+        "history": [
+          {
+            "loss": 0.5086,
+            "grad_norm": 0.6393964886665344,
+            "learning_rate": 8.593750000000001e-05,
+            "epoch": 0.15625,
+            "step": 10
+          },
+          {
+            "loss": 0.2052,
+            "grad_norm": 0.8023291826248169,
+            "learning_rate": 7.031250000000001e-05,
+            "epoch": 0.3125,
+            "step": 20
+          },
+          {
+            "loss": 0.0702,
+            "grad_norm": 0.3251475393772125,
+            "learning_rate": 5.46875e-05,
+            "epoch": 0.46875,
+            "step": 30
+          },
+          {
+            "loss": 0.029,
+            "grad_norm": 0.34680071473121643,
+            "learning_rate": 3.90625e-05,
+            "epoch": 0.625,
+            "step": 40
+          },
+          {
+            "loss": 0.0108,
+            "grad_norm": 0.2921411693096161,
+            "learning_rate": 2.34375e-05,
+            "epoch": 0.78125,
+            "step": 50
+          },
+          {
+            "loss": 0.0065,
+            "grad_norm": 0.1420615166425705,
+            "learning_rate": 7.8125e-06,
+            "epoch": 0.9375,
+            "step": 60
+          },
+          {
+            "eval_loss": 0.0064795794896781445,
+            "eval_runtime": 243.0672,
+            "eval_samples_per_second": 0.494,
+            "eval_steps_per_second": 0.494,
+            "epoch": 1.0,
+            "step": 64
+          },
+          {
+            "train_runtime": 2202.0907,
+            "train_samples_per_second": 0.116,
+            "train_steps_per_second": 0.029,
+            "total_flos": 5253721733587968.0,
+            "train_loss": 0.12996514653787017,
+            "epoch": 1.0,
+            "step": 64
+          }
+        ],
+        "selection": "minimum dev loss; no final evaluation used for selection",
+        "loss": "exact assistant-only causal CE; project only supervised hidden positions",
+        "elapsed_s": 2226.09,
+        "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "peak_allocated_gib": 4.464,
+        "peak_reserved_gib": 8.41,
+        "peak_inactive_split_gib": 1.633
+      },
+      "dev": {
+        "mode": "evaluate",
+        "seed": 42,
+        "max_length": 6144,
+        "loss_equivalence": {
+          "loss_abs_difference": 0.0,
+          "maximum_gradient_abs_difference": 7.450580596923828e-09
+        },
+        "dataset_version": "v4",
+        "cuda_allocator": "default",
+        "data_sha256": {
+          "sources.json": "03e31fa5be71494d10caf67aafd69fd9397777444efddeeef56439e39287a413",
+          "train.jsonl": "87c403fce498bb5146317e7d383a702479c9c1df791df144be4024409f05652e",
+          "dev.jsonl": "aa8878a8ac3938043d9e3a66ad7cdd81f92bb33d8c0c826dd9ebfa2d0585df1e",
+          "eval.jsonl": "ebf366084bfad31422ec66d249933e15af68fe1738ec22d6422ef7b3a0b698ef"
+        },
+        "packages": {
+          "torch": "2.5.1+cu121",
+          "transformers": "4.55.4",
+          "peft": "0.17.1",
+          "bitsandbytes": "0.48.2",
+          "accelerate": "1.10.1"
+        },
+        "total": {
+          "n": 60,
+          "valid": 59,
+          "action": 53,
+          "correct": 53,
+          "numeric": 18,
+          "numeric_correct": 16
+        },
+        "categories": {
+          "capability": {
+            "n": 20,
+            "valid": 19,
+            "action": 18,
+            "correct": 18,
+            "numeric": 0,
+            "numeric_correct": 0
+          },
+          "conflict": {
+            "n": 20,
+            "valid": 20,
+            "action": 17,
+            "correct": 17,
+            "numeric": 18,
+            "numeric_correct": 16
+          },
+          "selection": {
+            "n": 20,
+            "valid": 20,
+            "action": 18,
+            "correct": 18,
+            "numeric": 0,
+            "numeric_correct": 0
+          }
+        },
+        "tools": {
+          "cases": 60,
+          "searched": 60,
+          "read": 59,
+          "reviewed": 36,
+          "calls": 156,
+          "failed_calls": 1,
+          "correct_source_read": 59,
+          "numeric_review_inputs_correct": 16,
+          "end_to_end_verified_correct": 53
+        },
+        "batched_generation_latency_s": {
+          "mean": 82.91149999999979,
+          "maximum": 128.61000000000058
+        },
+        "decision_checks": {
+          "required": 33,
+          "executed_correctly": 29,
+          "strict_correct": 53
+        },
+        "split": "dev",
+        "adapter": "G:\\biancheng\\python(code)\\EG-RAG\\runtime\\lora-v4-offline\\pilot-r16",
+        "batch_size": 4,
+        "new_tokens": 768,
+        "turns": 6,
+        "elapsed_s": 1379.73,
+        "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "peak_allocated_gib": 2.574,
+        "peak_reserved_gib": 3.996,
+        "peak_inactive_split_gib": 1.317,
+        "dataset_train_partition_rows": 1080,
+        "dataset_train_partition_ids_sha256": "110eafa1a6e45004d192199c411567e76587af2a2b1a1c0fb00c550b929df149"
+      }
+    },
+    "32": {
+      "training": {
+        "mode": "train",
+        "seed": 42,
+        "max_length": 6144,
+        "loss_equivalence": {
+          "loss_abs_difference": 0.0,
+          "maximum_gradient_abs_difference": 7.450580596923828e-09
+        },
+        "dataset_version": "v4",
+        "cuda_allocator": "garbage_collection_threshold:0.75",
+        "train_rows": 256,
+        "train_ids_sha256": "99c882135096d039e3f8da40b4220d484dd83eb539dd0251a241c306a5b755d2",
+        "data_sha256": {
+          "sources.json": "03e31fa5be71494d10caf67aafd69fd9397777444efddeeef56439e39287a413",
+          "train.jsonl": "87c403fce498bb5146317e7d383a702479c9c1df791df144be4024409f05652e",
+          "dev.jsonl": "aa8878a8ac3938043d9e3a66ad7cdd81f92bb33d8c0c826dd9ebfa2d0585df1e",
+          "eval.jsonl": "ebf366084bfad31422ec66d249933e15af68fe1738ec22d6422ef7b3a0b698ef"
+        },
+        "packages": {
+          "torch": "2.5.1+cu121",
+          "transformers": "4.55.4",
+          "peft": "0.17.1",
+          "bitsandbytes": "0.48.2",
+          "accelerate": "1.10.1"
+        },
+        "tokens": {
+          "train": {
+            "maximum": 3296,
+            "mean": 2574.03515625,
+            "supervised": 85037
+          },
+          "dev": {
+            "maximum": 3268,
+            "mean": 2541.8333333333335,
+            "supervised": 39484
+          }
+        },
+        "gpu_memory_fraction": 0.9,
+        "trainable_parameters": 36929536,
+        "rank": 32,
+        "alpha": 64,
+        "learning_rate": 0.0001,
+        "base_frozen": true,
+        "total_parameters": 1580643840,
+        "trainable_percent": 2.336360353006532,
+        "epochs": 1,
+        "steps": 64,
+        "best_checkpoint": "G:\\biancheng\\python(code)\\EG-RAG\\runtime\\lora-v4-offline\\pilot-r32\\checkpoint-64",
+        "best_dev_loss": 0.004491622559726238,
+        "history": [
+          {
+            "loss": 0.4447,
+            "grad_norm": 0.7834267020225525,
+            "learning_rate": 8.593750000000001e-05,
+            "epoch": 0.15625,
+            "step": 10
+          },
+          {
+            "loss": 0.1058,
+            "grad_norm": 0.43890759348869324,
+            "learning_rate": 7.031250000000001e-05,
+            "epoch": 0.3125,
+            "step": 20
+          },
+          {
+            "loss": 0.0247,
+            "grad_norm": 0.3545607924461365,
+            "learning_rate": 5.46875e-05,
+            "epoch": 0.46875,
+            "step": 30
+          },
+          {
+            "loss": 0.0118,
+            "grad_norm": 0.39463767409324646,
+            "learning_rate": 3.90625e-05,
+            "epoch": 0.625,
+            "step": 40
+          },
+          {
+            "loss": 0.0038,
+            "grad_norm": 0.21829155087471008,
+            "learning_rate": 2.34375e-05,
+            "epoch": 0.78125,
+            "step": 50
+          },
+          {
+            "loss": 0.0038,
+            "grad_norm": 0.05615147575736046,
+            "learning_rate": 7.8125e-06,
+            "epoch": 0.9375,
+            "step": 60
+          },
+          {
+            "eval_loss": 0.004491622559726238,
+            "eval_runtime": 218.2935,
+            "eval_samples_per_second": 0.55,
+            "eval_steps_per_second": 0.55,
+            "epoch": 1.0,
+            "step": 64
+          },
+          {
+            "train_runtime": 1664.5009,
+            "train_samples_per_second": 0.154,
+            "train_steps_per_second": 0.038,
+            "total_flos": 5326726219195392.0,
+            "train_loss": 0.0930203333409736,
+            "epoch": 1.0,
+            "step": 64
+          }
+        ],
+        "selection": "minimum dev loss; no final evaluation used for selection",
+        "loss": "exact assistant-only causal CE; project only supervised hidden positions",
+        "elapsed_s": 1688.14,
+        "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "peak_allocated_gib": 4.758,
+        "peak_reserved_gib": 6.814,
+        "peak_inactive_split_gib": 2.901
+      },
+      "dev": {
+        "mode": "evaluate",
+        "seed": 42,
+        "max_length": 6144,
+        "loss_equivalence": {
+          "loss_abs_difference": 0.0,
+          "maximum_gradient_abs_difference": 7.450580596923828e-09
+        },
+        "dataset_version": "v4",
+        "cuda_allocator": "default",
+        "data_sha256": {
+          "sources.json": "03e31fa5be71494d10caf67aafd69fd9397777444efddeeef56439e39287a413",
+          "train.jsonl": "87c403fce498bb5146317e7d383a702479c9c1df791df144be4024409f05652e",
+          "dev.jsonl": "aa8878a8ac3938043d9e3a66ad7cdd81f92bb33d8c0c826dd9ebfa2d0585df1e",
+          "eval.jsonl": "ebf366084bfad31422ec66d249933e15af68fe1738ec22d6422ef7b3a0b698ef"
+        },
+        "packages": {
+          "torch": "2.5.1+cu121",
+          "transformers": "4.55.4",
+          "peft": "0.17.1",
+          "bitsandbytes": "0.48.2",
+          "accelerate": "1.10.1"
+        },
+        "gpu_memory_fraction": null,
+        "total": {
+          "n": 60,
+          "valid": 60,
+          "action": 52,
+          "correct": 52,
+          "numeric": 18,
+          "numeric_correct": 16
+        },
+        "categories": {
+          "capability": {
+            "n": 20,
+            "valid": 20,
+            "action": 16,
+            "correct": 16,
+            "numeric": 0,
+            "numeric_correct": 0
+          },
+          "conflict": {
+            "n": 20,
+            "valid": 20,
+            "action": 16,
+            "correct": 16,
+            "numeric": 18,
+            "numeric_correct": 16
+          },
+          "selection": {
+            "n": 20,
+            "valid": 20,
+            "action": 20,
+            "correct": 20,
+            "numeric": 0,
+            "numeric_correct": 0
+          }
+        },
+        "tools": {
+          "cases": 60,
+          "searched": 60,
+          "read": 60,
+          "reviewed": 38,
+          "calls": 160,
+          "failed_calls": 2,
+          "correct_source_read": 60,
+          "numeric_review_inputs_correct": 16,
+          "end_to_end_verified_correct": 52
+        },
+        "batched_generation_latency_s": {
+          "mean": 85.34283333333418,
+          "maximum": 95.03100000000268
+        },
+        "decision_checks": {
+          "required": 33,
+          "executed_correctly": 31,
+          "strict_correct": 52
+        },
+        "split": "dev",
+        "adapter": "G:\\biancheng\\python(code)\\EG-RAG\\runtime\\lora-v4-offline\\pilot-r32",
+        "batch_size": 4,
+        "new_tokens": 768,
+        "turns": 6,
+        "elapsed_s": 1359.39,
+        "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "peak_allocated_gib": 2.645,
+        "peak_reserved_gib": 4.449,
+        "peak_inactive_split_gib": 1.096,
+        "dataset_train_partition_rows": 1080,
+        "dataset_train_partition_ids_sha256": "110eafa1a6e45004d192199c411567e76587af2a2b1a1c0fb00c550b929df149"
+      }
+    }
+  },
+  "expanded_training": {
+    "mode": "train",
+    "seed": 42,
+    "max_length": 6144,
+    "loss_equivalence": {
+      "loss_abs_difference": 0.0,
+      "maximum_gradient_abs_difference": 7.450580596923828e-09
+    },
+    "dataset_version": "v4",
+    "cuda_allocator": "garbage_collection_threshold:0.75",
+    "train_rows": 1080,
+    "train_ids_sha256": "110eafa1a6e45004d192199c411567e76587af2a2b1a1c0fb00c550b929df149",
+    "data_sha256": {
+      "sources.json": "03e31fa5be71494d10caf67aafd69fd9397777444efddeeef56439e39287a413",
+      "train.jsonl": "87c403fce498bb5146317e7d383a702479c9c1df791df144be4024409f05652e",
+      "dev.jsonl": "aa8878a8ac3938043d9e3a66ad7cdd81f92bb33d8c0c826dd9ebfa2d0585df1e",
+      "eval.jsonl": "ebf366084bfad31422ec66d249933e15af68fe1738ec22d6422ef7b3a0b698ef"
+    },
+    "packages": {
+      "torch": "2.5.1+cu121",
+      "transformers": "4.55.4",
+      "peft": "0.17.1",
+      "bitsandbytes": "0.48.2",
+      "accelerate": "1.10.1"
+    },
+    "tokens": {
+      "train": {
+        "maximum": 3305,
+        "mean": 2565.609259259259,
+        "supervised": 356086
+      },
+      "dev": {
+        "maximum": 3268,
+        "mean": 2541.8333333333335,
+        "supervised": 39484
+      }
+    },
+    "gpu_memory_fraction": 0.9,
+    "trainable_parameters": 18464768,
+    "rank": 16,
+    "alpha": 32,
+    "learning_rate": 0.0001,
+    "base_frozen": true,
+    "total_parameters": 1562179072,
+    "trainable_percent": 1.1819879251333358,
+    "epochs": 1,
+    "steps": 270,
+    "best_checkpoint": "G:\\biancheng\\python(code)\\EG-RAG\\runtime\\lora-v4-offline\\expanded\\checkpoint-270",
+    "best_dev_loss": 0.0009913238463923335,
+    "history": [
+      {
+        "loss": 0.4579,
+        "grad_norm": 0.9244570732116699,
+        "learning_rate": 9.666666666666667e-05,
+        "epoch": 0.037037037037037035,
+        "step": 10
+      },
+      {
+        "loss": 0.2278,
+        "grad_norm": 0.9948430061340332,
+        "learning_rate": 9.296296296296296e-05,
+        "epoch": 0.07407407407407407,
+        "step": 20
+      },
+      {
+        "loss": 0.0604,
+        "grad_norm": 0.34703364968299866,
+        "learning_rate": 8.925925925925926e-05,
+        "epoch": 0.1111111111111111,
+        "step": 30
+      },
+      {
+        "loss": 0.0167,
+        "grad_norm": 0.5887620449066162,
+        "learning_rate": 8.555555555555556e-05,
+        "epoch": 0.14814814814814814,
+        "step": 40
+      },
+      {
+        "loss": 0.0108,
+        "grad_norm": 0.2630890905857086,
+        "learning_rate": 8.185185185185186e-05,
+        "epoch": 0.18518518518518517,
+        "step": 50
+      },
+      {
+        "loss": 0.0101,
+        "grad_norm": 0.3010559380054474,
+        "learning_rate": 7.814814814814815e-05,
+        "epoch": 0.2222222222222222,
+        "step": 60
+      },
+      {
+        "loss": 0.0048,
+        "grad_norm": 0.07424728572368622,
+        "learning_rate": 7.444444444444444e-05,
+        "epoch": 0.25925925925925924,
+        "step": 70
+      },
+      {
+        "loss": 0.0045,
+        "grad_norm": 0.2093757688999176,
+        "learning_rate": 7.074074074074074e-05,
+        "epoch": 0.2962962962962963,
+        "step": 80
+      },
+      {
+        "loss": 0.0024,
+        "grad_norm": 0.10679416358470917,
+        "learning_rate": 6.703703703703704e-05,
+        "epoch": 0.3333333333333333,
+        "step": 90
+      },
+      {
+        "loss": 0.0015,
+        "grad_norm": 0.047112900763750076,
+        "learning_rate": 6.333333333333333e-05,
+        "epoch": 0.37037037037037035,
+        "step": 100
+      },
+      {
+        "loss": 0.0008,
+        "grad_norm": 0.024485861882567406,
+        "learning_rate": 5.962962962962964e-05,
+        "epoch": 0.4074074074074074,
+        "step": 110
+      },
+      {
+        "loss": 0.0009,
+        "grad_norm": 0.004937543533742428,
+        "learning_rate": 5.592592592592593e-05,
+        "epoch": 0.4444444444444444,
+        "step": 120
+      },
+      {
+        "loss": 0.0007,
+        "grad_norm": 0.05322825536131859,
+        "learning_rate": 5.222222222222223e-05,
+        "epoch": 0.48148148148148145,
+        "step": 130
+      },
+      {
+        "loss": 0.0006,
+        "grad_norm": 0.025428958237171173,
+        "learning_rate": 4.851851851851852e-05,
+        "epoch": 0.5185185185185185,
+        "step": 140
+      },
+      {
+        "loss": 0.0005,
+        "grad_norm": 0.07207250595092773,
+        "learning_rate": 4.481481481481482e-05,
+        "epoch": 0.5555555555555556,
+        "step": 150
+      },
+      {
+        "loss": 0.0004,
+        "grad_norm": 0.002653867704793811,
+        "learning_rate": 4.111111111111111e-05,
+        "epoch": 0.5925925925925926,
+        "step": 160
+      },
+      {
+        "loss": 0.0003,
+        "grad_norm": 0.0031250379979610443,
+        "learning_rate": 3.740740740740741e-05,
+        "epoch": 0.6296296296296297,
+        "step": 170
+      },
+      {
+        "loss": 0.0008,
+        "grad_norm": 0.01658204197883606,
+        "learning_rate": 3.3703703703703706e-05,
+        "epoch": 0.6666666666666666,
+        "step": 180
+      },
+      {
+        "loss": 0.0005,
+        "grad_norm": 0.352084219455719,
+        "learning_rate": 3e-05,
+        "epoch": 0.7037037037037037,
+        "step": 190
+      },
+      {
+        "loss": 0.0004,
+        "grad_norm": 0.0028148097917437553,
+        "learning_rate": 2.6296296296296296e-05,
+        "epoch": 0.7407407407407407,
+        "step": 200
+      },
+      {
+        "loss": 0.0005,
+        "grad_norm": 0.008133949711918831,
+        "learning_rate": 2.2592592592592594e-05,
+        "epoch": 0.7777777777777778,
+        "step": 210
+      },
+      {
+        "loss": 0.0005,
+        "grad_norm": 0.014684445224702358,
+        "learning_rate": 1.888888888888889e-05,
+        "epoch": 0.8148148148148148,
+        "step": 220
+      },
+      {
+        "loss": 0.0005,
+        "grad_norm": 0.003509818110615015,
+        "learning_rate": 1.5185185185185186e-05,
+        "epoch": 0.8518518518518519,
+        "step": 230
+      },
+      {
+        "loss": 0.0002,
+        "grad_norm": 0.0026661630254238844,
+        "learning_rate": 1.1481481481481482e-05,
+        "epoch": 0.8888888888888888,
+        "step": 240
+      },
+      {
+        "loss": 0.0004,
+        "grad_norm": 0.010331309400498867,
+        "learning_rate": 7.777777777777777e-06,
+        "epoch": 0.9259259259259259,
+        "step": 250
+      },
+      {
+        "loss": 0.0002,
+        "grad_norm": 0.002200580667704344,
+        "learning_rate": 4.074074074074075e-06,
+        "epoch": 0.9629629629629629,
+        "step": 260
+      },
+      {
+        "loss": 0.0002,
+        "grad_norm": 0.0019606929272413254,
+        "learning_rate": 3.703703703703704e-07,
+        "epoch": 1.0,
+        "step": 270
+      },
+      {
+        "eval_loss": 0.0009913238463923335,
+        "eval_runtime": 203.5548,
+        "eval_samples_per_second": 0.59,
+        "eval_steps_per_second": 0.59,
+        "epoch": 1.0,
+        "step": 270
+      },
+      {
+        "train_runtime": 8848.5501,
+        "train_samples_per_second": 0.122,
+        "train_steps_per_second": 0.031,
+        "total_flos": 2.209158603919565e+16,
+        "train_loss": 0.029837751285931854,
+        "epoch": 1.0,
+        "step": 270
+      }
+    ],
+    "selection": "minimum dev loss; no final evaluation used for selection",
+    "loss": "exact assistant-only causal CE; project only supervised hidden positions",
+    "elapsed_s": 8962.62,
+    "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+    "peak_allocated_gib": 4.473,
+    "peak_reserved_gib": 5.867,
+    "peak_inactive_split_gib": 1.828
+  },
+  "evaluation": {
+    "v3_control": {
+      "mode": "evaluate",
+      "seed": 42,
+      "max_length": 6144,
+      "loss_equivalence": {
+        "loss_abs_difference": 0.0,
+        "maximum_gradient_abs_difference": 7.450580596923828e-09
+      },
+      "dataset_version": "v4",
+      "cuda_allocator": "default",
+      "data_sha256": {
+        "sources.json": "03e31fa5be71494d10caf67aafd69fd9397777444efddeeef56439e39287a413",
+        "train.jsonl": "87c403fce498bb5146317e7d383a702479c9c1df791df144be4024409f05652e",
+        "dev.jsonl": "aa8878a8ac3938043d9e3a66ad7cdd81f92bb33d8c0c826dd9ebfa2d0585df1e",
+        "eval.jsonl": "ebf366084bfad31422ec66d249933e15af68fe1738ec22d6422ef7b3a0b698ef"
+      },
+      "packages": {
+        "torch": "2.5.1+cu121",
+        "transformers": "4.55.4",
+        "peft": "0.17.1",
+        "bitsandbytes": "0.48.2",
+        "accelerate": "1.10.1"
+      },
+      "dataset_train_partition_rows": 1080,
+      "dataset_train_partition_ids_sha256": "110eafa1a6e45004d192199c411567e76587af2a2b1a1c0fb00c550b929df149",
+      "gpu_memory_fraction": null,
+      "total": {
+        "n": 120,
+        "valid": 108,
+        "action": 42,
+        "correct": 42,
+        "numeric": 35,
+        "numeric_correct": 9
+      },
+      "categories": {
+        "capability": {
+          "n": 40,
+          "valid": 30,
+          "action": 17,
+          "correct": 17,
+          "numeric": 0,
+          "numeric_correct": 0
+        },
+        "conflict": {
+          "n": 40,
+          "valid": 39,
+          "action": 12,
+          "correct": 12,
+          "numeric": 35,
+          "numeric_correct": 9
+        },
+        "selection": {
+          "n": 40,
+          "valid": 39,
+          "action": 13,
+          "correct": 13,
+          "numeric": 0,
+          "numeric_correct": 0
+        }
+      },
+      "tools": {
+        "cases": 120,
+        "searched": 120,
+        "read": 102,
+        "reviewed": 10,
+        "calls": 320,
+        "failed_calls": 68,
+        "correct_source_read": 78,
+        "numeric_review_inputs_correct": 8,
+        "end_to_end_verified_correct": 31
+      },
+      "batched_generation_latency_s": {
+        "mean": 46.32404999999938,
+        "maximum": 91.12599999998929
+      },
+      "decision_checks": {
+        "required": 68,
+        "executed_correctly": 0,
+        "strict_correct": 14
+      },
+      "split": "eval",
+      "adapter": "G:\\biancheng\\python(code)\\EG-RAG\\runtime\\lora-v3-clean",
+      "batch_size": 4,
+      "new_tokens": 768,
+      "turns": 6,
+      "elapsed_s": 1643.56,
+      "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "peak_allocated_gib": 3.011,
+      "peak_reserved_gib": 4.986,
+      "peak_inactive_split_gib": 1.084,
+      "predictions": {
+        "filename": "v3_control-final.jsonl",
+        "bytes": 324361,
+        "sha256": "7dadc1cffeb74b822aa92e44e03da77a72de2dfd7a6ae9f9ff2ecb6b663f4948"
+      },
+      "adapter_weights": {
+        "filename": "adapter_model.safetensors",
+        "bytes": 36981072,
+        "sha256": "7be9deee208d31b7ed01e393f45646748c2a640e167ab0a0ad87b0d884356d3e"
+      }
+    },
+    "v4_small": {
+      "mode": "evaluate",
+      "seed": 42,
+      "max_length": 6144,
+      "loss_equivalence": {
+        "loss_abs_difference": 0.0,
+        "maximum_gradient_abs_difference": 7.450580596923828e-09
+      },
+      "dataset_version": "v4",
+      "cuda_allocator": "default",
+      "data_sha256": {
+        "sources.json": "03e31fa5be71494d10caf67aafd69fd9397777444efddeeef56439e39287a413",
+        "train.jsonl": "87c403fce498bb5146317e7d383a702479c9c1df791df144be4024409f05652e",
+        "dev.jsonl": "aa8878a8ac3938043d9e3a66ad7cdd81f92bb33d8c0c826dd9ebfa2d0585df1e",
+        "eval.jsonl": "ebf366084bfad31422ec66d249933e15af68fe1738ec22d6422ef7b3a0b698ef"
+      },
+      "packages": {
+        "torch": "2.5.1+cu121",
+        "transformers": "4.55.4",
+        "peft": "0.17.1",
+        "bitsandbytes": "0.48.2",
+        "accelerate": "1.10.1"
+      },
+      "dataset_train_partition_rows": 1080,
+      "dataset_train_partition_ids_sha256": "110eafa1a6e45004d192199c411567e76587af2a2b1a1c0fb00c550b929df149",
+      "gpu_memory_fraction": null,
+      "total": {
+        "n": 120,
+        "valid": 120,
+        "action": 109,
+        "correct": 109,
+        "numeric": 35,
+        "numeric_correct": 33
+      },
+      "categories": {
+        "capability": {
+          "n": 40,
+          "valid": 40,
+          "action": 33,
+          "correct": 33,
+          "numeric": 0,
+          "numeric_correct": 0
+        },
+        "conflict": {
+          "n": 40,
+          "valid": 40,
+          "action": 36,
+          "correct": 36,
+          "numeric": 35,
+          "numeric_correct": 33
+        },
+        "selection": {
+          "n": 40,
+          "valid": 40,
+          "action": 40,
+          "correct": 40,
+          "numeric": 0,
+          "numeric_correct": 0
+        }
+      },
+      "tools": {
+        "cases": 120,
+        "searched": 120,
+        "read": 120,
+        "reviewed": 74,
+        "calls": 315,
+        "failed_calls": 1,
+        "correct_source_read": 120,
+        "numeric_review_inputs_correct": 32,
+        "end_to_end_verified_correct": 108
+      },
+      "batched_generation_latency_s": {
+        "mean": 57.75580000000009,
+        "maximum": 96.6880000000092
+      },
+      "decision_checks": {
+        "required": 68,
+        "executed_correctly": 65,
+        "strict_correct": 107
+      },
+      "split": "eval",
+      "adapter": "G:\\biancheng\\python(code)\\EG-RAG\\runtime\\lora-v4-offline\\pilot-r16",
+      "batch_size": 4,
+      "new_tokens": 768,
+      "turns": 6,
+      "elapsed_s": 1758.66,
+      "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "peak_allocated_gib": 3.138,
+      "peak_reserved_gib": 6.264,
+      "peak_inactive_split_gib": 1.085,
+      "predictions": {
+        "filename": "v4_small-final.jsonl",
+        "bytes": 481360,
+        "sha256": "ef268a507e4572381bfee7bd7150e3be5e0bf2847a719bbd7066ddf07b62e80c"
+      },
+      "adapter_weights": {
+        "filename": "adapter_model.safetensors",
+        "bytes": 73911112,
+        "sha256": "8791c1ae06afd67377d9e5ade106404ae8a069e678c7eada06a785f79e479f0c"
+      }
+    },
+    "v4_expanded": {
+      "mode": "evaluate",
+      "seed": 42,
+      "max_length": 6144,
+      "loss_equivalence": {
+        "loss_abs_difference": 0.0,
+        "maximum_gradient_abs_difference": 7.450580596923828e-09
+      },
+      "dataset_version": "v4",
+      "cuda_allocator": "default",
+      "data_sha256": {
+        "sources.json": "03e31fa5be71494d10caf67aafd69fd9397777444efddeeef56439e39287a413",
+        "train.jsonl": "87c403fce498bb5146317e7d383a702479c9c1df791df144be4024409f05652e",
+        "dev.jsonl": "aa8878a8ac3938043d9e3a66ad7cdd81f92bb33d8c0c826dd9ebfa2d0585df1e",
+        "eval.jsonl": "ebf366084bfad31422ec66d249933e15af68fe1738ec22d6422ef7b3a0b698ef"
+      },
+      "packages": {
+        "torch": "2.5.1+cu121",
+        "transformers": "4.55.4",
+        "peft": "0.17.1",
+        "bitsandbytes": "0.48.2",
+        "accelerate": "1.10.1"
+      },
+      "dataset_train_partition_rows": 1080,
+      "dataset_train_partition_ids_sha256": "110eafa1a6e45004d192199c411567e76587af2a2b1a1c0fb00c550b929df149",
+      "gpu_memory_fraction": null,
+      "total": {
+        "n": 120,
+        "valid": 120,
+        "action": 118,
+        "correct": 118,
+        "numeric": 35,
+        "numeric_correct": 33
+      },
+      "categories": {
+        "capability": {
+          "n": 40,
+          "valid": 40,
+          "action": 40,
+          "correct": 40,
+          "numeric": 0,
+          "numeric_correct": 0
+        },
+        "conflict": {
+          "n": 40,
+          "valid": 40,
+          "action": 38,
+          "correct": 38,
+          "numeric": 35,
+          "numeric_correct": 33
+        },
+        "selection": {
+          "n": 40,
+          "valid": 40,
+          "action": 40,
+          "correct": 40,
+          "numeric": 0,
+          "numeric_correct": 0
+        }
+      },
+      "tools": {
+        "cases": 120,
+        "searched": 120,
+        "read": 120,
+        "reviewed": 75,
+        "calls": 315,
+        "failed_calls": 0,
+        "correct_source_read": 120,
+        "numeric_review_inputs_correct": 33,
+        "end_to_end_verified_correct": 118
+      },
+      "batched_generation_latency_s": {
+        "mean": 80.70888333333302,
+        "maximum": 154.20100000001548
+      },
+      "decision_checks": {
+        "required": 68,
+        "executed_correctly": 67,
+        "strict_correct": 118
+      },
+      "split": "eval",
+      "adapter": "G:\\biancheng\\python(code)\\EG-RAG\\runtime\\lora-v4-offline\\expanded",
+      "batch_size": 4,
+      "new_tokens": 768,
+      "turns": 6,
+      "elapsed_s": 2453.22,
+      "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "peak_allocated_gib": 3.051,
+      "peak_reserved_gib": 5.33,
+      "peak_inactive_split_gib": 1.085,
+      "predictions": {
+        "filename": "v4_expanded-final.jsonl",
+        "bytes": 479450,
+        "sha256": "afbae4155bf31b19f0a2f74d5fd390e4a489f448db28c0ff534066be367cb0a0"
+      },
+      "adapter_weights": {
+        "filename": "adapter_model.safetensors",
+        "bytes": 73911112,
+        "sha256": "0f46cfe64d29f671a646bac8c450d376ea0180ec43eba476b25fc27a0b101487"
+      }
+    }
+  }
+}
