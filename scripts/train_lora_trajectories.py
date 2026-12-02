@@ -128,6 +128,13 @@ def stratified_subset(rows, limit, seed=42):
     return ordered[:limit]
 
 
+def generated_usage(ids, prompt_tokens, eos_ids):
+    """Exclude batch padding; include the first generated EOS when present."""
+    eos={eos_ids} if isinstance(eos_ids,int) else set(eos_ids or [])
+    count=next((j+1 for j,t in enumerate(ids) if t in eos),len(ids))
+    return {'prompt_tokens':prompt_tokens,'completion_tokens':count,'total_tokens':prompt_tokens+count}
+
+
 def evaluate(args, model, tokenizer, rows, torch, profile=None):
     import lora_trajectories
     profile=profile or lora_trajectories
@@ -140,6 +147,9 @@ def evaluate(args, model, tokenizer, rows, torch, profile=None):
             sessions = [profile.ToolSession(kb) for _ in batch]
             conversations = [[{'role':'system','content':profile.SYSTEM},{'role':'user','content':r['question']}] for r in batch]
             states = [dict(id=r['id'],answer=None,raw=[],seconds=0,error=None) for r in batch]
+            if getattr(args,'collect_usage',False):
+                for state in states:
+                    state['usage']={'prompt_tokens':0,'completion_tokens':0,'total_tokens':0}
             active = list(range(len(batch)))
             for turn in range(args.turns):
                 if not active:
@@ -163,6 +173,12 @@ def evaluate(args, model, tokenizer, rows, torch, profile=None):
                 seconds = time.monotonic()-clock
                 active = []
                 for i, completion in zip(ready,output[:,tokens.input_ids.shape[1]:]):
+                    if getattr(args,'collect_usage',False):
+                        ids=completion.tolist()
+                        prompt=int(tokens.attention_mask[ready.index(i)].sum().item())
+                        usage=states[i]['usage']
+                        for key,value in generated_usage(ids,prompt,model.generation_config.eos_token_id).items():
+                            usage[key]+=value
                     raw = tokenizer.decode(completion,skip_special_tokens=False)
                     raw = raw.split(tokenizer.eos_token)[0].strip()
                     states[i]['raw'].append(raw)
@@ -194,7 +210,11 @@ def evaluate(args, model, tokenizer, rows, torch, profile=None):
             write_rows(args.out.with_suffix('.partial.jsonl'),predictions)
             print(f'evaluated {len(predictions)}/{len(rows)}',flush=True)
     write_rows(args.out,predictions)
-    return profile.summarize(rows,predictions) if hasattr(profile,'summarize') else summarize(rows,predictions)
+    result=profile.summarize(rows,predictions) if hasattr(profile,'summarize') else summarize(rows,predictions)
+    if getattr(args,'collect_usage',False):
+        result['usage']={k:sum(p['usage'][k] for p in predictions) for k in ('prompt_tokens','completion_tokens','total_tokens')}
+        result['usage_basis']='native tokenizer attention-mask input; generated tokens through first EOS, including EOS; excludes batch padding'
+    return result
 
 
 def run(args):
@@ -323,6 +343,7 @@ def main():
     parser.add_argument('--seed',type=int,default=42)
     parser.add_argument('--train-limit',type=int,default=0)
     parser.add_argument('--eval-limit',type=int,default=0)
+    parser.add_argument('--collect-usage',action='store_true',help='Record exact local token counts without batch padding')
     parser.add_argument('--cuda-allocator',help='Per-process CUDA allocator options; V4 training defaults to early cache reclamation')
     parser.add_argument('--gpu-memory-fraction',type=float,help='Explicit per-process allocator cap; V4 training defaults to 0.9')
     args=parser.parse_args()

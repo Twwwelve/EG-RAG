@@ -9,7 +9,7 @@ import urllib.request
 from ..tools import tools_for_turn
 
 
-def api_chat(messages, config, *, allow_tools=True):
+def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_tokens=None, temperature=None):
     base_env = config.get("api_base_env", "EG_RAG_API_BASE")
     key_env = config.get("api_key_env", "EG_RAG_API_KEY")
     model_env = config.get("model_env", "EG_RAG_MODEL")
@@ -20,11 +20,15 @@ def api_chat(messages, config, *, allow_tools=True):
     if missing:
         raise ValueError("请在配置文件填写 API 地址、模型和 api_key，或设置环境变量 " + "、".join(missing) + "。")
     payload = {"model": model, "messages": messages}
+    if max_tokens is not None:
+        payload['max_tokens'] = max_tokens
+    if temperature is not None:
+        payload['temperature'] = temperature
     if config.get('_json_output') and not allow_tools:
         payload['response_format'] = {'type': 'json_object'}
         payload['max_tokens'] = 10000
     if allow_tools:
-        payload.update(tools=tools_for_turn(config), tool_choice="auto")
+        payload.update(tools=tools_for_turn(config) if tool_schemas is None else tool_schemas, tool_choice="auto")
     if config.get("provider") == "deepseek":
         effort = config.get("reasoning_effort", "high")
         if effort not in {"low", "high", "max"}:

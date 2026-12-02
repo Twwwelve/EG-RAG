@@ -90,6 +90,11 @@ class Monitor:
         with self.connect() as db:
             db.execute("INSERT INTO evaluations VALUES (?,?,?)", (result["id"], result["created_at"], json.dumps(result)))
 
+    def model_comparisons(self):
+        with self.connect() as db:
+            return [json.loads(row[0]) for row in db.execute(
+                "SELECT data FROM evaluations WHERE json_extract(data,'$.scope')='model_comparison' ORDER BY created DESC LIMIT 3")]
+
     def run(self, run_id):
         with self.connect() as db:
             row = db.execute('SELECT data FROM runs WHERE id=?', (run_id,)).fetchone()

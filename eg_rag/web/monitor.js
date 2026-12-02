@@ -61,6 +61,7 @@
     if(refreshing) return; refreshing=true;
     try {
       snapshot=await api('/api/monitor'); const s=snapshot.summary;
+      renderComparisons();
       cards([['自动检查通过率',percent(s.auto_pass_rate)],['评估覆盖率',percent(s.assessment_coverage)],
         ['已评估 / 完成问答',`${s.assessed_runs} / ${s.completed_runs}`],['异常运行',number(s.attention_runs)],
         ['证据支持度',percent(s.automatic_faithfulness)],['回答相关性',percent(s.automatic_relevance)],
@@ -82,6 +83,28 @@
       item.append(element('span','',percent(day.pass_rate)),bar,element('span','',day.day.slice(5))); target.append(item);
     }
     if(!snapshot.trends.length) target.append(element('p','monitor-note','问答完成后自动累计趋势。'));
+  }
+  function renderComparisons() {
+    const target=$('#model-comparisons'); target.replaceChildren();
+    const result=(snapshot.model_comparisons||[])[0];
+    if(!result) return;
+    target.append(element('h3','','模型对照'),element('p','monitor-note',`${result.created_at} · 同题、同资料、同工具 · V4 回归集`));
+    const table=element('table','monitor-table'),head=element('thead'),tr=element('tr'),body=element('tbody');
+    ['模型','答案正确','全链路正确','计算输入','工具成功率','Tokens','P50 / P95','整批耗时'].forEach(t=>tr.append(element('th','',t)));
+    head.append(tr);table.append(head);
+    for(const [name,r] of Object.entries(result.models)) {
+      const row=element('tr');
+      [name,`${r.total.correct}/${r.total.n}`,`${r.decision_checks.strict_correct}/${r.total.n}`,
+        `${r.tools.numeric_review_inputs_correct}/${r.total.numeric}`,percent(r.tool_success_rate),
+        number(r.usage.total_tokens),`${number(r.p50_seconds)} / ${number(r.p95_seconds)} s`,`${number(r.wall_seconds)} s`]
+        .forEach(t=>row.append(element('td','',t)));
+      body.append(row);
+    }
+    table.append(body);target.append(table);
+    const details=element('details');details.append(element('summary','','用量与评测范围'));
+    for(const [name,r] of Object.entries(result.models)) details.append(element('p','monitor-note',`${name} · 输入 ${number(r.usage.prompt_tokens)} · 输出 ${number(r.usage.completion_tokens)} · 推理 ${number(r.usage.reasoning_tokens)}`));
+    details.append(element('p','monitor-note','Token 使用各自 tokenizer；本地耗时包含并行批生成。数值按工具核验，文字理由未评分；此处准确率与在线自动评审分数分别统计。'));
+    target.append(details);
   }
   function renderAlerts() {
     const target=$('#monitor-alerts'); target.replaceChildren();

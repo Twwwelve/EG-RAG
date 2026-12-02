@@ -72,7 +72,16 @@ async function run() {
         await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',code=>code===0?resolve():reject(Error('Edge exit '+code)));});
         assert.equal(/<body[^>]*data-result="([^"]*)"/.exec(output)?.[1],'passed',mode+' layout');
         console.log(mode+' browser flow passed');
-      } finally {fs.rmSync(profile,{recursive:true,force:true,maxRetries:4,retryDelay:150});}
+      } finally {
+        const target=path.resolve(profile), temporary=path.resolve(os.tmpdir())+path.sep;
+        if (!target.startsWith(temporary)||!path.basename(target).startsWith('eg-ui-')) throw Error('Unexpected browser profile path');
+        try {fs.rmSync(target,{recursive:true,force:true,maxRetries:8,retryDelay:200});}
+        catch(error) {
+          // Edge may retain a Windows file lock after the headless parent exits.
+          if (!['EPERM','EBUSY'].includes(error.code)) throw error;
+          console.warn('Retained locked temporary Edge profile; layout assertions completed.');
+        }
+      }
     }
   } finally {server.close();}
 }

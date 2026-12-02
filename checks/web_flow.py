@@ -96,6 +96,11 @@ class WebFlow(unittest.TestCase):
                 self.assertIn(b'monitor-button', request('/'))
                 self.assertIn(b'/api/monitor', request('/monitor.js'))
                 self.assertEqual(json.loads(request('/api/monitor'))['summary']['runs'], 0)
+                server.service.monitor.save_evaluation({'id':'model-pair','created_at':'2026-12-02',
+                                                       'scope':'model_comparison','models':{}})
+                monitored=json.loads(request('/api/monitor'))
+                self.assertEqual(monitored['model_comparisons'][0]['id'],'model-pair')
+                self.assertEqual(monitored['summary']['runs'],0)
                 cases = [{'query': 'TMP117', 'relevant': [{'path': 'TMP117.md', 'contains': '0.1'}]}]
                 self.assertEqual(json.loads(request('/api/evaluation/cases', {'cases': cases}))['cases'], cases)
                 self.assertEqual(json.loads(request('/api/evaluation/cases'))['cases'], cases)
