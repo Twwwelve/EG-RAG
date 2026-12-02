@@ -67,7 +67,7 @@
           </span>
           <div>
             <strong>
-              DeepSeek
+              模型服务
             </strong>
             <span id="connection-label">
               正在读取配置
@@ -259,15 +259,19 @@
               模型服务
             </span>
             <h2>
-              DeepSeek API
+              模型服务
             </h2>
           </div>
           <button class="icon-button" id="close-settings" type="button" aria-label="关闭 API 设置">
             ×
           </button>
         </div>
+        <label>已保存的服务<select id="model-profile"></select></label>
+        <label>另存为新服务<input id="new-model-profile" placeholder="留空更新当前服务"></label>
+        <label>服务类型<select id="model-provider"><option value="deepseek">DeepSeek</option><option value="openai_compatible">兼容 Chat Completions 的 API</option><option value="local">本地模型服务</option></select></label>
+        <label>工具调用<select id="model-tools"><option value="enabled">模型支持工具调用</option><option value="disabled">仅对话，无法主动检索或执行工具</option></select></label>
         <label>
-          API 基础地址
+          API 基础地址（包含 /v1 时请保留）
           <input id="api-base" type="url" required spellcheck="false" placeholder="https://api.deepseek.com">
         </label>
         <label>
@@ -275,7 +279,7 @@
           <input id="api-model" required spellcheck="false" placeholder="deepseek-flash">
         </label>
         <label>
-          API 密钥
+          API 密钥（本地可留空）
           <input id="api-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="填写 API Key">
         </label>
         <div class="settings-result hidden" id="settings-result" role="status">

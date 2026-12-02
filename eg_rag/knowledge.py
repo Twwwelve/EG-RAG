@@ -24,6 +24,8 @@ class Knowledge:
         self.config = json.loads(config_path.read_text(encoding="utf-8-sig"))
         if overrides:
             self.config.update(overrides)
+        from .configuration import effective_model
+        self.config=effective_model(self.config)
         self.config_directory = config_path.parent
         self.vault = (config_path.parent / self.config["vault"]).resolve()
         self.database = (config_path.parent / self.config["database"]).resolve()

@@ -8,6 +8,20 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 
+def effective_model(config):
+    profiles=config.get('model_profiles',{})
+    selected=config.get('active_model_profile')
+    if selected and selected in profiles:
+        result=dict(config)
+        for key in ('api_base','model','api_key','provider','api_base_env','api_key_env','model_env','reasoning_effort','supports_tools'):
+            result.pop(key,None)
+        result.update(profiles[selected])
+        for key,suffix,legacy in [('api_base_env','BASE','EG_RAG_API_BASE'),('api_key_env','KEY','EG_RAG_API_KEY'),('model_env','MODEL','EG_RAG_MODEL')]:
+            result.setdefault(key,legacy if selected=='default' else 'EG_PROFILE_'+selected+'_'+suffix)
+        return result
+    return dict(config)
+
+
 class Configuration:
     def __init__(self, path):
         self.path = Path(path).resolve()
@@ -17,11 +31,16 @@ class Configuration:
         return json.loads(self.path.read_text(encoding="utf-8-sig"))
 
     def public(self):
-        config = self.read()
+        raw=self.read()
+        config = effective_model(raw)
         base_env = config.get("api_base_env", "EG_RAG_API_BASE")
         key_env = config.get("api_key_env", "EG_RAG_API_KEY")
         model_env = config.get("model_env", "EG_RAG_MODEL")
-        return {"api_base": config.get("api_base", ""), "model": config.get("model", ""),
+        return {"provider":config.get('provider','deepseek'),
+                'active_model_profile':raw.get('active_model_profile','default'),
+                'model_profiles':[{'id':k,'name':v.get('name',k)} for k,v in raw.get('model_profiles',{'default':{'name':'当前模型'}}).items()],
+                'supports_tools':config.get('supports_tools','enabled'),
+                "api_base": config.get("api_base", ""), "model": config.get("model", ""),
                 "thinking": "enabled",
                 "reasoning_effort": config.get("reasoning_effort", "high"),
                 "has_api_key": bool(os.environ.get(key_env) or config.get("api_key")),
@@ -31,12 +50,30 @@ class Configuration:
                 "vault": config["vault"]}
 
     def save(self, values):
-        if set(values) - {"api_base", "model", "api_key", "thinking", "reasoning_effort"}:
+        if set(values) - {"api_base", "model", "api_key", "thinking", "reasoning_effort",'provider','profile_id','new_profile_name','supports_tools'}:
             raise ValueError("设置中包含不支持的字段。")
         if any(not isinstance(value, str) for value in values.values()):
             raise ValueError("设置字段必须为字符串。")
         with self.lock:
-            config = self.read()
+            raw=self.read()
+            fields=('api_base','model','api_key','provider','api_base_env','api_key_env','model_env','reasoning_effort','supports_tools')
+            profiles=raw.get('model_profiles') or {'default':{k:raw[k] for k in fields if k in raw}}
+            profiles['default']=profiles.get('default',{})
+            profiles['default'].setdefault('name','原有模型')
+            for key,value in [('api_base_env','EG_RAG_API_BASE'),('api_key_env','EG_RAG_API_KEY'),('model_env','EG_RAG_MODEL')]:
+                profiles['default'].setdefault(key,value)
+            selected=values.get('profile_id',raw.get('active_model_profile','default'))
+            if values.get('new_profile_name','').strip():
+                selected=uuid4().hex
+                profiles[selected]={'name':values['new_profile_name'].strip(), 'provider':'openai_compatible',
+                    'api_base_env':'EG_PROFILE_'+selected+'_BASE','api_key_env':'EG_PROFILE_'+selected+'_KEY',
+                    'model_env':'EG_PROFILE_'+selected+'_MODEL'}
+            if selected not in profiles:raise ValueError('模型配置不存在。')
+            config=dict(profiles[selected])
+            if set(values)=={'profile_id'}:
+                raw.update(model_profiles=profiles,active_model_profile=selected)
+                self._write(raw)
+                return self.public()
             base = values.get("api_base", config.get("api_base", "")).strip().rstrip("/")
             url = urlsplit(base)
             if url.scheme not in {"https", "http"} or not url.hostname or url.username or url.password or url.query or url.fragment:
@@ -44,18 +81,33 @@ class Configuration:
             if url.scheme == "http" and url.hostname not in {"localhost", "127.0.0.1", "::1"}:
                 raise ValueError("远程模型服务需要使用 HTTPS 地址。")
             model = values.get("model", config.get("model", "")).strip()
+            provider=values.get('provider',config.get('provider','deepseek'))
+            if provider not in {'deepseek','openai_compatible','local'}:raise ValueError('不支持的模型服务类型。')
+            supports=values.get('supports_tools',config.get('supports_tools','enabled'))
+            if supports not in {'enabled','disabled'}:raise ValueError('工具能力设置无效。')
             effort = values.get("reasoning_effort", config.get("reasoning_effort", "high"))
             if not model:
                 raise ValueError("请填写模型名称。")
             if effort not in {"low", "high", "max"}:
                 raise ValueError("推理强度必须为 low、high 或 max。")
             config.update(api_base=base, model=model, thinking="enabled", reasoning_effort=effort)
+            previous=urlsplit(profiles[selected].get('api_base',''))
+            if (url.scheme,url.netloc)!=(previous.scheme,previous.netloc) or provider!=profiles[selected].get('provider','deepseek'):
+                config['api_key']=''
+                config.update(api_base_env='EG_PROFILE_'+selected+'_BASE',api_key_env='EG_PROFILE_'+selected+'_KEY',model_env='EG_PROFILE_'+selected+'_MODEL')
+            config.update(provider=provider,supports_tools=supports)
             if values.get("api_key", "").strip():
                 config["api_key"] = values["api_key"].strip()
-            temporary = self.path.with_name(self.path.name + "." + uuid4().hex + ".tmp")
-            try:
-                temporary.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-                os.replace(temporary, self.path)
-            finally:
-                temporary.unlink(missing_ok=True)
+            profiles[selected]=config
+            raw.update(model_profiles=profiles,active_model_profile=selected)
+            # Retain legacy top-level fields for existing launchers.
+            raw.update({k:config[k] for k in fields if k in config})
+            self._write(raw)
         return self.public()
+
+    def _write(self, config):
+        temporary=self.path.with_name(self.path.name+'.'+uuid4().hex+'.tmp')
+        try:
+            temporary.write_text(json.dumps(config,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+            os.replace(temporary,self.path)
+        finally:temporary.unlink(missing_ok=True)

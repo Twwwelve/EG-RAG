@@ -10,16 +10,21 @@ from ..tools import tools_for_turn
 
 
 def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_tokens=None, temperature=None):
+    from ..configuration import effective_model
+    config=effective_model(config)
     base_env = config.get("api_base_env", "EG_RAG_API_BASE")
     key_env = config.get("api_key_env", "EG_RAG_API_KEY")
     model_env = config.get("model_env", "EG_RAG_MODEL")
     base = (os.environ.get(base_env) or config.get("api_base", "")).rstrip("/")
     key = (os.environ.get(key_env) or config.get("api_key", "")).strip()
     model = os.environ.get(model_env) or config.get("model", "")
-    missing = [name for name, value in ((base_env, base), (key_env, key), (model_env, model)) if not value]
+    missing = [name for name, value in ((base_env, base), (model_env, model)) if not value]
+    if not key and config.get('provider')!='local':missing.append(key_env)
     if missing:
         raise ValueError("请在配置文件填写 API 地址、模型和 api_key，或设置环境变量 " + "、".join(missing) + "。")
-    payload = {"model": model, "messages": messages}
+    allowed={'role','content','tool_calls','tool_call_id','name'}
+    if config.get('provider')=='deepseek':allowed.add('reasoning_content')
+    payload = {"model": model, "messages": [{k:v for k,v in m.items() if k in allowed} for m in messages]}
     if max_tokens is not None:
         payload['max_tokens'] = max_tokens
     if temperature is not None:
@@ -27,8 +32,9 @@ def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_token
     if config.get('_json_output') and not allow_tools:
         payload['response_format'] = {'type': 'json_object'}
         payload['max_tokens'] = 10000
-    if allow_tools:
+    if allow_tools and config.get('supports_tools','enabled')!='disabled':
         payload.update(tools=tools_for_turn(config) if tool_schemas is None else tool_schemas, tool_choice="auto")
+        if config.get('provider')=='local':payload.pop('tool_choice',None)
     if config.get("provider") == "deepseek":
         effort = config.get("reasoning_effort", "high")
         if effort not in {"low", "high", "max"}:
@@ -37,7 +43,7 @@ def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_token
         payload["reasoning_effort"] = effort
     request = urllib.request.Request(
         base + "/chat/completions", data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Authorization": "Bearer " + key})
+        headers={"Content-Type": "application/json", **({"Authorization":"Bearer "+key} if key else {})})
     started = time.monotonic()
     for attempt in range(3):
         try:

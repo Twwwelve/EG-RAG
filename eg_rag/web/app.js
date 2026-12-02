@@ -589,8 +589,9 @@ function applyBootstrap(data) {
   if (window.taskUI) window.taskUI.sync();
   $('#document-count').textContent = data.knowledge.documents;
   $('#knowledge-summary').textContent = `${data.knowledge.documents} 份资料 · ${data.knowledge.chunks} 个片段`;
-  $('#connection-dot').classList.toggle('configured', data.settings.has_api_key);
-  $('#connection-label').textContent = data.settings.has_api_key ? 'API 已配置' : '等待配置 API';
+  const configured=data.settings.has_api_key||data.settings.provider==='local';
+  $('#connection-dot').classList.toggle('configured', configured);
+  $('#connection-label').textContent = configured ? '模型服务已配置' : '等待配置 API';
   $('#model-label').textContent = data.settings.effective_model || 'DeepSeek';
   updateEffortControls(data.settings.reasoning_effort);
   renderSessions();
@@ -689,6 +690,14 @@ async function poll(id, jobId, workspaceId) {
 }
 
 function openSettings() {
+  const profiles=$('#model-profile');profiles.replaceChildren();
+  for(const profile of state.settings.model_profiles||[{id:'default',name:'当前模型'}]) {
+    const option=element('option','',profile.name);option.value=profile.id;profiles.append(option);
+  }
+  profiles.value=state.settings.active_model_profile||'default';
+  $('#new-model-profile').value='';
+  $('#model-provider').value=state.settings.provider||'deepseek';
+  $('#model-tools').value=state.settings.supports_tools||'enabled';
   $('#api-base').value = state.settings.api_base || 'https://api.deepseek.com';
   $('#api-model').value = state.settings.model || '';
   $('#api-key').value = '';
@@ -710,6 +719,8 @@ function updateEffortControls(effort) {
   const label = EFFORT_LABELS[Number($('#reasoning-range').value)];
   $('#reasoning-label').textContent = label;
   $('#reasoning-value').textContent = label;
+  $('#reasoning-range').disabled=Boolean(state.settings.provider&&state.settings.provider!=='deepseek');
+  $('#reasoning-range').title=state.settings.provider&&state.settings.provider!=='deepseek'?'此服务使用自身推理配置':'Reasoning effort';
 }
 
 async function commitEffort(effort) {
@@ -738,6 +749,10 @@ async function saveSettings(check = false) {
   try {
     state.settings = await api('/api/settings', {
       api_base: $('#api-base').value.trim(),
+      provider:$('#model-provider').value,
+      supports_tools:$('#model-tools').value,
+      profile_id:$('#model-profile').value,
+      new_profile_name:$('#new-model-profile').value.trim(),
       model: $('#api-model').value.trim(),
       api_key: $('#api-key').value,
     });
@@ -766,6 +781,10 @@ $('#question').onkeydown = (event) => {
 $('#new-chat').onclick = newChat;
 $('#session-filter').oninput = renderSessions;
 $('#settings-button').onclick = openSettings;
+$('#model-profile').onchange=async()=>{
+  try {state.settings=await api('/api/settings',{profile_id:$('#model-profile').value});await refresh();openSettings();}
+  catch(error){toast(error.message);}
+};
 $('#close-settings').onclick = () => $('#settings-dialog').close();
 $('#close-source').onclick = () => $('#source-dialog').close();
 $('#settings-form').onsubmit = (event) => { event.preventDefault(); saveSettings(); };
