@@ -1,5 +1,5 @@
 """Tool schemas exposed to the model by the Agent."""
-from .circuit_review import REVIEW_TOOL
+from .circuit_review import ENGINEERING_REVIEW_TOOL as REVIEW_TOOL
 
 KNOWLEDGE_TOOLS = [
     {"type": "function", "function": {

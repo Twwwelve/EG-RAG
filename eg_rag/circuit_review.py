@@ -1,4 +1,6 @@
 """Conditioned calculations and source checks for electronic circuit questions."""
+import copy
+import json
 import math
 import re
 
@@ -94,9 +96,86 @@ REVIEW_TOOL = {'type': 'function', 'function': {
                    'additionalProperties': False}},
         'required': ['claim', 'source_id', 'quote', 'source_kind', 'assumptions'], 'additionalProperties': False}}}
 
+# Keep the original schema stable for frozen V2/V3 training conversations.
+ENGINEERING_REVIEW_TOOL = copy.deepcopy(REVIEW_TOOL)
+ENGINEERING_REVIEW_TOOL['function']['parameters']['properties'].update({
+    'requirements': {'type': 'object', 'description': '按证据中的候选JSON逐项初筛；所有约束键必填，未知填null。单位见字段名。',
+                     'additionalProperties': {'type': ['number', 'null']}},
+    'numeric_claim': {'type': 'object', 'description': '复算后比较参考数值；field和unit必须匹配计算结果。',
+        'properties': {'field': {'type': 'string'}, 'reference': {'type': 'number'},
+                       'unit': {'type': 'string'}, 'tolerance_pct': {'type': 'number', 'minimum': 0, 'maximum': 100}},
+        'required': ['field', 'reference', 'unit', 'tolerance_pct'], 'additionalProperties': False}
+})
+
+RESULT_UNITS = {'worst_rise_ns': 'ns', 'worst_sink_ma': 'mA', 'max_bus_pf': 'pF',
+                'cutoff_hz': 'Hz', 'time_constant_s': 's', 'loaded_v': 'V',
+                'gain_v_per_v': 'V/V', 'duty': 'V/V', 'ripple_pp_a': 'A'}
+
+
+def select_candidates(quote, requirements):
+    """Read limits from quoted evidence, never from model-supplied limit values."""
+    tables = re.findall(r'^候选JSON：(.*)$', quote, re.M)
+    if len(tables) != 1:
+        raise ValueError('摘录须包含唯一一行候选JSON，不能自行传入器件限值。')
+    try:
+        candidates = json.loads(tables[0])
+    except ValueError:
+        raise ValueError('候选JSON格式无效。') from None
+    if not isinstance(candidates, list) or not 1 <= len(candidates) <= 30:
+        raise ValueError('候选表须包含1至30行。')
+    keys = None
+    parts = set()
+    for row in candidates:
+        if (not isinstance(row, dict) or set(row) != {'part', 'limits'} or
+                not isinstance(row['part'], str) or not row['part'] or row['part'] in parts or
+                not isinstance(row['limits'], dict) or not row['limits']):
+            raise ValueError('候选行或型号无效。')
+        parts.add(row['part'])
+        if keys is not None and keys != set(row['limits']):
+            raise ValueError('候选约束字段不一致。')
+        keys = set(row['limits'])
+        for bounds in row['limits'].values():
+            if (not isinstance(bounds, list) or len(bounds) != 2 or
+                    any(type(v) not in (int, float) or not math.isfinite(v) for v in bounds) or bounds[0] > bounds[1]):
+                raise ValueError('候选上下界无效。')
+    if not isinstance(requirements, dict) or set(requirements) != keys or any(
+            v is not None and (type(v) not in (int, float) or not math.isfinite(v)) for v in requirements.values()):
+        raise ValueError('需求须逐项提供候选表全部字段，未知填null。')
+    survivors, excluded = [], []
+    for row in candidates:
+        violations = [k for k, v in requirements.items() if v is not None and
+                      not row['limits'][k][0] <= v <= row['limits'][k][1]]
+        if violations:
+            excluded.append({'part': row['part'], 'violations': violations})
+        else:
+            survivors.append(row['part'])
+    missing = [k for k, v in requirements.items() if v is None]
+    action = 'reject' if not survivors else 'need_info' if missing or len(survivors) != 1 else 'candidate'
+    return {'action': action, 'part': survivors[0] if action == 'candidate' else None,
+            'remaining': survivors, 'missing': missing, 'excluded': excluded,
+            'scope': '仅对摘录候选表和所传需求进行约束初筛，不等于完整工程选型。'}
+
+
+def compare_numeric(calculation, claim):
+    if (not isinstance(claim, dict) or set(claim) != {'field', 'reference', 'unit', 'tolerance_pct'} or
+            type(claim.get('reference')) not in (int, float) or not math.isfinite(claim['reference']) or
+            type(claim.get('tolerance_pct')) not in (int, float) or not 0 <= claim['tolerance_pct'] <= 100):
+        raise ValueError('数值核查须提供字段、参考值、匹配单位和0至100%的容差。')
+    field = claim['field']
+    if not isinstance(field, str) or field not in calculation['result'] or field not in RESULT_UNITS or claim['unit'] != RESULT_UNITS[field]:
+        raise ValueError('核查字段或单位不匹配，须先换算为计算结果单位。')
+    actual = calculation['result'][field]
+    delta = abs(claim['reference'] - actual)
+    allowance = abs(actual) * claim['tolerance_pct'] / 100
+    # Only absorb floating point roundoff at the tolerance boundary, not an engineering margin.
+    within = delta <= allowance or math.isclose(delta, allowance, rel_tol=2e-15, abs_tol=0)
+    return {'action': 'accept' if within else 'reject', 'actual': actual,
+            'reference': claim['reference'], 'unit': claim['unit'], 'absolute_error': delta,
+            'allowed_error': allowance, 'tolerance_basis': 'absolute calculated value'}
+
 
 def review_claim(knowledge, arguments, evidence, designs):
-    schema = REVIEW_TOOL['function']['parameters']
+    schema = ENGINEERING_REVIEW_TOOL['function']['parameters']
     if (not isinstance(arguments, dict) or set(arguments) - schema['properties'].keys() or
             any(not isinstance(arguments.get(k), str) or not arguments[k].strip() for k in schema['required'])):
         raise ValueError('请提供争议、来源、摘录、来源类别和适用假设。')
@@ -115,6 +194,12 @@ def review_claim(knowledge, arguments, evidence, designs):
             report['calculation'] = calculate(arguments.get('calculation'), arguments.get('inputs'))
         except (ZeroDivisionError, OverflowError):
             raise ValueError('输入超出计算范围。') from None
+    if 'requirements' in arguments:
+        report['selection'] = select_candidates(arguments['quote'], arguments['requirements'])
+    if 'numeric_claim' in arguments:
+        if 'calculation' not in report:
+            raise ValueError('比较参考值前须完成计算。')
+        report['comparison'] = compare_numeric(report['calculation'], arguments['numeric_claim'])
     if 'design_id' in arguments:
         design = next((d for d in designs if d.get('design_id') == arguments['design_id']), None)
         if not design:

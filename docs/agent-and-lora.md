@@ -1,5 +1,7 @@
 # Agent 运行与工程领域 LoRA 路线
 
+最新冻结底座、1080条课程数据、确定性候选/容差核查和rank开发集实验见 [V4覆盖与核查](lora-curriculum-v4.md)。完整实验结果以该文档和对应experiment.json为准，旧轮次结果保留作历史。
+
 首批 42 条公开样本、分组方法、离线基线和本机 QLoRA 命令见 [本地数据与训练指南](lora-local.md)。
 
 首轮失败的分项诊断、提示对照与文献支持的改进顺序见 [微调优化方案](lora-improvement.md)。

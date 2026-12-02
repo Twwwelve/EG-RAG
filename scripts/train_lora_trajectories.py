@@ -3,6 +3,7 @@ import argparse
 import json
 import math
 import re
+import random
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -112,6 +113,20 @@ def summarize(rows, predictions):
     return result
 
 
+def stratified_subset(rows, limit, seed=42):
+    """Stable balanced subset; keep full frozen files unchanged."""
+    if not limit or limit >= len(rows):
+        return rows
+    groups = {}
+    for row in rows:
+        groups.setdefault(row['category'], []).append(row)
+    rng = random.Random(seed)
+    for group in groups.values():rng.shuffle(group)
+    ordered = [r for i in range(max(map(len,groups.values())))
+               for key in sorted(groups) for r in groups[key][i:i+1]]
+    return ordered[:limit]
+
+
 def evaluate(args, model, tokenizer, rows, torch, profile=None):
     import lora_trajectories
     profile=profile or lora_trajectories
@@ -178,7 +193,7 @@ def evaluate(args, model, tokenizer, rows, torch, profile=None):
             write_rows(args.out.with_suffix('.partial.jsonl'),predictions)
             print(f'evaluated {len(predictions)}/{len(rows)}',flush=True)
     write_rows(args.out,predictions)
-    return summarize(rows,predictions)
+    return profile.summarize(rows,predictions) if hasattr(profile,'summarize') else summarize(rows,predictions)
 
 
 def run(args):
@@ -187,18 +202,22 @@ def run(args):
     from peft import LoraConfig, PeftModel, get_peft_model, prepare_model_for_kbit_training
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, Trainer, TrainingArguments, set_seed
     from importlib.metadata import version
-    set_seed(42)
+    set_seed(args.seed)
     import importlib
-    profile=importlib.import_module('lora_engineering_data' if args.dataset_version=='v3' else 'lora_trajectories')
+    profile=importlib.import_module({'v2':'lora_trajectories','v3':'lora_engineering_data','v4':'lora_curriculum'}[args.dataset_version])
     data=profile.DATA
     loss_check=verify_loss_equivalence(torch)
-    set_seed(42)
+    set_seed(args.seed)
     splits={s:read_rows(data/f'{s}.jsonl') for s in ('train','dev','eval')}
     profile.validate_splits(splits,profile.sources())
     if hasattr(profile,'validate_frozen'):profile.validate_frozen()
+    splits['train']=stratified_subset(splits['train'],args.train_limit,args.seed)
+    if args.eval_limit:
+        splits[args.split]=stratified_subset(splits[args.split],args.eval_limit,args.seed)
     tokenizer=AutoTokenizer.from_pretrained(args.model,local_files_only=True)
-    report={'mode':args.mode,'seed':42,'max_length':args.max_length,'loss_equivalence':loss_check,
+    report={'mode':args.mode,'seed':args.seed,'max_length':args.max_length,'loss_equivalence':loss_check,
             'dataset_version':args.dataset_version,
+            'train_rows':len(splits['train']),'train_ids_sha256':digest('\n'.join(r['id'] for r in splits['train']).encode()),
             'data_sha256':{name:digest((data/name).read_bytes().replace(b'\r\n',b'\n'))
                            for name in ('sources.json','train.jsonl','dev.jsonl','eval.jsonl')},
             'packages':{n:version(n) for n in ('torch','transformers','peft','bitsandbytes','accelerate')}}
@@ -221,15 +240,21 @@ def run(args):
     if args.mode=='train':
         model.config.use_cache=False
         model=prepare_model_for_kbit_training(model)
-        model=get_peft_model(model,LoraConfig(task_type='CAUSAL_LM',r=8,lora_alpha=16,lora_dropout=.05,
+        model=get_peft_model(model,LoraConfig(task_type='CAUSAL_LM',r=args.rank,lora_alpha=args.alpha or 2*args.rank,lora_dropout=.05,
                                              target_modules='all-linear',bias='none'))
+        if any(p.requires_grad and '.lora_' not in n for n,p in model.named_parameters()):
+            raise ValueError('Base weight unexpectedly unfrozen')
         report['trainable_parameters']=sum(p.numel() for p in model.parameters() if p.requires_grad)
+        trainable,total=model.get_nb_trainable_parameters()
+        report.update(rank=args.rank,alpha=args.alpha or 2*args.rank,learning_rate=args.learning_rate,
+                      base_frozen=True,total_parameters=total,trainable_percent=100*trainable/total)
         settings=TrainingArguments(output_dir=str(args.out),num_train_epochs=args.epochs,max_steps=args.max_steps,
              per_device_train_batch_size=1,per_device_eval_batch_size=1,gradient_accumulation_steps=4,
-             learning_rate=1e-4,logging_steps=10,save_strategy='epoch',eval_strategy='epoch',
+             learning_rate=args.learning_rate,logging_steps=10,save_strategy='epoch',eval_strategy='epoch',
              load_best_model_at_end=True,metric_for_best_model='eval_loss',greater_is_better=False,
              save_total_limit=2,report_to='none',bf16=bf16,fp16=not bf16,gradient_checkpointing=True,
-             seed=42,dataloader_num_workers=0,disable_tqdm=True)
+             torch_empty_cache_steps=1,
+             seed=args.seed,dataloader_num_workers=0,disable_tqdm=True)
         class AssistantTrainer(Trainer):
             def compute_loss(self,model,inputs,return_outputs=False,num_items_in_batch=None):
                 loss=assistant_loss(model,inputs)
@@ -265,7 +290,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode',choices=['inspect','train','evaluate'])
     parser.add_argument('--model',type=Path,required=True)
-    parser.add_argument('--dataset-version',choices=['v2','v3'],default='v2')
+    parser.add_argument('--dataset-version',choices=['v2','v3','v4'],default='v2')
     parser.add_argument('--out',type=Path)
     parser.add_argument('--adapter',type=Path)
     parser.add_argument('--max-length',type=int,default=3072)
@@ -275,10 +300,16 @@ def main():
     parser.add_argument('--batch-size',type=int,default=4)
     parser.add_argument('--new-tokens',type=int,default=512)
     parser.add_argument('--turns',type=int,default=6)
+    parser.add_argument('--rank',type=int,default=8)
+    parser.add_argument('--alpha',type=int)
+    parser.add_argument('--learning-rate',type=float,default=1e-4)
+    parser.add_argument('--seed',type=int,default=42)
+    parser.add_argument('--train-limit',type=int,default=0)
+    parser.add_argument('--eval-limit',type=int,default=0)
     args=parser.parse_args()
     if not args.model.is_dir() or (args.adapter and not args.adapter.is_dir()):
         parser.error('Local model/adapter directory missing')
-    if args.max_length<=0 or args.epochs<=0 or args.batch_size<=0 or args.turns<=0 or not 0<args.new_tokens<args.max_length or (args.max_steps!=-1 and args.max_steps<=0):
+    if args.max_length<=0 or args.epochs<=0 or args.batch_size<=0 or args.turns<=0 or not 0<args.new_tokens<args.max_length or (args.max_steps!=-1 and args.max_steps<=0) or args.rank<=0 or (args.alpha is not None and args.alpha<=0) or not 0<args.learning_rate<=1 or args.train_limit<0 or args.eval_limit<0:
         parser.error('Invalid token, epoch, step or batch budget')
     if args.mode!='inspect' and (not args.out or args.out.exists() or args.out.with_suffix('.partial.jsonl').exists()):
         parser.error('Choose a fresh output path')
