@@ -36,10 +36,11 @@ function fixture() {
   const metrics={total:{correct:2,n:3,numeric:1},decision_checks:{strict_correct:1},
     tools:{numeric_review_inputs_correct:1},tool_success_rate:0.75,usage:{total_tokens:123,prompt_tokens:100,completion_tokens:23},
     p50_seconds:1,p95_seconds:2,wall_seconds:3};
-  monitor.context.auditComparison({model_comparisons:[{created_at:'2026',models:{'API <script>':metrics,'Qwen + LoRA':metrics}}]});
+  monitor.context.auditComparison({model_comparisons:[{created_at:'2026',models:{'API <script>':metrics,'Qwen + LoRA':{...metrics,wall_seconds:null,measured_batch_generation_s:100}}}]});
   const rendered=monitor.nodes.get('#model-comparisons');
   assert.equal(rendered.children[2].children[1].children.length,2,'both model rows');
   assert.equal(rendered.children[2].children[1].children[0].children[0].textContent,'API <script>','model label remains text');
+  assert.equal(rendered.children[2].children[1].children[1].children[7].textContent,'生成 100 s','recovered run does not fabricate wall time');
   monitor.context.auditComparison({});
   assert.equal(rendered.children.length,0,'legacy monitor payload hides comparison');
   const tasks = fixture();

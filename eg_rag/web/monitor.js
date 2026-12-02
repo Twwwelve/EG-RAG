@@ -96,14 +96,15 @@
       const row=element('tr');
       [name,`${r.total.correct}/${r.total.n}`,`${r.decision_checks.strict_correct}/${r.total.n}`,
         `${r.tools.numeric_review_inputs_correct}/${r.total.numeric}`,percent(r.tool_success_rate),
-        number(r.usage.total_tokens),`${number(r.p50_seconds)} / ${number(r.p95_seconds)} s`,`${number(r.wall_seconds)} s`]
+        number(r.usage.total_tokens),`${number(r.p50_seconds)} / ${number(r.p95_seconds)} s`,
+        r.wall_seconds==null?`生成 ${number(r.measured_batch_generation_s)} s`:`${number(r.wall_seconds)} s`]
         .forEach(t=>row.append(element('td','',t)));
       body.append(row);
     }
     table.append(body);target.append(table);
     const details=element('details');details.append(element('summary','','用量与评测范围'));
     for(const [name,r] of Object.entries(result.models)) details.append(element('p','monitor-note',`${name} · 输入 ${number(r.usage.prompt_tokens)} · 输出 ${number(r.usage.completion_tokens)} · 推理 ${number(r.usage.reasoning_tokens)}`));
-    details.append(element('p','monitor-note','Token 使用各自 tokenizer；本地耗时包含并行批生成。数值按工具核验，文字理由未评分；此处准确率与在线自动评审分数分别统计。'));
+    details.append(element('p','monitor-note','Token 使用各自 tokenizer；本地耗时包含并行批生成。中断恢复时仅显示可核实的生成累计，不补造完整墙钟时间。数值按工具核验，文字理由未评分。'));
     target.append(details);
   }
   function renderAlerts() {

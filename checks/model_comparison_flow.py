@@ -12,10 +12,34 @@ sys.path.insert(0,str(ROOT/'scripts'))
 import compare_agent_models as comparison
 from eg_rag.observability import Monitor
 from eg_rag.integrations.llm import api_chat
-from train_lora_trajectories import generated_usage
+from train_lora_trajectories import generated_usage, evaluation_signature, resumed_predictions
 
 
 class ModelComparisonFlow(unittest.TestCase):
+    def test_resume_checks_order_protocol_and_usage_before_generation(self):
+        with TemporaryDirectory() as tmp:
+            base=Path(tmp)
+            args=SimpleNamespace(resume_evaluation=True,out=base/'run.jsonl',dataset_version='v4',
+                model=base/'model',adapter=base/'adapter',max_length=8192,new_tokens=2048,turns=6,
+                batch_size=2,seed=42,split='eval',eval_limit=0,collect_usage=True)
+            profile=SimpleNamespace(data_hashes=lambda:{'fixture':'hash'},SYSTEM='fixture',TOOLS=[])
+            manifest={'signature':evaluation_signature(args,profile)}
+            args.out.with_suffix('.protocol.json').write_text(json.dumps(manifest))
+            predictions=[{'id':i,'usage':{'prompt_tokens':1,'completion_tokens':1,'total_tokens':2}} for i in ('a','b')]
+            comparison.data.write_rows(args.out.with_suffix('.partial.jsonl'),predictions)
+            rows=[{'id':'a'},{'id':'b'},{'id':'c'},{'id':'d'}]
+            self.assertEqual(len(resumed_predictions(args,rows,profile)),2)
+            args.new_tokens=1024
+            with self.assertRaises(ValueError):resumed_predictions(args,rows,profile)
+            args.new_tokens=2048
+            with self.assertRaises(ValueError):resumed_predictions(args,rows[::-1],profile)
+            predictions[0]['usage']['total_tokens']=3
+            comparison.data.write_rows(args.out.with_suffix('.partial.jsonl'),predictions)
+            with self.assertRaises(ValueError):resumed_predictions(args,rows,profile)
+            predictions[0].pop('usage')
+            comparison.data.write_rows(args.out.with_suffix('.partial.jsonl'),predictions)
+            with self.assertRaises(ValueError):resumed_predictions(args,rows,profile)
+
     def test_reasoning_is_retained_across_native_tool_turns(self):
         tokenizer=SimpleNamespace(apply_chat_template=lambda *a,**k:[1]*10)
         session=SimpleNamespace(calls=[],execute=lambda *args:{'text':'fixture'})

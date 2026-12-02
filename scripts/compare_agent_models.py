@@ -147,13 +147,17 @@ def publish(args):
                     'local_predictions':file_info(local_path),
                     'api_predictions':file_info(args.run_dir/'deepseek.jsonl')},models={
                     'DeepSeek API':aggregate(rows,api_rows,json.loads((args.run_dir/'api-wall.json').read_text())),
-                    'Qwen + LoRA':aggregate(rows,data.read_rows(local_path),local_meta['elapsed_s'])},
+                    'Qwen + LoRA':aggregate(rows,data.read_rows(local_path),None if local_meta.get('prior_segment_elapsed_unknown') else local_meta['elapsed_s'])},
                 limits=['API native tokenizer usage vs local tokenizer; tokens not equivalent costs',
                         'Local LoRA trained on this tool protocol and template families; not a general model ranking',
                         'API thinking enabled high; local Qwen has no equivalent reasoning-effort control',
                         'Same visible context and output caps; native context tokenization differs',
                         'API concurrent4 vs local GPU batch4; per-case local latency is concurrent batch latency',
                         'No natural-language reason semantic grading; no new independent holdout'])
+    result['models']['Qwen + LoRA'].update(
+        measured_batch_generation_s=local_meta.get('measured_batch_generation_s'),
+        resumed_cases=local_meta.get('resumed_cases',0),
+        current_segment_elapsed_s=local_meta['elapsed_s'])
     (args.run_dir/'comparison.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     Monitor(ROOT/'runtime/observability.sqlite3').save_evaluation(result)
     public=ROOT/'benchmarks/model-comparison-v4.json'

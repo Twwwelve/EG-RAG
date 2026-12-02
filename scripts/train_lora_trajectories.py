@@ -135,14 +135,42 @@ def generated_usage(ids, prompt_tokens, eos_ids):
     return {'prompt_tokens':prompt_tokens,'completion_tokens':count,'total_tokens':prompt_tokens+count}
 
 
+def evaluation_signature(args, profile):
+    return {'dataset_version':args.dataset_version,'data_sha256':profile.data_hashes(),
+            'model':str(args.model.resolve()),'adapter':str(args.adapter.resolve()) if args.adapter else None,
+            'max_length':args.max_length,'new_tokens':args.new_tokens,'turns':args.turns,
+            'batch_size':args.batch_size,'seed':args.seed,'split':args.split,'eval_limit':args.eval_limit,
+            'collect_usage':args.collect_usage,
+            'system_sha256':digest(profile.SYSTEM.encode()),
+            'tools_sha256':digest(json.dumps(profile.TOOLS,ensure_ascii=False,sort_keys=True).encode())}
+
+
+def resumed_predictions(args, rows, profile):
+    if not getattr(args,'resume_evaluation',False):return []
+    manifest=json.loads(args.out.with_suffix('.protocol.json').read_text(encoding='utf-8'))
+    if manifest['signature']!=evaluation_signature(args,profile):raise ValueError('Resume protocol changed')
+    predictions=read_rows(args.out.with_suffix('.partial.jsonl'))
+    if (not predictions or [p['id'] for p in predictions]!=[r['id'] for r in rows[:len(predictions)]] or
+            len(predictions)>len(rows) or (len(predictions)%args.batch_size and len(predictions)!=len(rows))):
+        raise ValueError('Resume requires complete ordered batches from this exact split')
+    if args.collect_usage and any(set(p.get('usage',{}))!={'prompt_tokens','completion_tokens','total_tokens'} for p in predictions):
+        raise ValueError('Resume token counters missing')
+    if args.collect_usage and any(any(type(v) is not int or v<0 for v in p['usage'].values()) or
+            p['usage']['total_tokens']!=p['usage']['prompt_tokens']+p['usage']['completion_tokens'] for p in predictions):
+        raise ValueError('Resume token counters invalid')
+    return predictions
+
+
 def evaluate(args, model, tokenizer, rows, torch, profile=None):
     import lora_trajectories
     profile=profile or lora_trajectories
-    predictions = []
+    predictions = resumed_predictions(args,rows,profile)
+    resumed_count=len(predictions)
+    if resumed_count:print(f'resuming {resumed_count}/{len(rows)} completed cases',flush=True)
     tokenizer.padding_side = 'left'
     with TemporaryDirectory() as tmp:
         kb = profile.create_knowledge(Path(tmp))
-        for start in range(0,len(rows),args.batch_size):
+        for start in range(resumed_count,len(rows),args.batch_size):
             batch = rows[start:start+args.batch_size]
             sessions = [profile.ToolSession(kb) for _ in batch]
             conversations = [[{'role':'system','content':profile.SYSTEM},{'role':'user','content':r['question']}] for r in batch]
@@ -207,13 +235,20 @@ def evaluate(args, model, tokenizer, rows, torch, profile=None):
             for state,session in zip(states,sessions):
                 state['calls']=session.calls
                 predictions.append(state)
-            write_rows(args.out.with_suffix('.partial.jsonl'),predictions)
+            partial=args.out.with_suffix('.partial.jsonl')
+            temporary=partial.with_suffix('.tmp')
+            write_rows(temporary,predictions)
+            os.replace(temporary,partial)
             print(f'evaluated {len(predictions)}/{len(rows)}',flush=True)
     write_rows(args.out,predictions)
     result=profile.summarize(rows,predictions) if hasattr(profile,'summarize') else summarize(rows,predictions)
     if getattr(args,'collect_usage',False):
         result['usage']={k:sum(p['usage'][k] for p in predictions) for k in ('prompt_tokens','completion_tokens','total_tokens')}
         result['usage_basis']='native tokenizer attention-mask input; generated tokens through first EOS, including EOS; excludes batch padding'
+    if getattr(args,'collect_usage',False) or resumed_count:
+        result['measured_batch_generation_s']=sum(max(p['seconds'] for p in predictions[i:i+args.batch_size]) for i in range(0,len(predictions),args.batch_size))
+        result['resumed_cases']=resumed_count
+        result['prior_segment_elapsed_unknown']=bool(resumed_count)
     return result
 
 
@@ -251,6 +286,12 @@ def run(args):
     if args.mode=='evaluate':
         report['dataset_train_partition_rows']=report.pop('train_rows')
         report['dataset_train_partition_ids_sha256']=report.pop('train_ids_sha256')
+        if args.dataset_version=='v4':
+            signature=evaluation_signature(args,profile)
+            manifest=args.out.with_suffix('.protocol.json')
+            if args.resume_evaluation:
+                resumed_predictions(args,splits[args.split],profile)  # Validate before loading GPU weights.
+            else:manifest.write_text(json.dumps({'signature':signature},ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     if args.mode in {'inspect','train'}:
         encoded={s:[supervised(tokenizer,r['messages'],args.max_length,profile.TOOLS) for r in splits[s]] for s in ('train','dev')}
         report['tokens']={s:{'maximum':max(len(r['input_ids']) for r in rs),
@@ -344,6 +385,7 @@ def main():
     parser.add_argument('--train-limit',type=int,default=0)
     parser.add_argument('--eval-limit',type=int,default=0)
     parser.add_argument('--collect-usage',action='store_true',help='Record exact local token counts without batch padding')
+    parser.add_argument('--resume-evaluation',action='store_true',help='Resume ordered V4 checkpoint batches under an identical saved protocol')
     parser.add_argument('--cuda-allocator',help='Per-process CUDA allocator options; V4 training defaults to early cache reclamation')
     parser.add_argument('--gpu-memory-fraction',type=float,help='Explicit per-process allocator cap; V4 training defaults to 0.9')
     args=parser.parse_args()
@@ -351,7 +393,9 @@ def main():
         parser.error('Local model/adapter directory missing')
     if args.max_length<=0 or args.epochs<=0 or args.batch_size<=0 or args.turns<=0 or not 0<args.new_tokens<args.max_length or (args.max_steps!=-1 and args.max_steps<=0) or args.rank<=0 or (args.alpha is not None and args.alpha<=0) or not 0<args.learning_rate<=1 or args.train_limit<0 or args.eval_limit<0 or (args.gpu_memory_fraction is not None and not 0<args.gpu_memory_fraction<=1):
         parser.error('Invalid token, epoch, step or batch budget')
-    if args.mode!='inspect' and (not args.out or args.out.exists() or args.out.with_suffix('.partial.jsonl').exists()):
+    if args.resume_evaluation and (args.mode!='evaluate' or args.dataset_version!='v4' or not args.out or not args.out.with_suffix('.partial.jsonl').exists() or not args.out.with_suffix('.protocol.json').exists()):
+        parser.error('Resume requires V4 evaluation, a partial checkpoint and its saved protocol')
+    if args.mode!='inspect' and (not args.out or args.out.exists() or (args.out.with_suffix('.partial.jsonl').exists() and not args.resume_evaluation)):
         parser.error('Choose a fresh output path')
     if args.out:
         args.out.parent.mkdir(parents=True,exist_ok=True)
