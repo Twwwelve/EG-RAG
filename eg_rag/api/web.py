@@ -160,6 +160,9 @@ class AgentHandler(BaseHTTPRequestHandler):
             workspace_id = parse_qs(route.query).get("workspace_id", [None])[0]
             if path == "/api/messages":
                 self.send(service.submit(body.get("question", ""), body.get("session_id"), workspace_id=workspace_id))
+            elif path == '/api/sessions/manage':
+                if body.get('confirmed') is not True:raise ValueError('请先确认会话清理操作。')
+                self.send(service.clean_sessions(body.get('action'),body.get('session_id'),workspace_id))
             elif path == '/api/tasks':
                 workspace = service.workspaces.get(workspace_id)
                 self.send(service.tasks.create(workspace['id'], body))

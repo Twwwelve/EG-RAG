@@ -16,6 +16,16 @@ from eg_rag.quality import review_answer
 
 
 class HarnessFlow(unittest.TestCase):
+    def test_old_repair_instructions_are_not_replayed_as_new_policy(self):
+        messages=[{'role':'system','content':'policy'},{'role':'system','content':'runtime'},
+                  {'role':'user','content':'old question'},{'role':'system','content':'old repair'},
+                  {'role':'assistant','content':'old answer'},{'role':'user','content':'new question'},
+                  {'role':'system','content':'current repair'}]
+        projected,_=request_context(messages)
+        self.assertNotIn('old repair',str(projected))
+        self.assertIn('current repair',str(projected))
+        self.assertEqual(messages[3]['content'],'old repair')
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name); (root/'vault').mkdir()

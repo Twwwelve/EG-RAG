@@ -7,6 +7,7 @@ const state = {
   workspaces: [],
   projectDirectory: null,
   sessionId: null,
+  historyRevision:0,
   sessions: [],
   messages: [],
   evidence: [],
@@ -488,13 +489,63 @@ function renderSessions() {
   const sessions = state.sessions.filter((session) => session.title.toLowerCase().includes(filter));
   $('#session-count').textContent = state.sessions.length || '';
   for (const session of sessions) {
+    const row=element('div','session-row');
     const button = element('button', `session-button${state.sessionId === session.session_id ? ' active' : ''}`, session.title);
     button.title = session.title;
     if (state.sessionId === session.session_id) button.setAttribute('aria-current', 'page');
     button.onclick = () => selectSession(session.session_id, session.title);
-    list.append(button);
+    const remove=element('button','session-delete','×');
+    remove.setAttribute('aria-label',`删除会话：${session.title}`);remove.title='删除会话';
+    remove.disabled=!state.sessionManagement||state.jobs.has(jobKey(session.session_id))||state.tasks.some(t=>t.session_id===session.session_id);
+    if(remove.disabled) remove.title=state.sessionManagement?'运行中或任务关联会话受到保护':'重启 Agent 后启用会话删除';
+    remove.onclick=()=>openSessionCleanup('delete',session.session_id,session.title);
+    row.append(button,remove);list.append(row);
   }
   if (!sessions.length) list.append(element('p', 'session-empty', filter ? '没有匹配的会话' : '你的会话会保存在这里'));
+}
+
+function openSessionCleanup(action='cleanup',id=state.sessionId,title='') {
+  if(!state.sessionManagement) {toast('请重启 Agent 后使用会话清理。');return;}
+  state.sessionCleanup={action,id,title,workspaceId:state.workspaceId,busy:false};
+  $('#session-clean-choice').hidden=action==='delete';
+  $('#session-clean-action').value=action==='clear'?'clear':'cleanup';
+  $('#session-clean-action').options[1].disabled=!state.sessionId;
+  $('#session-clean-error').textContent='';
+  describeSessionCleanup();$('#session-clean-dialog').showModal();
+}
+
+function describeSessionCleanup() {
+  const cleanup=state.sessionCleanup;
+  if(cleanup.action!=='delete') cleanup.action=$('#session-clean-action').value;
+  const action=cleanup.action;
+  $('#session-clean-title').textContent=action==='delete'?'删除会话':action==='clear'?'清空当前对话':'清理会话';
+  $('#confirm-session-clean').textContent=action==='delete'?'确认删除':action==='clear'?'确认清空':'确认清理';
+  $('#session-clean-description').textContent=(action==='delete'?`删除“${cleanup.title}”的消息和上下文。`:action==='clear'?'清空当前会话的消息和上下文，保留会话名称。':
+    '删除当前项目所有可清理的普通会话及其上下文，运行中和任务关联会话会跳过。')+'知识库、工程文件、任务与监控报告保留。此操作不可撤销。';
+}
+
+async function confirmSessionCleanup() {
+  const cleanup=state.sessionCleanup;
+  if(!cleanup||cleanup.busy) return;
+  if(state.workspaceId!==cleanup.workspaceId) {$('#session-clean-error').textContent='项目已切换，请重新选择清理范围。';return;}
+  if(cleanup.action==='clear'&&state.sessionId!==cleanup.id) {$('#session-clean-error').textContent='会话已切换，请重新确认。';return;}
+  cleanup.busy=true;$('#confirm-session-clean').disabled=true;$('#cancel-session-clean').disabled=true;
+  try {
+    const data=await api('/api/sessions/manage',{action:cleanup.action,session_id:cleanup.id,confirmed:true},cleanup.workspaceId);
+    for(const id of data.changed) drafts.delete(jobKey(id,cleanup.workspaceId));
+    if(state.workspaceId===cleanup.workspaceId) {
+      state.sessions=data.sessions;
+      if(data.changed.includes(state.sessionId)) {
+        state.historyRevision++;
+        $('#question').value='';state.messages=[];state.pending=false;state.artifact=null;
+        if(cleanup.action==='clear') {renderMessages();showReferences([],null,false);updateComposer();}
+        else newChat();
+      }
+      renderSessions();
+    }
+    $('#session-clean-dialog').close();toast(`已处理 ${data.changed.length} 个会话${data.skipped.length?`，保留 ${data.skipped.length} 个受保护会话`:''}`);
+  } catch(error) {$('#session-clean-error').textContent=error.message;}
+  finally {cleanup.busy=false;$('#confirm-session-clean').disabled=false;$('#cancel-session-clean').disabled=false;}
 }
 
 function updateComposer() {
@@ -524,6 +575,7 @@ function restoreDraft() {
 }
 
 async function selectSession(id, title, keepPreview = false) {
+  const revision=++state.historyRevision;
   const workspaceId = state.workspaceId;
   const scrollArea = $('#conversation-scroll');
   const switching = id !== state.sessionId;
@@ -543,7 +595,7 @@ async function selectSession(id, title, keepPreview = false) {
   showError(''); renderSessions();
   try {
     const history = await api('/api/sessions/' + encodeURIComponent(id));
-    if (state.sessionId !== id || state.workspaceId !== workspaceId) return;
+    if (state.sessionId !== id || state.workspaceId !== workspaceId || revision!==state.historyRevision) return;
     state.messages = history.messages;
     state.pending = history.status === 'pending';
     const nearEnd = scrollArea.scrollHeight - scrollArea.clientHeight - scrollArea.scrollTop < 72;
@@ -555,10 +607,11 @@ async function selectSession(id, title, keepPreview = false) {
       $('.workspace').classList.add('references-hidden');
     }
     updateComposer();
-  } catch (error) { if (state.sessionId === id && state.workspaceId === workspaceId) showError(error.message); }
+  } catch (error) { if (state.sessionId === id && state.workspaceId === workspaceId&&revision===state.historyRevision) showError(error.message); }
 }
 
 function newChat() {
+  state.historyRevision++;
   rememberDraft();
   state.artifact = null;
   state.sessionId = null;
@@ -584,6 +637,7 @@ function applyBootstrap(data) {
   $('.workspace-name').textContent = data.workspace.name;
   document.title = `${data.workspace.name} · EG-RAG`;
   state.sessions = data.sessions;
+  state.sessionManagement=Boolean(data.session_management);
   state.settings = data.settings;
   state.tasks = data.tasks || [];
   if (window.taskUI) window.taskUI.sync();
@@ -801,6 +855,11 @@ $('#question').onkeydown = (event) => {
 };
 $('#new-chat').onclick = newChat;
 $('#session-filter').oninput = renderSessions;
+$('#clean-sessions').onclick=()=>openSessionCleanup();
+$('#session-clean-action').onchange=describeSessionCleanup;
+$('#session-clean-form').onsubmit=event=>{event.preventDefault();confirmSessionCleanup();};
+$('#cancel-session-clean').onclick=()=>$('#session-clean-dialog').close();
+$('#session-clean-dialog').oncancel=event=>{if(state.sessionCleanup?.busy) event.preventDefault();};
 $('#settings-button').onclick = openSettings;
 $('#model-provider').onchange=()=>{
   const kind=state.dialogModelType;

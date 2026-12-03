@@ -54,6 +54,7 @@
           </span>
           <span id="session-count">
           </span>
+          <button id="clean-sessions" class="session-clean-button" aria-label="清理当前项目会话">清理</button>
         </div>
         <div class="session-filter">
           <span class="search-icon" aria-hidden="true">
@@ -353,6 +354,15 @@
     <dialog id="task-detail-dialog" class="tasks-dialog">
       <div class="dialog-heading"><h2>任务进度</h2><button id="close-task-detail" class="icon-button" aria-label="关闭任务进度">×</button></div>
       <div id="task-detail-content"></div>
+    </dialog>
+    <dialog id="session-clean-dialog" aria-labelledby="session-clean-title" aria-describedby="session-clean-description">
+      <form id="session-clean-form" class="settings-form">
+        <h2 id="session-clean-title">清理会话</h2>
+        <label id="session-clean-choice">操作<select id="session-clean-action"><option value="cleanup">清理本项目普通会话</option><option value="clear">清空当前对话</option></select></label>
+        <p id="session-clean-description"></p>
+        <p id="session-clean-error" role="alert"></p>
+        <div class="settings-footer"><button id="cancel-session-clean" type="button" class="secondary-button">取消</button><button id="confirm-session-clean" type="submit" class="danger-button">确认清理</button></div>
+      </form>
     </dialog>
     <div class="toast hidden" id="toast" role="status">
     </div>

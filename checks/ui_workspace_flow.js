@@ -56,6 +56,22 @@ async function exercise() {
     check(settingsPayload().provider==='deepseek','DS protocol restored');
     check(!('supports_tools' in settingsPayload()),'tool control removed');
     button('close-settings').click();
+    openSessionCleanup('delete','first','历史');
+    check(button('session-clean-dialog').open,'delete confirmation visible');
+    check(button('session-clean-description').textContent.includes('不可撤销'),'delete consequence shown');
+    button('cancel-session-clean').click();
+    check(state.sessions.length===1,'cancel keeps history');
+    const originalApi=api;let resolveStale;
+    api=(address,...args)=>address==='/api/sessions/first'?new Promise(resolve=>{resolveStale=resolve;}):originalApi(address,...args);
+    const pendingHistory=selectSession('first');
+    openSessionCleanup('clear','first');await confirmSessionCleanup();
+    check(state.sessionId==='first'&&state.messages.length===0,'clear keeps thread with empty history');
+    resolveStale({messages:[{role:'assistant',content:'stale history'}],status:'completed'});await pendingHistory;
+    check(state.messages.length===0,'stale history must not restore cleared messages');
+    api=originalApi;
+    openSessionCleanup('delete','first','历史');await confirmSessionCleanup();
+    check(state.sessionId===null&&state.sessions.length===0,'delete returns to new chat');
+    check(localStorage.getItem(sessionStorageKey())===null,'deleted selection forgotten');
     document.body.dataset.result='passed';
   } catch (error) { document.body.dataset.result=error.message; }
 }
@@ -63,8 +79,15 @@ async function run() {
   const server = http.createServer((req,res) => {
     const url = new URL(req.url,'http://localhost');
     if (url.pathname.startsWith('/api/')) {
+      if(url.pathname==='/api/sessions/manage') {
+        let body='';req.on('data',chunk=>{body+=chunk;});req.on('end',()=>{
+          const value=JSON.parse(body);
+          res.setHeader('Content-Type','application/json');
+          res.end(JSON.stringify({changed:[value.session_id||'first'],skipped:[],sessions:value.action==='clear'?[{session_id:'first',title:'历史'}]:[],workspace_id:'default'}));
+        });return;
+      }
       const payload = url.pathname === '/api/bootstrap' ? {
-        workspace:{id:'default',name:'演示',directory:''}, workspaces:[],settings:{provider:'deepseek',api_base:'https://api.deepseek.com',model:'demo',active_model_profile:'default',
+        workspace:{id:'default',name:'演示',directory:''}, workspaces:[],session_management:true,settings:{provider:'deepseek',api_base:'https://api.deepseek.com',model:'demo',active_model_profile:'default',
           model_categories:{other:{profile_id:'default',provider:'deepseek',api_base:'https://api.deepseek.com',model:'demo',has_api_key:true},
             local:{profile_id:'local',provider:'local',api_base:'http://127.0.0.1:8767/v1',model:'eg-qwen-lora-v4'}}},tasks:[],active_jobs:[],
         sessions:[{session_id:'first',title:'历史'}],knowledge:{vault:'notes',documents:3,chunks:6}

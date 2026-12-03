@@ -101,6 +101,11 @@ class WebFlow(unittest.TestCase):
                 monitored=json.loads(request('/api/monitor'))
                 self.assertEqual(monitored['model_comparisons'][0]['id'],'model-pair')
                 self.assertEqual(monitored['summary']['runs'],0)
+                run_query(server.service.knowledge('default'),'fixture cleanup',session_id='delete-via-http',chat=lambda m,c:{'content':'fixture reply'})
+                managed=json.loads(request('/api/sessions/manage',{'action':'delete','session_id':'delete-via-http','confirmed':True}))
+                self.assertEqual(managed['changed'],['delete-via-http'])
+                with self.assertRaises(urllib.error.HTTPError):
+                    request('/api/sessions/manage',{'action':'cleanup'})
                 cases = [{'query': 'TMP117', 'relevant': [{'path': 'TMP117.md', 'contains': '0.1'}]}]
                 self.assertEqual(json.loads(request('/api/evaluation/cases', {'cases': cases}))['cases'], cases)
                 self.assertEqual(json.loads(request('/api/evaluation/cases'))['cases'], cases)

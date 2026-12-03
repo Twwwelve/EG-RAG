@@ -443,6 +443,19 @@ input[type=range]:focus-visible {
   background: #ecefe7;
 }
 
+.session-row { display:flex; align-items:center; gap:4px; min-width:0; }
+.session-row .session-button { flex:1; min-width:0; }
+.session-delete { flex:none; width:32px; height:36px; border-radius:6px; color:#8a3939; }
+.session-delete:hover { background:#f8eaea; }
+.session-clean-button { margin-left:auto; padding:6px; border-radius:6px; }
+.session-heading { align-items:center; gap:8px; }
+@media (max-width:760px) { .session-delete {width:44px;height:44px;} .session-clean-button {min-width:44px;min-height:44px;} }
+.session-delete:focus-visible,.session-clean-button:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+.danger-button { background:#a42f2f; color:white; border-radius:8px; padding:10px 18px; }
+.danger-button:disabled { opacity:.5; }
+#session-clean-description { line-height:1.7; }
+#session-clean-error { color:#a42f2f; }
+
 .session-button.active {
   background: #e5e9df;
   color: #283a28;

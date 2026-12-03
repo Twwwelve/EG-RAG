@@ -62,6 +62,7 @@ class Conversations:
         connection.execute("""CREATE TABLE IF NOT EXISTS agent_sessions (
             id TEXT PRIMARY KEY, vault TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
         )""")
+        connection.execute('CREATE TABLE IF NOT EXISTS deleted_sessions (id TEXT PRIMARY KEY,vault TEXT NOT NULL,deleted_at TEXT NOT NULL)')
         columns = {row[1] for row in connection.execute("PRAGMA table_info(agent_sessions)")}
         if "title" not in columns:
             try:
@@ -86,6 +87,8 @@ class Conversations:
                 if row and row[0] != self.vault:
                     raise ValueError("该会话属于另一个 vault，请使用独立会话 ID。")
                 if not row:
+                    if connection.execute('SELECT 1 FROM deleted_sessions WHERE id=?',(session_id,)).fetchone():
+                        raise ValueError('该会话已删除，请新建会话。')
                     if not create:
                         raise ValueError("会话不存在。请先用 ask 或 chat 创建会话。")
                     now = datetime.now(timezone.utc).isoformat()
@@ -113,3 +116,24 @@ class Conversations:
             return [{"session_id": row[0], "created_at": row[1], "updated_at": row[2], "title": row[3] or row[0]} for row in rows]
         finally:
             connection.close()
+
+    def remove(self, session_id, *, clear=False):
+        """Delete checkpoint data under the same writer lease as the chat runner."""
+        validate_session_id(session_id)
+        with session_lock(self.path.parent/(self.path.stem+'_locks'),session_id):
+            connection=self.connect()
+            try:
+                with connection:
+                    row=connection.execute('SELECT vault FROM agent_sessions WHERE id=?',(session_id,)).fetchone()
+                    if not row or row[0]!=self.vault:raise ValueError('当前项目中未找到该会话。')
+                    tables={r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                    for table in ('checkpoints','writes'):
+                        if table in tables:connection.execute(f'DELETE FROM {table} WHERE thread_id=?',(session_id,))
+                    if clear:
+                        connection.execute('UPDATE agent_sessions SET updated_at=? WHERE id=?',
+                                           (datetime.now(timezone.utc).isoformat(),session_id))
+                    else:
+                        connection.execute('INSERT OR REPLACE INTO deleted_sessions VALUES (?,?,?)',
+                                           (session_id,self.vault,datetime.now(timezone.utc).isoformat()))
+                        connection.execute('DELETE FROM agent_sessions WHERE id=? AND vault=?',(session_id,self.vault))
+            finally:connection.close()

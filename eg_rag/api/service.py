@@ -3,6 +3,7 @@
 import copy
 import threading
 import time
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -48,7 +49,7 @@ class AgentService:
             active = [{"job_id": key, "session_id": value["session_id"], "workspace_id": value["workspace_id"]}
                       for key, value in self.jobs.items()
                       if value["workspace_id"] == workspace["id"] and value["status"] in {"queued", "running"}]
-        return {"settings": self.settings.public(), "sessions": Conversations(knowledge).list(),
+        return {"settings": self.settings.public(), "sessions": Conversations(knowledge).list(),'session_management':True,
                 "knowledge": {**stats, "vault": str(knowledge.vault)}, "active_jobs": active,
                 "workspace": workspace, "workspaces": self.workspaces.list(),
                 "tasks": self.tasks.store.summaries(workspace['id'])}
@@ -77,6 +78,10 @@ class AgentService:
             raise ValueError("请输入问题，单次消息最多 50000 个字符。")
         job_id = uuid4().hex
         with self.lock:
+            # A stale tab must not recreate a deleted thread after cleanup.
+            with closing(Conversations(knowledge).connect()) as db:
+                if db.execute('SELECT 1 FROM deleted_sessions WHERE id=?',(session_id,)).fetchone():
+                    raise ValueError('该会话已删除，请新建会话。')
             if any(job["session_id"] == session_id and job["workspace_id"] == workspace["id"]
                    and job["status"] in {"queued", "running"} for job in self.jobs.values()):
                 raise ValueError("当前会话正在处理上一条消息。")
@@ -84,6 +89,29 @@ class AgentService:
                                  "status": "queued", "phase": "等待执行", "events": []}
         self.executor.submit(self._work, job_id, question, resume, knowledge)
         return {"job_id": job_id, "session_id": session_id, "workspace_id": workspace["id"]}
+
+    def clean_sessions(self, action, session_id=None, workspace_id=None):
+        if action not in {'delete','clear','cleanup'}:raise ValueError('未知会话清理操作。')
+        workspace=self.workspaces.get(workspace_id)
+        store=Conversations(self.knowledge(workspace['id']))
+        with self.lock:
+            protected={j['session_id'] for j in self.jobs.values() if j['workspace_id']==workspace['id'] and j['status'] in {'queued','running'}}
+            protected.update(t['session_id'] for t in self.tasks.store.list(workspace['id']))
+            targets=[r['session_id'] for r in store.list()] if action=='cleanup' else [session_id]
+            if action!='cleanup':
+                validate_session_id(session_id)
+                if session_id in protected:raise ValueError('运行中或任务关联会话不能在这里清理。')
+            changed=[];skipped=[]
+            for identifier in targets:
+                if identifier in protected:skipped.append(identifier);continue
+                try:store.remove(identifier,clear=action=='clear')
+                except ValueError:
+                    if action!='cleanup':raise
+                    skipped.append(identifier);continue
+                changed.append(identifier)
+            for key,job in list(self.jobs.items()):
+                if job['workspace_id']==workspace['id'] and job['session_id'] in changed:del self.jobs[key]
+        return {'changed':changed,'skipped':skipped,'sessions':store.list(),'workspace_id':workspace['id']}
 
     def _work(self, job_id, question, resume, knowledge):
         with self.lock:
