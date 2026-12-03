@@ -1,5 +1,6 @@
 """Cross-session condition checks with temporary SQLite and scripted models."""
 
+from contextlib import closing
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -59,7 +60,7 @@ class DesignConditionsFlow(TestCase):
         self.run_turn(self.knowledge('other'), 'new', 'Python 列表怎么排序？', receives_no_conditions)
         self.run_turn(reloaded, 'python', 'Python 列表怎么排序？', receives_no_conditions)
 
-    def test_hypothetical_scope_ambiguity_and_forgetting(self):
+    def test_hypothetical_scope_ambiguity_and_no_chat_memory_commands(self):
         kb = self.knowledge()
         self.run_turn(kb, 'a', '设计「电源板」，输出 3.3 V，最大负载 500 mA。')
         self.run_turn(kb, 'a', '先假设最大负载为 700 mA，算一下。')
@@ -67,32 +68,37 @@ class DesignConditionsFlow(TestCase):
         self.run_turn(kb, 'b', '设计「放大器」，带宽 10 kHz。')
         self.run_turn(kb, 'c', '把负载改成 900 mA。')
         self.assertEqual({item['value'] for item in Conditions(kb).entries('a')}, {3.3, 500, 10000})
+        # Chat accepts ordinary design requirements rather than acting as a memory editor.
         self.run_turn(kb, 'a', '忘记最大负载。')
-
-        def verify(messages, _):
-            self.assertNotIn('500 mA', str(messages))
-            self.assertNotIn('700 mA', str(messages))
-            self.assertIn('output_v', messages[1]['content'])
-            return {'content': '已忘记负载。'}
-
-        self.run_turn(kb, 'a', '设计「电源板」，重新核算。', verify)
-        self.assertIn('500 mA', str(conversation_history(kb, 'a')['messages']))
+        self.assertEqual({item['value'] for item in Conditions(kb).entries('a')}, {3.3, 500, 10000})
         self.assertEqual(explicit_conditions('最大负载 3–5 A。')[0], [])
         self.assertEqual(explicit_conditions('供电不超过 5 V。')[0], [])
 
-    def test_edit_versions_and_cleanup(self):
+    def test_upgraded_database_still_honors_previously_forgotten_conditions(self):
+        kb = self.knowledge()
+        self.run_turn(kb, 'a', '设计「电源板」，输出 3.3 V，最大负载 500 mA。')
+        with closing(Conversations(kb).connect()) as db, db:
+            db.execute("""UPDATE design_conditions SET forgotten=1,data='{}',updated_at='9999-01-01'
+                WHERE field='load_ma'""")
+
+        def verify(messages, _):
+            self.assertNotIn('500 mA', str(messages))
+            self.assertIn('output_v', messages[1]['content'])
+            return {'content': '收到。'}
+
+        self.run_turn(kb, 'a', '设计「电源板」，重新核算。', verify)
+        self.assertIn('500 mA', str(conversation_history(kb, 'a')['messages']))
+
+    def test_ordinary_revision_and_cleanup(self):
         kb = self.knowledge()
         self.run_turn(kb, 'a', '总线电容 100 pF。')
         store = Conditions(kb)
-        with self.assertRaisesRegex(ValueError, '已更新'):
-            store.edit('a', '当前设计', 'bus_capacitance_pf', '90 pF', 0)
         Conversations(kb).remove('a')
         self.assertEqual(store.entries('b')[0]['value'], 100)
         self.run_turn(kb, 'b', '总线电容 80 pF。')
-        Conversations(kb).remove('b', clear=True, forget_conditions=True)
-        forgotten = store.entries('b')[0]
-        self.assertTrue(forgotten['forgotten'])
-        self.assertNotIn('value', forgotten)
+        Conversations(kb).remove('b', clear=True)
+        self.assertEqual(store.entries('b')[0]['value'], 80)
+        self.assertEqual(store.entries('b')[0]['version'], 2)
 
         standalone = self.knowledge('default')
         self.run_turn(standalone, 'a', '最大负载 600 mA。')

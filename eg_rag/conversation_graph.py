@@ -117,12 +117,12 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if engineering and memory.get('ambiguous'):
             context += '\n本轮设计对象不明确，请先确认设计名称再沿用已有条件。'
         if memory.get('assumptions'):
-            context += '\n本轮讨论值（假设或备选，未写入记忆）：' + json.dumps(memory['assumptions'], ensure_ascii=False)
+            context += '\n本轮讨论值（假设或备选）：' + json.dumps(memory['assumptions'], ensure_ascii=False)
         if engineering and memory.get('active') and not memory.get('ambiguous'):
             conditions = [{'条件': FIELDS[item['field']][0], '字段': item['field'], '值': item['value'],
-                           '单位': item['unit'], '版本': item['version']} for item in memory['active']]
-            context += ('\n当前设计条件（JSON 数据，按当前版本使用，旧对话和旧产物的值可能过期）。'
-                        '本轮假设仅用于当前讨论，不作为已确认条件。\n' +
+                           '单位': item['unit']} for item in memory['active']]
+            context += ('\n当前设计条件（JSON 数据）：直接把这些条件用于本轮任务，旧对话或旧产物的值可能过期。'
+                        '本轮假设仅用于当前讨论。回复聚焦用户的问题和结果，无需说明后台记忆的记录过程。\n' +
                         json.dumps({'design': memory['design'], 'conditions': conditions}, ensure_ascii=False))
         messages = [{"role": "system", "content": selected_prompt}, {"role": "system", "content": context}, *state["messages"][1:]]
         if state.get('candidates'):
@@ -216,7 +216,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                         if current != condition_versions:
                             raise ConditionMismatch('设计条件在本轮执行期间已更新，请新发消息后生成。')
                     if set(arguments) & set(memory.get('forgotten_fields', [])):
-                        raise ConditionMismatch('工具参数包含已忘记的设计条件，请使用本轮明确提供的条件。')
+                        raise ConditionMismatch('工具参数包含已失效的设计条件，请使用本轮明确提供的条件。')
                     from .tools import DESIGN_TOOLS
                     supported = next(tool['function']['parameters']['properties'] for tool in DESIGN_TOOLS
                                      if tool['function']['name'] == name)

@@ -69,11 +69,7 @@ def explicit_conditions(question):
         clause = re.sub(r'^(?:先)?(?:假设|暂按|假定)\s*', '', clause)
         if re.search(r'(?:不存在|不要|不能|不是|不等于|不超过|至少|区间|范围|~|～)', clause):
             continue
-        forgetting = re.match(r'^(?:请)?(?:忘记|移除)\s*(?:这块板的)?', clause)
-        if forgetting:
-            clause = clause[forgetting.end():].removesuffix('要求').strip()
-        else:
-            clause = OPERATIVE.sub('', clause)
+        clause = OPERATIVE.sub('', clause)
         for field, (_, aliases, _, _) in FIELDS.items():
             match = re.fullmatch(
                 rf'(?:{aliases})\s*(?:从\s*[^，,;；]+?\s*(?=改成|改为))?'
@@ -81,14 +77,11 @@ def explicit_conditions(question):
             if not match:
                 continue
             raw = match[1].strip()
-            if forgetting and not raw:
-                entry = {'field': field, 'forgotten': True}
-            else:
-                try:
-                    value, unit = normalize(field, raw)
-                except ValueError:
-                    continue
-                entry = {'field': field, 'raw': raw, 'value': value, 'unit': unit}
+            try:
+                value, unit = normalize(field, raw)
+            except ValueError:
+                continue
+            entry = {'field': field, 'raw': raw, 'value': value, 'unit': unit}
             if field in matches and matches[field] != entry:
                 ambiguous.add(field)
             matches[field] = entry
@@ -126,43 +119,21 @@ class Conditions:
 
     def _write(self, db, owner, design, entry, session_id):
         field = entry['field']
-        forgotten = bool(entry.get('forgotten'))
-        data = {} if forgotten else {key: entry[key] for key in ('value', 'unit', 'raw')}
-        db.execute("""INSERT INTO design_conditions VALUES (?,?,?,?,?,?,1,?,?)
+        data = {key: entry[key] for key in ('value', 'unit', 'raw')}
+        # Older databases can contain forgotten rows. A new explicit condition can reactivate one.
+        db.execute("""INSERT INTO design_conditions VALUES (?,?,?,?,?,?,1,0,?)
             ON CONFLICT(workspace,owner,design,field) DO UPDATE SET data=excluded.data,
             source_session=excluded.source_session, version=design_conditions.version+1,
             forgotten=excluded.forgotten, updated_at=excluded.updated_at
             WHERE design_conditions.data<>excluded.data OR design_conditions.forgotten<>excluded.forgotten""",
             (self.workspace, owner, design, field, json.dumps(data, ensure_ascii=False), session_id,
-             forgotten, datetime.now(timezone.utc).isoformat()))
+             datetime.now(timezone.utc).isoformat()))
 
     def entries(self, session_id):
         if not self.shared and not session_id:
             return []
         with closing(self.sessions.connect()) as db:
             return self._read(db, self._owner(session_id))
-
-    def edit(self, session_id, design, field, raw, version, *, forget=False):
-        owner = self._owner(session_id)
-        if not isinstance(design, str) or not 1 <= len(design.strip()) <= 60 or not re.fullmatch(r'[^\x00-\x1f\x7f]+', design):
-            raise ValueError('设计名称需要 1 到 60 个可显示字符。')
-        if not isinstance(field, str) or field not in FIELDS or type(version) is not int or version < 0:
-            raise ValueError('设计条件或版本无效。')
-        design = design.strip()
-        entry = {'field': field, 'forgotten': forget}
-        if not forget:
-            value, unit = normalize(field, raw)
-            entry.update(raw=raw.strip(), value=value, unit=unit)
-        with closing(self.sessions.connect()) as db, db:
-            db.execute('BEGIN IMMEDIATE')
-            if owner and not db.execute('SELECT 1 FROM agent_sessions WHERE id=? AND vault=?',
-                                        (owner, self.sessions.vault)).fetchone():
-                raise ValueError('请先在当前会话发送一条消息。')
-            current = next((r for r in self._read(db, owner) if r['design'] == design and r['field'] == field), None)
-            if (current['version'] if current else 0) != version:
-                raise ValueError('条件已更新，请刷新后重试。')
-            self._write(db, owner, design, entry, None)
-            return self._read(db, owner)
 
     def prepare(self, question, session_id, turn_id, previous_design=None):
         updates, conditional = explicit_conditions(question)
@@ -192,7 +163,7 @@ class Conditions:
                     rows = self._read(db, owner)
             return {'design': design, 'ambiguous': ambiguous, 'conditional': conditional,
                     'explicit': bool(updates or named or FOLLOW_UP.search(question)),
-                    'assumptions': [entry for entry in updates if 'value' in entry] if conditional else [],
+                    'assumptions': updates if conditional else [],
                     'active': [r for r in rows if r['design'] == design and not r['forgotten']],
                     'forgotten_after': max((r['updated_at'] for r in rows if r['forgotten']), default=None),
                     'forgotten_fields': [r['field'] for r in rows if r['design'] == design and r['forgotten']]}

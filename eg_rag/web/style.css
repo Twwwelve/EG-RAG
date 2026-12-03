@@ -455,15 +455,6 @@ input[type=range]:focus-visible {
 .danger-button:disabled { opacity:.5; }
 #session-clean-description { line-height:1.7; }
 #session-clean-error { color:#a42f2f; }
-.memory-list { display:grid; gap:8px; margin:12px 0; }
-.memory-row { display:flex; align-items:center; gap:8px; padding:10px 0; border-bottom:1px solid var(--line, #dce2d8); }
-.memory-row > div { flex:1; min-width:0; overflow-wrap:anywhere; }
-.memory-row small { display:block; margin-top:4px; }
-.memory-row button { white-space:nowrap; }
-#memory-form[hidden], #cleanup-memory-option[hidden] { display:none; }
-#cleanup-memory-option { display:flex; align-items:center; gap:8px; }
-#cleanup-memory { width:auto; }
-@media (max-width:760px) { .memory-row button { min-height:44px; } }
 
 .session-button.active {
   background: #e5e9df;

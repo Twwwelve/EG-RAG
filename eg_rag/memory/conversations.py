@@ -125,7 +125,7 @@ class Conversations:
         finally:
             connection.close()
 
-    def remove(self, session_id, *, clear=False, forget_conditions=False):
+    def remove(self, session_id, *, clear=False):
         """Delete checkpoint data under the same writer lease as the chat runner."""
         validate_session_id(session_id)
         with session_lock(self.path.parent/(self.path.stem+'_locks'),session_id):
@@ -137,10 +137,6 @@ class Conversations:
                     workspace = self.workspace
                     connection.execute('DELETE FROM design_conditions WHERE workspace=? AND owner=?', (workspace, session_id))
                     connection.execute('DELETE FROM condition_turns WHERE workspace=? AND session_id=?', (workspace, session_id))
-                    if forget_conditions:
-                        connection.execute("""UPDATE design_conditions SET data='{}',forgotten=1,version=version+1,updated_at=?
-                            WHERE workspace=? AND owner='' AND source_session=? AND forgotten=0""",
-                            (datetime.now(timezone.utc).isoformat(), workspace, session_id))
                     tables={r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                     for table in ('checkpoints','writes'):
                         if table in tables:connection.execute(f'DELETE FROM {table} WHERE thread_id=?',(session_id,))

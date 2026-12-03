@@ -48,7 +48,6 @@
         </button>
         <button class="nav-button" id="monitor-button"><span aria-hidden="true">◷</span>测试中台</button>
         <button class="nav-button" id="tasks-button"><span aria-hidden="true">◎</span>任务模式</button>
-        <button class="nav-button hidden" id="memory-button"><span class="book-icon" aria-hidden="true"></span>项目记忆</button>
         <div class="session-heading">
           <span>
             历史会话
@@ -361,21 +360,9 @@
         <h2 id="session-clean-title">清理会话</h2>
         <label id="session-clean-choice">操作<select id="session-clean-action"><option value="cleanup">清理本项目普通会话</option><option value="clear">清空当前对话</option></select></label>
         <p id="session-clean-description"></p>
-        <label id="cleanup-memory-option" class="memory-cleanup"><input id="cleanup-memory" type="checkbox">同时忘记这些会话写入的项目条件</label>
         <p id="session-clean-error" role="alert"></p>
         <div class="settings-footer"><button id="cancel-session-clean" type="button" class="secondary-button">取消</button><button id="confirm-session-clean" type="submit" class="danger-button">确认清理</button></div>
       </form>
-    </dialog>
-    <dialog id="memory-dialog" class="tasks-dialog" aria-labelledby="memory-title">
-      <div class="dialog-heading"><h2 id="memory-title">项目记忆</h2><button id="close-memory" class="icon-button" aria-label="关闭记忆">×</button></div>
-      <div id="memory-list" class="memory-list"></div>
-      <form id="memory-form" class="settings-form">
-        <label>设计名称<input id="memory-design" maxlength="60" required></label>
-        <label>条件<select id="memory-field" required></select></label>
-        <label>值<input id="memory-value" maxlength="100" placeholder="例如 3.3 V 或 500 mA" required></label>
-        <div class="settings-footer"><button id="memory-save" type="submit" class="primary-button">保存条件</button></div>
-      </form>
-      <p id="memory-status" role="status"></p>
     </dialog>
     <div class="toast hidden" id="toast" role="status">
     </div>

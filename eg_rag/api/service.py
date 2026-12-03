@@ -12,7 +12,6 @@ from ..configuration import Configuration
 from ..integrations.llm import api_chat
 from ..knowledge import Knowledge
 from ..memory.conversations import Conversations, validate_session_id
-from ..memory.conditions import Conditions, FIELDS
 from ..workspaces import Workspaces
 from ..observability import Monitor
 from ..quality import OnlineReviewer
@@ -51,7 +50,6 @@ class AgentService:
                       for key, value in self.jobs.items()
                       if value["workspace_id"] == workspace["id"] and value["status"] in {"queued", "running"}]
         return {"settings": self.settings.public(), "sessions": Conversations(knowledge).list(),'session_management':True,
-                'design_conditions': True,
                 "knowledge": {**stats, "vault": str(knowledge.vault)}, "active_jobs": active,
                 "workspace": workspace, "workspaces": self.workspaces.list(),
                 "tasks": self.tasks.store.summaries(workspace['id'])}
@@ -92,20 +90,7 @@ class AgentService:
         self.executor.submit(self._work, job_id, question, resume, knowledge)
         return {"job_id": job_id, "session_id": session_id, "workspace_id": workspace["id"]}
 
-    def conditions(self, workspace_id, session_id=None, change=None):
-        store = Conditions(self.knowledge(workspace_id))
-        if change is None:
-            entries = store.entries(session_id)
-        else:
-            action = change.get('action')
-            if action not in ('save', 'forget'):
-                raise ValueError('未知设计条件操作。')
-            entries = store.edit(session_id, change.get('design'), change.get('field'),
-                                 change.get('value'), change.get('version'), forget=action == 'forget')
-        return {'entries': entries, 'fields': {key: details[0] for key, details in FIELDS.items()},
-                'shared': store.shared}
-
-    def clean_sessions(self, action, session_id=None, workspace_id=None, *, forget_conditions=False):
+    def clean_sessions(self, action, session_id=None, workspace_id=None):
         if action not in {'delete','clear','cleanup'}:raise ValueError('未知会话清理操作。')
         workspace=self.workspaces.get(workspace_id)
         store=Conversations(self.knowledge(workspace['id']))
@@ -119,7 +104,7 @@ class AgentService:
             changed=[];skipped=[]
             for identifier in targets:
                 if identifier in protected:skipped.append(identifier);continue
-                try:store.remove(identifier,clear=action=='clear',forget_conditions=forget_conditions)
+                try:store.remove(identifier,clear=action=='clear')
                 except ValueError:
                     if action!='cleanup':raise
                     skipped.append(identifier);continue
