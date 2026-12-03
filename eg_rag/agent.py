@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from .conversation_graph import build_graph
 from .integrations.llm import api_chat
+from .memory.conditions import Conditions, mark_outdated
 from .memory.conversations import Conversations
 from .memory.runs import RunLog
 from .tools import TOOLS  # Preserve the existing public import path.
@@ -96,7 +97,8 @@ def _run_session(knowledge, question, session_id, chat, resume, record=None):
                 raise ValueError("该会话没有待恢复步骤，可以继续发送新问题。")
             if not resume and snapshot.next:
                 raise ValueError("该会话有未完成步骤，请先用 resume --session 恢复，或使用新会话。")
-            state = graph.invoke(None if resume else {"question": question,'session_id':session_id}, settings, durability="sync")
+            state = graph.invoke(None if resume else {"question": question, 'session_id': session_id,
+                                                      'turn_id': uuid4().hex}, settings, durability="sync")
             result = {"answer": state["answer"], "evidence": list(state["evidence"].values()), "usage": state.get("usage", []),'designs':state.get('designs',[])}
     except (Exception, KeyboardInterrupt) as exc:
         log.finish("interrupted" if isinstance(exc, KeyboardInterrupt) or getattr(exc, 'agent_control', False) else "failed",
@@ -115,6 +117,7 @@ def conversation_history(knowledge, session_id):
         graph = build_graph(knowledge, api_chat, SYSTEM, checkpointer=saver)
         snapshot = graph.get_state({"configurable": {"thread_id": session_id}})
         turns = {turn["message_index"]: turn for turn in snapshot.values.get("turns", [])}
+        conditions = Conditions(knowledge).entries(session_id)
         raw = snapshot.values.get("messages", [])
         messages = []
         for index, item in enumerate(raw):
@@ -124,13 +127,13 @@ def conversation_history(knowledge, session_id):
             if item["role"] == "assistant":
                 entry["evidence"] = turns.get(index, {}).get("evidence", [])
                 entry["usage"] = turns.get(index, {}).get("usage", [])
-                entry['designs'] = turns.get(index,{}).get('designs',[])
+                entry['designs'] = [mark_outdated(design, conditions) for design in turns.get(index, {}).get('designs', [])]
                 entry['circuit_reviews'] = turns.get(index,{}).get('circuit_reviews',[])
                 if not turns and index == len(raw) - 1:
                     entry["evidence"] = list(snapshot.values.get("evidence", {}).values())
             messages.append(entry)
         if snapshot.next and snapshot.values.get('designs'):
             messages.append({'role':'assistant','content':'工具已执行，文字答复尚未完成。可先查看原理图与检查结果。',
-                             'designs':snapshot.values['designs'],'evidence':[]})
+                             'designs':[mark_outdated(design, conditions) for design in snapshot.values['designs']],'evidence':[]})
         return {"session_id": session_id, "status": "pending" if snapshot.next else "completed",
                 "next_steps": list(snapshot.next), "messages": messages}

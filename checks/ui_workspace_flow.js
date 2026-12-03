@@ -56,6 +56,14 @@ async function exercise() {
     check(settingsPayload().provider==='deepseek','DS protocol restored');
     check(!('supports_tools' in settingsPayload()),'tool control removed');
     button('close-settings').click();
+    await openMemory();
+    check(button('memory-dialog').open && button('memory-title').textContent==='会话记忆','memory opens in current scope');
+    check(button('memory-list').textContent.includes('3.3 V'),'existing condition visible');
+    await updateMemory('save','当前设计','supply_v','5 V',1);
+    check(button('memory-list').textContent.includes('5 V'),'condition updated');
+    await updateMemory('forget','当前设计','supply_v',null,2);
+    check(!button('memory-list').textContent.includes('5 V'),'forgotten condition removed');
+    button('close-memory').click();
     openSessionCleanup('delete','first','历史');
     check(button('session-clean-dialog').open,'delete confirmation visible');
     check(button('session-clean-description').textContent.includes('不可撤销'),'delete consequence shown');
@@ -79,6 +87,20 @@ async function run() {
   const server = http.createServer((req,res) => {
     const url = new URL(req.url,'http://localhost');
     if (url.pathname.startsWith('/api/')) {
+      if (url.pathname==='/api/design-conditions') {
+        let body='';
+        req.on('data',chunk=>{body+=chunk;});
+        req.on('end',()=>{
+          const change=body?JSON.parse(body):null;
+          assert.equal(url.searchParams.get('workspace_id'),'default');
+          assert.equal(change?change.session_id:url.searchParams.get('session_id'),'first');
+          const entries=change?.action==='forget'?[]:[{design:'当前设计',field:'supply_v',
+            raw:change?.value||'3.3 V',version:change?change.version+1:1}];
+          res.setHeader('Content-Type','application/json');
+          res.end(JSON.stringify({entries,shared:false,fields:{supply_v:'供电电压'}}));
+        });
+        return;
+      }
       if(url.pathname==='/api/sessions/manage') {
         let body='';req.on('data',chunk=>{body+=chunk;});req.on('end',()=>{
           const value=JSON.parse(body);
@@ -87,7 +109,7 @@ async function run() {
         });return;
       }
       const payload = url.pathname === '/api/bootstrap' ? {
-        workspace:{id:'default',name:'演示',directory:''}, workspaces:[],session_management:true,settings:{provider:'deepseek',api_base:'https://api.deepseek.com',model:'demo',active_model_profile:'default',
+        workspace:{id:'default',name:'演示',directory:''}, workspaces:[],session_management:true,design_conditions:true,settings:{provider:'deepseek',api_base:'https://api.deepseek.com',model:'demo',active_model_profile:'default',
           model_categories:{other:{profile_id:'default',provider:'deepseek',api_base:'https://api.deepseek.com',model:'demo',has_api_key:true},
             local:{profile_id:'local',provider:'local',api_base:'http://127.0.0.1:8767/v1',model:'eg-qwen-lora-v4'}}},tasks:[],active_jobs:[],
         sessions:[{session_id:'first',title:'历史'}],knowledge:{vault:'notes',documents:3,chunks:6}

@@ -13,7 +13,8 @@ def effective_model(config):
     selected=config.get('active_model_profile')
     if selected and selected in profiles:
         result=dict(config)
-        for key in ('api_base','model','api_key','provider','api_base_env','api_key_env','model_env','reasoning_effort','supports_tools'):
+        for key in ('api_base','model','api_key','provider','api_base_env','api_key_env','model_env','reasoning_effort','supports_tools',
+                    'context_window_tokens','context_output_tokens'):
             result.pop(key,None)
         result.update(profiles[selected])
         for key,suffix,legacy in [('api_base_env','BASE','EG_RAG_API_BASE'),('api_key_env','KEY','EG_RAG_API_KEY'),('model_env','MODEL','EG_RAG_MODEL')]:
@@ -69,7 +70,8 @@ class Configuration:
             raise ValueError("设置字段必须为字符串。")
         with self.lock:
             raw=self.read()
-            fields=('api_base','model','api_key','provider','api_base_env','api_key_env','model_env','reasoning_effort','supports_tools')
+            fields=('api_base','model','api_key','provider','api_base_env','api_key_env','model_env','reasoning_effort','supports_tools',
+                    'context_window_tokens','context_output_tokens')
             profiles=raw.get('model_profiles') or {'default':{k:raw[k] for k in fields if k in raw}}
             profiles['default']=profiles.get('default',{})
             profiles['default'].setdefault('name','原有模型')

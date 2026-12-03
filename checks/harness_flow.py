@@ -56,6 +56,26 @@ class HarnessFlow(unittest.TestCase):
         messages = [{'role':'assistant','content':'answer','reasoning_content':'required'}]
         self.assertEqual(request_context(messages)[0], messages)
 
+    def test_configured_api_budget_removes_history_with_conditions_intact(self):
+        protected = {'role':'system','content':'Current design: 12 V input'}
+        active = [{'role':'user','content':'Recompute'},
+                  {'role':'assistant','tool_calls':[{'id':'current'}]},
+                  {'role':'tool','tool_call_id':'current','content':'{}'}]
+        messages = [{'role':'system','content':'policy'}, protected,
+                    {'role':'user','content':'old ' + 'x' * 5000}, {'role':'assistant','content':'old reply'}, *active]
+        config = {'api_base':'http://127.0.0.1:8','api_key':'fixture','model':'fixture','provider':'openai_compatible',
+                  '_budget_context':True,'context_window_tokens':1500,'context_output_tokens':512}
+        data = {'choices':[{'message':{'role':'assistant','content':'done'}}]}
+        with patch('eg_rag.integrations.llm.urllib.request.urlopen', return_value=io.BytesIO(json.dumps(data).encode())) as opened:
+            api_chat(messages, config, allow_tools=False)
+            payload = json.loads(opened.call_args.args[0].data)
+            self.assertEqual(payload['messages'], [messages[0], protected, *active])
+            self.assertEqual(payload['max_tokens'], 512)
+        with patch('eg_rag.integrations.llm.urllib.request.urlopen') as opened:
+            with self.assertRaisesRegex(ValueError, '上下文预算'):
+                api_chat([protected, {'role':'user','content':'x' * 5000}], config, allow_tools=False)
+            opened.assert_not_called()
+
     def test_general_identity_does_not_inherit_engineering_topic(self):
         self.assertFalse(needs_engineering_context({'question':'你是什么模型，介绍一下功能',
             'turns':[{'question':'生成 TMP117 PCB'}]}))

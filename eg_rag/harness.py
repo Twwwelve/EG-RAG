@@ -75,7 +75,7 @@ def tool_failed(result):
            isinstance(result.get('checks'), dict) and result['checks'].get('passed') is False)
 
 
-def request_context(messages, turns=()):
+def request_context(messages, turns=(), *, forgotten_after=None):
     """Prune replayed tool payloads without mutating durable conversation history.
 
     Current-turn tool pairs and thinking metadata remain intact. Older complete
@@ -84,6 +84,18 @@ def request_context(messages, turns=()):
     before = len(json.dumps(messages, ensure_ascii=False))
     output = copy.deepcopy(messages)
     current = max((i for i, m in enumerate(output) if m['role'] == 'user'), default=len(output))
+    if forgotten_after and current > 2:
+        latest_affected = max((turn['message_index'] + 1 for turn in turns
+                               if turn.get('completed_at', '') <= forgotten_after), default=2)
+        if not turns:
+            latest_affected = current
+        start = min(current, max(2, latest_affected))
+        # The graph's extra runtime system message is absent from stored message indexes.
+        if start > 2:
+            start = min(current, start + 1)
+        output = output[:2] + output[start:]
+        turns = [turn for turn in turns if turn.get('completed_at', '') > forgotten_after]
+        current = max((i for i, m in enumerate(output) if m['role'] == 'user'), default=len(output))
     # Repair instructions belong to their original turn, not later questions.
     if current>2:
         output=output[:2]+[m for m in output[2:current] if m.get('role')!='system']+output[current:]

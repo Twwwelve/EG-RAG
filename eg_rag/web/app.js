@@ -379,7 +379,9 @@ function designCard(design) {
   const card = element('section', 'design-card');
   const top = element('div', 'design-card-heading');
   const isBoard = design.kind === 'tmp117_pcb';
-  top.append(element('strong', '', design.title), element('span', `design-status ${design.status === 'verified' ? 'verified' : 'failed'}`, design.status === 'verified' ? (isBoard ? 'PCB 通过' : '核验通过') : '未通过'));
+  const review = design.conditions_need_review;
+  const badge = review ? '条件已变更 · 待复核' : design.status === 'verified' ? (isBoard ? 'PCB 通过' : '核验通过') : '未通过';
+  top.append(element('strong', '', design.title), element('span', `design-status ${!review && design.status === 'verified' ? 'verified' : 'failed'}`, badge));
   card.append(top);
   const checks = design.checks || {};
   const metrics = element('div', 'design-checks');
@@ -511,6 +513,8 @@ function openSessionCleanup(action='cleanup',id=state.sessionId,title='') {
   $('#session-clean-action').value=action==='clear'?'clear':'cleanup';
   $('#session-clean-action').options[1].disabled=!state.sessionId;
   $('#session-clean-error').textContent='';
+  $('#cleanup-memory-option').hidden=!state.designConditions||!state.projectDirectory;
+  $('#cleanup-memory').checked=false;
   describeSessionCleanup();$('#session-clean-dialog').showModal();
 }
 
@@ -521,7 +525,8 @@ function describeSessionCleanup() {
   $('#session-clean-title').textContent=action==='delete'?'删除会话':action==='clear'?'清空当前对话':'清理会话';
   $('#confirm-session-clean').textContent=action==='delete'?'确认删除':action==='clear'?'确认清空':'确认清理';
   $('#session-clean-description').textContent=(action==='delete'?`删除“${cleanup.title}”的消息和上下文。`:action==='clear'?'清空当前会话的消息和上下文，保留会话名称。':
-    '删除当前项目所有可清理的普通会话及其上下文，运行中和任务关联会话会跳过。')+'知识库、工程文件、任务与监控报告保留。此操作不可撤销。';
+    '删除当前项目所有可清理的普通会话及其上下文，运行中和任务关联会话会跳过。')+
+    (state.designConditions && !state.projectDirectory ? '会话记忆也将清空。' : '')+'知识库、工程文件、任务与监控报告保留。此操作不可撤销。';
 }
 
 async function confirmSessionCleanup() {
@@ -531,7 +536,8 @@ async function confirmSessionCleanup() {
   if(cleanup.action==='clear'&&state.sessionId!==cleanup.id) {$('#session-clean-error').textContent='会话已切换，请重新确认。';return;}
   cleanup.busy=true;$('#confirm-session-clean').disabled=true;$('#cancel-session-clean').disabled=true;
   try {
-    const data=await api('/api/sessions/manage',{action:cleanup.action,session_id:cleanup.id,confirmed:true},cleanup.workspaceId);
+    const data=await api('/api/sessions/manage',{action:cleanup.action,session_id:cleanup.id,confirmed:true,
+      forget_conditions:!$('#cleanup-memory-option').hidden&&$('#cleanup-memory').checked},cleanup.workspaceId);
     for(const id of data.changed) drafts.delete(jobKey(id,cleanup.workspaceId));
     if(state.workspaceId===cleanup.workspaceId) {
       state.sessions=data.sessions;
@@ -548,6 +554,94 @@ async function confirmSessionCleanup() {
   finally {cleanup.busy=false;$('#confirm-session-clean').disabled=false;$('#cancel-session-clean').disabled=false;}
 }
 
+function renderMemory(data) {
+  state.memory.entries=data.entries;
+  const list=$('#memory-list');
+  list.replaceChildren();
+  const entries=data.entries.filter(entry=>!entry.forgotten);
+  if (!entries.length) list.append(element('p','session-empty','还没有已记录的设计条件。'));
+  for (const item of entries) {
+    const row=element('div','memory-row');
+    const detail=element('div');
+    detail.append(element('strong','',`${data.fields[item.field]} · ${item.raw}`),
+      element('small','',`${item.design} · ${item.source_session?'来自会话':'手动维护'} · 版本 ${item.version}`));
+    const edit=element('button','secondary-button','更正');
+    edit.type='button';
+    edit.onclick=()=>{
+      $('#memory-design').value=item.design;
+      $('#memory-field').value=item.field;
+      $('#memory-value').value=item.raw;
+      $('#memory-value').focus();
+    };
+    const forget=element('button','secondary-button','忘记');
+    forget.type='button';
+    forget.setAttribute('aria-label',`忘记 ${item.design}的${data.fields[item.field]}`);
+    forget.onclick=()=>updateMemory('forget',item.design,item.field,null,item.version);
+    row.append(detail,edit,forget);
+    list.append(row);
+  }
+  if (!$('#memory-field').options.length) {
+    for (const [field,label] of Object.entries(data.fields)) $('#memory-field').add(new Option(label,field));
+  }
+  $('#memory-form').hidden=!data.shared&&!state.memory.sessionId;
+}
+
+async function openMemory() {
+  const scope={workspaceId:state.workspaceId,sessionId:state.sessionId,entries:[],busy:false};
+  state.memory=scope;
+  $('#memory-title').textContent=state.projectDirectory?'项目记忆':'会话记忆';
+  $('#memory-list').replaceChildren();
+  $('#memory-form').hidden=true;
+  $('#memory-field').replaceChildren();
+  $('#memory-value').value='';
+  $('#memory-status').textContent='正在读取…';
+  $('#memory-dialog').showModal();
+  try {
+    const path=scope.sessionId?`/api/design-conditions?session_id=${encodeURIComponent(scope.sessionId)}`:'/api/design-conditions';
+    const data=await api(path,undefined,scope.workspaceId);
+    if (state.memory!==scope||!$('#memory-dialog').open) return;
+    renderMemory(data);
+    $('#memory-design').value=data.entries.find(entry=>!entry.forgotten)?.design||'当前设计';
+    $('#memory-status').textContent=data.shared||scope.sessionId?'':'发送消息后可记录本会话条件。';
+  } catch(error) {
+    if (state.memory===scope) $('#memory-status').textContent=error.message;
+  }
+}
+
+async function updateMemory(action, design, field, value, version) {
+  const scope=state.memory;
+  if (!scope||scope.busy) return;
+  if (scope.workspaceId!==state.workspaceId||(!state.projectDirectory&&scope.sessionId!==state.sessionId)) {
+    $('#memory-status').textContent='会话或项目已切换，请重新打开记忆。';
+    return;
+  }
+  scope.busy=true;
+  $('#memory-save').disabled=true;
+  try {
+    const data=await api('/api/design-conditions',{action,design,field,value,version,session_id:scope.sessionId},scope.workspaceId);
+    if (state.memory!==scope||!$('#memory-dialog').open) return;
+    renderMemory(data);
+    $('#memory-value').value='';
+    $('#memory-status').textContent=action==='forget'?'已忘记该条件。':'条件已保存。';
+    const current=Object.fromEntries(data.entries.filter(item=>item.design===design&&!item.forgotten)
+      .map(item=>[item.field,item.version]));
+    for (const message of state.messages) {
+      for (const artifact of message.designs||[]) {
+        const snapshot=artifact.condition_snapshot;
+        if (snapshot?.design===design) {
+          artifact.conditions_need_review=Object.keys(current).length!==Object.keys(snapshot.versions).length||
+            Object.entries(snapshot.versions).some(([field,version])=>current[field]!==version);
+        }
+      }
+    }
+    renderMessages();
+  } catch(error) {
+    $('#memory-status').textContent=error.message;
+  } finally {
+    scope.busy=false;
+    $('#memory-save').disabled=false;
+  }
+}
 function updateComposer() {
   const busy = state.jobs.has(jobKey(state.sessionId));
   const taskLocked = state.tasks.some(task => task.session_id === state.sessionId && !['completed', 'cancelled'].includes(task.status));
@@ -638,6 +732,9 @@ function applyBootstrap(data) {
   document.title = `${data.workspace.name} · EG-RAG`;
   state.sessions = data.sessions;
   state.sessionManagement=Boolean(data.session_management);
+  state.designConditions=Boolean(data.design_conditions);
+  $('#memory-button').classList.toggle('hidden',!state.designConditions);
+  $('#memory-button').lastChild.textContent=data.workspace.directory?'项目记忆':'会话记忆';
   state.settings = data.settings;
   state.tasks = data.tasks || [];
   if (window.taskUI) window.taskUI.sync();
@@ -679,6 +776,7 @@ async function activateWorkspace(data) {
   state.messages = [];
   state.pending = false;
   $('#source-dialog').close();
+  $('#memory-dialog').close();
   $('#knowledge-query').value = '';
   renderMessages();
   showReferences([], null, false);
@@ -856,6 +954,15 @@ $('#question').onkeydown = (event) => {
 $('#new-chat').onclick = newChat;
 $('#session-filter').oninput = renderSessions;
 $('#clean-sessions').onclick=()=>openSessionCleanup();
+$('#memory-button').onclick=openMemory;
+$('#close-memory').onclick=()=>$('#memory-dialog').close();
+$('#memory-form').onsubmit=event=>{
+  event.preventDefault();
+  const design=$('#memory-design').value.trim();
+  const field=$('#memory-field').value;
+  const version=state.memory.entries.find(item=>item.design===design&&item.field===field)?.version||0;
+  updateMemory('save',design,field,$('#memory-value').value,version);
+};
 $('#session-clean-action').onchange=describeSessionCleanup;
 $('#session-clean-form').onsubmit=event=>{event.preventDefault();confirmSessionCleanup();};
 $('#cancel-session-clean').onclick=()=>$('#session-clean-dialog').close();

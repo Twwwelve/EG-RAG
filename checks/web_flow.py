@@ -126,6 +126,13 @@ class WebFlow(unittest.TestCase):
                             time.sleep(0.03)
                         self.assertEqual(job["status"], "completed", job)
                 history = json.loads(request("/api/sessions/web-board"))
+                condition = {'session_id': 'web-board', 'design': '当前设计', 'field': 'supply_v'}
+                saved = json.loads(request('/api/design-conditions', {**condition, 'action': 'save', 'value': '3.3 V', 'version': 0}))
+                self.assertEqual(saved['entries'][0]['value'], 3.3)
+                self.assertEqual(json.loads(request('/api/design-conditions?session_id=web-board'))['entries'],
+                                 saved['entries'])
+                forgotten = json.loads(request('/api/design-conditions', {**condition, 'action': 'forget', 'version': 1}))
+                self.assertTrue(forgotten['entries'][0]['forgotten'])
                 run_id = job['result']['run_id']
                 recorded = json.loads(request('/api/monitor/runs/' + run_id))
                 self.assertEqual(recorded['answer'], '模拟答复')

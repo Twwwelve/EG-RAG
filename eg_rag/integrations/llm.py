@@ -41,6 +41,23 @@ def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_token
             raise ValueError("reasoning_effort 必须为 low、high 或 max。")
         payload["thinking"] = {"type": "enabled"}
         payload["reasoning_effort"] = effort
+    window = config.get('context_window_tokens')
+    if config.get('_budget_context') and window is not None and config.get('provider') != 'local':
+        reserve = config.get('context_output_tokens', 2048)
+        if type(window) is not int or type(reserve) is not int or not 0 < reserve < window:
+            raise ValueError('上下文窗口与输出预留需要正整数，且输出预留需小于窗口。')
+        payload.setdefault('max_tokens', reserve)
+        reserve = payload['max_tokens']
+        # UTF-8 length plus framing is deliberately conservative for unknown tokenizers.
+        def fits():
+            material = {'messages': payload['messages'], 'tools': payload.get('tools', [])}
+            return len(json.dumps(material, ensure_ascii=False).encode('utf-8')) + 128 + reserve <= window
+        if not fits():
+            current = max((i for i, message in enumerate(payload['messages']) if message['role'] == 'user'), default=2)
+            if current > 2:
+                payload['messages'] = payload['messages'][:2] + payload['messages'][current:]
+            if not fits():
+                raise ValueError('当前请求超出配置的上下文预算，请缩短本轮输入或减少检索片段。')
     request = urllib.request.Request(
         base + "/chat/completions", data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json", **({"Authorization":"Bearer "+key} if key else {})})

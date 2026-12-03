@@ -51,6 +51,7 @@ class Conversations:
         if self.path == knowledge.database:
             raise ValueError("conversation_database 需要与知识索引 database 使用不同文件。")
         self.vault = str(knowledge.vault)
+        self.workspace = knowledge.config.get('project_id') or 'default'
         self.legacy_vault = knowledge.config.get("legacy_vault")
         if self.legacy_vault:
             self.legacy_path = str((knowledge.config_directory / self.legacy_vault).resolve())
@@ -63,6 +64,13 @@ class Conversations:
             id TEXT PRIMARY KEY, vault TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
         )""")
         connection.execute('CREATE TABLE IF NOT EXISTS deleted_sessions (id TEXT PRIMARY KEY,vault TEXT NOT NULL,deleted_at TEXT NOT NULL)')
+        connection.execute("""CREATE TABLE IF NOT EXISTS design_conditions (
+            workspace TEXT NOT NULL, owner TEXT NOT NULL, design TEXT NOT NULL, field TEXT NOT NULL,
+            data TEXT NOT NULL, source_session TEXT, version INTEGER NOT NULL, forgotten INTEGER NOT NULL,
+            updated_at TEXT NOT NULL, PRIMARY KEY(workspace, owner, design, field))""")
+        connection.execute("""CREATE TABLE IF NOT EXISTS condition_turns (
+            workspace TEXT NOT NULL, owner TEXT NOT NULL, turn_id TEXT NOT NULL,
+            session_id TEXT NOT NULL, PRIMARY KEY(workspace, owner, turn_id))""")
         columns = {row[1] for row in connection.execute("PRAGMA table_info(agent_sessions)")}
         if "title" not in columns:
             try:
@@ -117,7 +125,7 @@ class Conversations:
         finally:
             connection.close()
 
-    def remove(self, session_id, *, clear=False):
+    def remove(self, session_id, *, clear=False, forget_conditions=False):
         """Delete checkpoint data under the same writer lease as the chat runner."""
         validate_session_id(session_id)
         with session_lock(self.path.parent/(self.path.stem+'_locks'),session_id):
@@ -126,6 +134,13 @@ class Conversations:
                 with connection:
                     row=connection.execute('SELECT vault FROM agent_sessions WHERE id=?',(session_id,)).fetchone()
                     if not row or row[0]!=self.vault:raise ValueError('当前项目中未找到该会话。')
+                    workspace = self.workspace
+                    connection.execute('DELETE FROM design_conditions WHERE workspace=? AND owner=?', (workspace, session_id))
+                    connection.execute('DELETE FROM condition_turns WHERE workspace=? AND session_id=?', (workspace, session_id))
+                    if forget_conditions:
+                        connection.execute("""UPDATE design_conditions SET data='{}',forgotten=1,version=version+1,updated_at=?
+                            WHERE workspace=? AND owner='' AND source_session=? AND forgotten=0""",
+                            (datetime.now(timezone.utc).isoformat(), workspace, session_id))
                     tables={r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                     for table in ('checkpoints','writes'):
                         if table in tables:connection.execute(f'DELETE FROM {table} WHERE thread_id=?',(session_id,))

@@ -72,6 +72,8 @@ class AgentHandler(BaseHTTPRequestHandler):
             workspace_id = query.get("workspace_id", [None])[0]
             if path == "/api/bootstrap":
                 self.send(service.bootstrap(workspace_id))
+            elif path == '/api/design-conditions':
+                self.send(service.conditions(workspace_id, query.get('session_id', [None])[0]))
             elif path == '/api/tasks':
                 workspace = service.workspaces.get(workspace_id)
                 self.send({'tasks': service.tasks.store.summaries(workspace['id'])})
@@ -162,7 +164,10 @@ class AgentHandler(BaseHTTPRequestHandler):
                 self.send(service.submit(body.get("question", ""), body.get("session_id"), workspace_id=workspace_id))
             elif path == '/api/sessions/manage':
                 if body.get('confirmed') is not True:raise ValueError('请先确认会话清理操作。')
-                self.send(service.clean_sessions(body.get('action'),body.get('session_id'),workspace_id))
+                self.send(service.clean_sessions(body.get('action'),body.get('session_id'),workspace_id,
+                                                 forget_conditions=body.get('forget_conditions') is True))
+            elif path == '/api/design-conditions':
+                self.send(service.conditions(workspace_id, body.get('session_id'), body))
             elif path == '/api/tasks':
                 workspace = service.workspaces.get(workspace_id)
                 self.send(service.tasks.create(workspace['id'], body))
