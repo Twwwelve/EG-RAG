@@ -689,6 +689,16 @@ async function poll(id, jobId, workspaceId) {
   } finally { state.polling.delete(jobId); }
 }
 
+function settingsProvider(choice,base,previous={}) {
+  if(choice==='local') return 'local';
+  try {
+    const target=new URL(base);
+    if(target.hostname==='api.deepseek.com') return 'deepseek';
+    if(previous.provider==='deepseek'&&target.origin===new URL(previous.api_base).origin) return 'deepseek';
+  } catch (_) {}
+  return 'openai_compatible';
+}
+
 function openSettings() {
   const profiles=$('#model-profile');profiles.replaceChildren();
   for(const profile of state.settings.model_profiles||[{id:'default',name:'当前模型'}]) {
@@ -696,7 +706,7 @@ function openSettings() {
   }
   profiles.value=state.settings.active_model_profile||'default';
   $('#new-model-profile').value='';
-  $('#model-provider').value=state.settings.provider||'deepseek';
+  $('#model-provider').value=state.settings.provider==='local'?'local':'other';
   $('#model-tools').value=state.settings.supports_tools||'enabled';
   $('#api-base').value = state.settings.api_base || 'https://api.deepseek.com';
   $('#api-model').value = state.settings.model || '';
@@ -749,7 +759,7 @@ async function saveSettings(check = false) {
   try {
     state.settings = await api('/api/settings', {
       api_base: $('#api-base').value.trim(),
-      provider:$('#model-provider').value,
+      provider:settingsProvider($('#model-provider').value,$('#api-base').value.trim(),state.settings),
       supports_tools:$('#model-tools').value,
       profile_id:$('#model-profile').value,
       new_profile_name:$('#new-model-profile').value.trim(),

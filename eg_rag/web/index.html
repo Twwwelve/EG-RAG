@@ -255,11 +255,8 @@
       <form id="settings-form" class="settings-form">
         <div class="dialog-heading">
           <div>
-            <span class="eyebrow">
-              模型服务
-            </span>
             <h2>
-              模型服务
+              模型设置
             </h2>
           </div>
           <button class="icon-button" id="close-settings" type="button" aria-label="关闭 API 设置">
@@ -268,7 +265,7 @@
         </div>
         <label>已保存的服务<select id="model-profile"></select></label>
         <label>另存为新服务<input id="new-model-profile" placeholder="留空更新当前服务"></label>
-        <label>服务类型<select id="model-provider"><option value="deepseek">DeepSeek</option><option value="openai_compatible">兼容 Chat Completions 的 API</option><option value="local">本地模型服务</option></select></label>
+        <label>模型类型<select id="model-provider"><option value="local">本地模型</option><option value="other">其他模型</option></select></label>
         <label>工具调用<select id="model-tools"><option value="enabled">模型支持工具调用</option><option value="disabled">仅对话，无法主动检索或执行工具</option></select></label>
         <label>
           API 基础地址（包含 /v1 时请保留）
@@ -354,7 +351,7 @@
         <p id="task-form-error" class="reference-warning" role="alert"></p>
         <button type="submit" class="primary-button" id="start-task">开始任务</button>
       </form>
-      <h3>当前项目任务</h3><div id="task-list" class="task-list"></div>
+      <div id="task-list" class="task-list" aria-label="任务记录"></div>
     </dialog>
     <dialog id="task-detail-dialog" class="tasks-dialog">
       <div class="dialog-heading"><h2>任务进度</h2><button id="close-task-detail" class="icon-button" aria-label="关闭任务进度">×</button></div>

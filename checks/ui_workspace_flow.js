@@ -38,6 +38,15 @@ async function exercise() {
     } else button('files-toggle').click();
     check(getComputedStyle(button('reference-panel')).display === 'none','preview did not close');
     check(document.documentElement.scrollWidth <= innerWidth,'horizontal overflow');
+    check(!document.querySelector('#tasks-dialog > h3'),'removed task heading');
+    check(Boolean(button('task-list')),'task records preserved');
+    openSettings();
+    check([...button('model-provider').options].map(o=>o.textContent).join('/')==='本地模型/其他模型','two model categories');
+    check(button('model-provider').value==='other','legacy API category');
+    check(settingsProvider('other','https://api.deepseek.com',{})==='deepseek','DeepSeek protocol retained');
+    check(settingsProvider('other','https://example.com/v1',{})==='openai_compatible','generic API protocol');
+    check(settingsProvider('local','http://localhost:8767/v1',{})==='local','local protocol');
+    button('close-settings').click();
     document.body.dataset.result='passed';
   } catch (error) { document.body.dataset.result=error.message; }
 }
@@ -67,10 +76,17 @@ async function run() {
       try {
         const child=spawn(browser,['--headless','--disable-gpu','--disable-extensions','--no-first-run',
           '--user-data-dir='+profile,'--window-size='+width+',800','--virtual-time-budget=5000','--dump-dom',
-          'http://127.0.0.1:'+server.address().port+'/?'+mode],{windowsHide:true,stdio:['ignore','pipe','ignore']});
-        let output='';child.stdout.on('data',chunk=>{output+=chunk.toString();});
+          'http://127.0.0.1:'+server.address().port+'/?'+mode],{windowsHide:true,stdio:['ignore','pipe','pipe']});
+        let output='',errors='';child.stdout.on('data',chunk=>{output+=chunk.toString();});
+        child.stderr.on('data',chunk=>{errors+=chunk.toString();});
         await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',code=>code===0?resolve():reject(Error('Edge exit '+code)));});
-        assert.equal(/<body[^>]*data-result="([^"]*)"/.exec(output)?.[1],'passed',mode+' layout');
+        const result=/<body[^>]*data-result="([^"]*)"/.exec(output)?.[1];
+        if(result!=='passed') {
+          const debug=path.resolve(__dirname,'../runtime/ui-checks');fs.mkdirSync(debug,{recursive:true});
+          fs.writeFileSync(path.join(debug,mode+'.html'),output);
+          fs.writeFileSync(path.join(debug,mode+'.stderr.log'),errors);
+        }
+        assert.equal(result,'passed',mode+' layout');
         console.log(mode+' browser flow passed');
       } finally {
         const target=path.resolve(profile), temporary=path.resolve(os.tmpdir())+path.sep;
