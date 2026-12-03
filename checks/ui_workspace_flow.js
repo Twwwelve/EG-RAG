@@ -41,11 +41,20 @@ async function exercise() {
     check(!document.querySelector('#tasks-dialog > h3'),'removed task heading');
     check(Boolean(button('task-list')),'task records preserved');
     openSettings();
-    check([...button('model-provider').options].map(o=>o.textContent).join('/')==='本地模型/其他模型','two model categories');
+    check([...button('model-provider').options].map(o=>o.textContent).join('/')==='其他模型/本地模型','two model categories');
+    check(!button('model-profile')&&!button('new-model-profile')&&!button('model-tools'),'removed extra settings');
     check(button('model-provider').value==='other','legacy API category');
     check(settingsProvider('other','https://api.deepseek.com',{})==='deepseek','DeepSeek protocol retained');
     check(settingsProvider('other','https://example.com/v1',{})==='openai_compatible','generic API protocol');
     check(settingsProvider('local','http://localhost:8767/v1',{})==='local','local protocol');
+    button('model-provider').value='local';button('model-provider').dispatchEvent(new Event('change'));
+    check(button('api-model').value==='eg-qwen-lora-v4','local model referenced');
+    check(button('model-key-field').hidden,'local key hidden');
+    check(settingsPayload().profile_id==='local','local config retained');
+    button('model-provider').value='other';button('model-provider').dispatchEvent(new Event('change'));
+    check(button('api-base').value==='https://api.deepseek.com','API values restored');
+    check(settingsPayload().provider==='deepseek','DS protocol restored');
+    check(!('supports_tools' in settingsPayload()),'tool control removed');
     button('close-settings').click();
     document.body.dataset.result='passed';
   } catch (error) { document.body.dataset.result=error.message; }
@@ -55,7 +64,9 @@ async function run() {
     const url = new URL(req.url,'http://localhost');
     if (url.pathname.startsWith('/api/')) {
       const payload = url.pathname === '/api/bootstrap' ? {
-        workspace:{id:'default',name:'演示',directory:''}, workspaces:[],settings:{},tasks:[],active_jobs:[],
+        workspace:{id:'default',name:'演示',directory:''}, workspaces:[],settings:{provider:'deepseek',api_base:'https://api.deepseek.com',model:'demo',active_model_profile:'default',
+          model_categories:{other:{profile_id:'default',provider:'deepseek',api_base:'https://api.deepseek.com',model:'demo',has_api_key:true},
+            local:{profile_id:'local',provider:'local',api_base:'http://127.0.0.1:8767/v1',model:'eg-qwen-lora-v4'}}},tasks:[],active_jobs:[],
         sessions:[{session_id:'first',title:'历史'}],knowledge:{vault:'notes',documents:3,chunks:6}
       } : {messages:[],status:'completed'};
       res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(payload));

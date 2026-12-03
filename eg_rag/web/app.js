@@ -699,20 +699,39 @@ function settingsProvider(choice,base,previous={}) {
   return 'openai_compatible';
 }
 
+function fillSettingsType(kind) {
+  const draft=state.settingsDrafts[kind]||{};
+  state.dialogModelType=kind;
+  $('#model-provider').value=kind;
+  $('#api-base').value=draft.api_base||(kind==='local'?'http://127.0.0.1:8767/v1':'');
+  $('#api-model').value=draft.model||(kind==='local'?'eg-qwen-lora-v4':'');
+  $('#api-key').value=draft.api_key||'';
+  $('#api-key').placeholder=draft.has_api_key?'已配置密钥，留空保留':'填写 API Key';
+  $('#model-key-field').hidden=kind==='local';
+  $('#model-address-label').textContent=kind==='local'?'本地服务地址':'API 地址';
+  $('#model-name-label').textContent=kind==='local'?'本地模型名称':'模型名称';
+}
+
+function settingsPayload() {
+  const kind=$('#model-provider').value,draft=state.settingsDrafts[kind]||{};
+  return {api_base:$('#api-base').value.trim(),model:$('#api-model').value.trim(),
+    provider:settingsProvider(kind,$('#api-base').value.trim(),draft.original||draft),
+    api_key:kind==='local'?'':$('#api-key').value,
+    ...(draft.profile_id?{profile_id:draft.profile_id}:{new_profile_name:kind==='local'?'本地模型':'其他模型'})};
+}
+
 function openSettings() {
-  const profiles=$('#model-profile');profiles.replaceChildren();
-  for(const profile of state.settings.model_profiles||[{id:'default',name:'当前模型'}]) {
-    const option=element('option','',profile.name);option.value=profile.id;profiles.append(option);
-  }
-  profiles.value=state.settings.active_model_profile||'default';
-  $('#new-model-profile').value='';
-  $('#model-provider').value=state.settings.provider==='local'?'local':'other';
-  $('#model-tools').value=state.settings.supports_tools||'enabled';
-  $('#api-base').value = state.settings.api_base || 'https://api.deepseek.com';
-  $('#api-model').value = state.settings.model || '';
-  $('#api-key').value = '';
-  $('#api-key').placeholder = state.settings.has_api_key ? '已配置密钥，留空保留' : '填写 API Key';
+  const kind=state.settings.provider==='local'?'local':'other';
+  state.settingsDrafts=Object.fromEntries(Object.entries(state.settings.model_categories||{}).map(([key,value])=>
+    [key,value?{...value,original:{provider:value.provider,api_base:value.api_base}}:null]));
+  state.settingsDrafts[kind]||={...state.settings,profile_id:state.settings.active_model_profile||'default'};
+  fillSettingsType(kind);
   $('#settings-result').classList.add('hidden');
+  $('#save-settings').disabled=!state.settings.model_categories;
+  if(!state.settings.model_categories) {
+    $('#settings-result').textContent='请重启 Agent 后使用新版模型设置。';
+    $('#settings-result').classList.remove('hidden');
+  }
   $('#settings-dialog').showModal();
 }
 
@@ -757,15 +776,7 @@ async function saveSettings(check = false) {
   result.classList.remove('hidden', 'error');
   result.textContent = check ? '正在保存并连接模型服务…' : '正在保存…';
   try {
-    state.settings = await api('/api/settings', {
-      api_base: $('#api-base').value.trim(),
-      provider:settingsProvider($('#model-provider').value,$('#api-base').value.trim(),state.settings),
-      supports_tools:$('#model-tools').value,
-      profile_id:$('#model-profile').value,
-      new_profile_name:$('#new-model-profile').value.trim(),
-      model: $('#api-model').value.trim(),
-      api_key: $('#api-key').value,
-    });
+    state.settings = await api('/api/settings', settingsPayload());
     $('#api-key').value = '';
     $('#api-key').placeholder = '已配置密钥，留空保留';
     await refresh();
@@ -791,9 +802,10 @@ $('#question').onkeydown = (event) => {
 $('#new-chat').onclick = newChat;
 $('#session-filter').oninput = renderSessions;
 $('#settings-button').onclick = openSettings;
-$('#model-profile').onchange=async()=>{
-  try {state.settings=await api('/api/settings',{profile_id:$('#model-profile').value});await refresh();openSettings();}
-  catch(error){toast(error.message);}
+$('#model-provider').onchange=()=>{
+  const kind=state.dialogModelType;
+  state.settingsDrafts[kind]={...state.settingsDrafts[kind],api_base:$('#api-base').value,model:$('#api-model').value,api_key:$('#api-key').value};
+  fillSettingsType($('#model-provider').value);
 };
 $('#close-settings').onclick = () => $('#settings-dialog').close();
 $('#close-source').onclick = () => $('#source-dialog').close();

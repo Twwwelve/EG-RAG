@@ -36,7 +36,20 @@ class Configuration:
         base_env = config.get("api_base_env", "EG_RAG_API_BASE")
         key_env = config.get("api_key_env", "EG_RAG_API_KEY")
         model_env = config.get("model_env", "EG_RAG_MODEL")
+        categories={}
+        available=raw.get('model_profiles') or {'default':raw}
+        for kind in ('local','other'):
+            matches=[key for key,value in available.items() if ('local' if value.get('provider')=='local' else 'other')==kind]
+            preferred=raw.get('model_type_profiles',{}).get(kind)
+            active=raw.get('active_model_profile','default')
+            chosen=preferred if preferred in matches else active if active in matches else next(iter(matches),None)
+            if chosen is None:categories[kind]=None;continue
+            item=effective_model({**raw,'model_profiles':available,'active_model_profile':chosen})
+            categories[kind]={'profile_id':chosen,'provider':item.get('provider','deepseek'),
+                'api_base':item.get('api_base',''),'model':item.get('model',''),
+                'has_api_key':bool(item.get('api_key') or os.environ.get(item.get('api_key_env','EG_RAG_API_KEY')))}
         return {"provider":config.get('provider','deepseek'),
+                'model_categories':categories,
                 'active_model_profile':raw.get('active_model_profile','default'),
                 'model_profiles':[{'id':k,'name':v.get('name',k)} for k,v in raw.get('model_profiles',{'default':{'name':'当前模型'}}).items()],
                 'supports_tools':config.get('supports_tools','enabled'),
@@ -72,6 +85,8 @@ class Configuration:
             config=dict(profiles[selected])
             if set(values)=={'profile_id'}:
                 raw.update(model_profiles=profiles,active_model_profile=selected)
+                kind='local' if config.get('provider')=='local' else 'other'
+                raw.setdefault('model_type_profiles',{})[kind]=selected
                 self._write(raw)
                 return self.public()
             base = values.get("api_base", config.get("api_base", "")).strip().rstrip("/")
@@ -100,6 +115,7 @@ class Configuration:
                 config["api_key"] = values["api_key"].strip()
             profiles[selected]=config
             raw.update(model_profiles=profiles,active_model_profile=selected)
+            raw.setdefault('model_type_profiles',{})['local' if provider=='local' else 'other']=selected
             # Retain legacy top-level fields for existing launchers.
             raw.update({k:config[k] for k in fields if k in config})
             self._write(raw)

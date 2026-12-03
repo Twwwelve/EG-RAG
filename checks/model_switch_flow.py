@@ -31,6 +31,9 @@ class ModelSwitchFlow(unittest.TestCase):
             switched=settings.save(dict(new_profile_name='Local',provider='local',api_base='http://127.0.0.1:9999/v1',model='qwen',api_key=''))
             local_id=switched['active_model_profile']
             self.assertNotIn('fixture-secret',json.dumps(switched))
+            self.assertEqual(switched['model_categories']['other']['model'],'first')
+            self.assertEqual(switched['model_categories']['local']['profile_id'],local_id)
+            self.assertNotIn('api_key',switched['model_categories']['other'])
             local=Knowledge(path)
             self.assertEqual(local.config['provider'],'local')
             self.assertEqual(local.config['api_key'],'')

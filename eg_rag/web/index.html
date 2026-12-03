@@ -263,20 +263,17 @@
             ×
           </button>
         </div>
-        <label>已保存的服务<select id="model-profile"></select></label>
-        <label>另存为新服务<input id="new-model-profile" placeholder="留空更新当前服务"></label>
-        <label>模型类型<select id="model-provider"><option value="local">本地模型</option><option value="other">其他模型</option></select></label>
-        <label>工具调用<select id="model-tools"><option value="enabled">模型支持工具调用</option><option value="disabled">仅对话，无法主动检索或执行工具</option></select></label>
+        <label>模型类型<select id="model-provider"><option value="other">其他模型</option><option value="local">本地模型</option></select></label>
         <label>
-          API 基础地址（包含 /v1 时请保留）
+          <span id="model-address-label">API 地址</span>
           <input id="api-base" type="url" required spellcheck="false" placeholder="https://api.deepseek.com">
         </label>
         <label>
-          模型名称
+          <span id="model-name-label">模型名称</span>
           <input id="api-model" required spellcheck="false" placeholder="deepseek-flash">
         </label>
-        <label>
-          API 密钥（本地可留空）
+        <label id="model-key-field">
+          API 密钥
           <input id="api-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="填写 API Key">
         </label>
         <div class="settings-result hidden" id="settings-result" role="status">
