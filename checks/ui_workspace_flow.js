@@ -58,6 +58,15 @@ async function exercise() {
     button('close-settings').click();
     check(!button('memory-button') && !button('memory-dialog'), 'no separate memory UI');
     check(!button('cleanup-memory-option'), 'session cleanup has no memory controls');
+    renderReplyPreview('第一段 <img src=x onerror=alert(1)>');
+    check(button('reply-preview').lastElementChild.textContent.startsWith('第一段'), 'model text preview shown');
+    check(!button('reply-preview').querySelector('img'), 'preview renders as text');
+    renderReplyPreview('');
+    check(!button('reply-preview'), 'tool phase clears preview');
+    const typing=[];
+    await revealCompletedReply('逐字输出', ()=>true, text=>typing.push(text));
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+      check(typing.join('/')==='逐/逐字/逐字输/逐字输出','nonstream replies are revealed progressively');
     openSessionCleanup('delete','first','历史');
     check(button('session-clean-dialog').open,'delete confirmation visible');
     check(button('session-clean-description').textContent.includes('不可撤销'),'delete consequence shown');

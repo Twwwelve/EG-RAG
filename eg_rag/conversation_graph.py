@@ -11,7 +11,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .tools import execute_tool
 from .memory.conditions import Conditions, FIELDS
-from .harness import DISPUTE, design_enabled, needs_candidate_search, request_context, reconcile_citations, tool_failed, needs_engineering_context
+from .harness import DISPUTE, cad_target, design_enabled, needs_candidate_search, requested_cad, request_context, reconcile_citations, tool_failed, needs_engineering_context
 from .circuit_review import missing_review
 
 
@@ -110,6 +110,17 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         selected_prompt = domain_prompt if domain_prompt and engineering else system_prompt
         if cad and cad_prompt:
             selected_prompt += '\n' + cad_prompt
+        target = None if knowledge.config.get('goal_mode') else cad_target(state)
+        if target and target['origin'] != 'explicit':
+            previous = target.get('design', {})
+            prior_data = {'器件': 'TMP117', '原交付类型': previous.get('kind'),
+                          '此前设计参数': previous.get('requirements'),
+                          '此前板尺寸': (previous.get('pcb') or {}).get('board')}
+            context += ('\n本轮承接同一会话的 TMP117 设计。按用户本轮交付要求调用生成工具，'
+                        '沿用未变更的设计条件，必要时按新条件重新计算上拉。已有 PCB 且本轮要求重新生成工程时，使用 PCB 生成工具。\n'
+                        + json.dumps(prior_data, ensure_ascii=False))
+        elif not cad and requested_cad(state['question']):
+            context += '\n当前可实际生成的 CAD 目标是单颗 TMP117 WSON-6 DRV。无法确定目标时先询问具体器件和所需产物。'
         if state.get('review_required'):
             context += '\n存在待核查争议。先检索并逐项调用 review_circuit_claim。引用数值争议时按已知条件复算，标明仍缺的输入。'
         if re.search(r'你.*(模型|功能|是谁|能做)|what model|what can you do', state.get('question',''), re.I) and not needs_engineering_context(state):

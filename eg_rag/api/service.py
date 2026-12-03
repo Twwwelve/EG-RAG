@@ -5,6 +5,7 @@ import threading
 import time
 from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from uuid import uuid4
 
 from ..agent import conversation_history, resume_query, run_query
@@ -86,7 +87,7 @@ class AgentService:
                    and job["status"] in {"queued", "running"} for job in self.jobs.values()):
                 raise ValueError("当前会话正在处理上一条消息。")
             self.jobs[job_id] = {"session_id": session_id, "workspace_id": workspace["id"],
-                                 "status": "queued", "phase": "等待执行", "events": []}
+                                 "status": "queued", "phase": "等待执行", "events": [], "preview": ""}
         self.executor.submit(self._work, job_id, question, resume, knowledge)
         return {"job_id": job_id, "session_id": session_id, "workspace_id": workspace["id"]}
 
@@ -123,17 +124,25 @@ class AgentService:
             phases = {"prepared": "正在思考", "retrieval": "正在分析资料", "model_response": "正在整理答复", "tool_result": "正在处理工具结果"}
             with self.lock:
                 job["phase"] = phases.get(kind, job["phase"])
+                if kind == 'model_started' or (kind == 'model_response' and details.get('tool_calls')):
+                    job['preview'] = ''
                 if kind=='tool_started' and details.get('name')=='build_tmp117_schematic':
                     job['phase']='正在生成原理图并运行网表核验 / ERC'
                 if kind=='tool_started' and details.get('name')=='build_tmp117_pcb':
                     job['phase']='正在生成原理图和 PCB，执行自动布局 / 布线 / DRC'
                 if kind == "tool_result":
                     job["events"].append({"tool": details.get("name"), "failed": tool_failed(details.get('result'))})
+
+        def publish(fragment):
+            with self.lock:
+                job['preview'] = (job['preview'] + fragment) if fragment is not None else ''
+
+        chat = partial(api_chat, on_delta=publish)
         try:
             if resume:
-                result = resume_query(knowledge, session_id, record=record)
+                result = resume_query(knowledge, session_id, chat=chat, record=record)
             else:
-                result = run_query(knowledge, question, session_id=session_id, record=record)
+                result = run_query(knowledge, question, chat=chat, session_id=session_id, record=record)
             with self.lock:
                 job.update(status="completed", phase="已完成", result=result)
             # Quality evaluation runs separately and never changes a delivered answer.
@@ -143,7 +152,7 @@ class AgentService:
                 self.monitor.automatic(result['run_id'], {'status':'failed','error':'未能安排自动评审，可手动重试。'})
         except Exception as exc:
             with self.lock:
-                job.update(status="failed", phase="请求未完成", error=str(exc))
+                job.update(status="failed", phase="请求未完成", error=str(exc), preview="")
 
     def job(self, job_id, workspace_id=None):
         with self.lock:

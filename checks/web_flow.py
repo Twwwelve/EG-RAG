@@ -1,6 +1,7 @@
 """Local web routes, settings and citation persistence regression checks."""
 
 import json
+import io
 import os
 import tempfile
 import threading
@@ -19,6 +20,54 @@ from eg_rag.memory.conversations import Conversations
 
 
 class WebFlow(unittest.TestCase):
+    def test_running_job_exposes_text_delta_before_history_is_finalized(self):
+        waiting, release = threading.Event(), threading.Event()
+
+        class Stream(io.BytesIO):
+            headers = {'Content-Type': 'text/event-stream'}
+
+            def __iter__(self):
+                yield b'data: {"choices":[{"delta":{"reasoning_content":"internal","content":"first"}}]}\n'
+                yield b'\n'
+                waiting.set()
+                release.wait(5)
+                yield b'data: {"choices":[{"delta":{"content":" second"},"finish_reason":"stop"}]}\n'
+                yield b'\n'
+                yield b'data: [DONE]\n\n'
+                yield b'\n'
+
+        with AgentHTTPServer(('127.0.0.1', 0), self.config_path) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+            def request(path, body=None):
+                req = urllib.request.Request(f'http://127.0.0.1:{server.server_port}' + path,
+                    data=json.dumps(body).encode() if body else None, headers={'Content-Type': 'application/json'})
+                with opener.open(req, timeout=5) as response:
+                    return json.load(response)
+
+            try:
+                with patch('eg_rag.integrations.llm.urllib.request.urlopen', return_value=Stream()), \
+                     patch.object(server.service.reviewer, 'submit'):
+                    job = request('/api/messages', {'question': 'stream fixture', 'session_id': 'stream'})
+                    self.assertTrue(waiting.wait(4))
+                    address = '/api/jobs/' + job['job_id']
+                    progress = request(address)
+                    self.assertEqual(progress['status'], 'running')
+                    self.assertEqual(progress['preview'], 'first')
+                    release.set()
+                    for _ in range(100):
+                        if request(address)['status'] != 'running':
+                            break
+                        time.sleep(.02)
+                    history = request('/api/sessions/stream')
+                    self.assertEqual([item['content'] for item in history['messages']], ['stream fixture', 'first second'])
+            finally:
+                release.set()
+                server.shutdown()
+                thread.join(timeout=3)
+
     def test_rejected_post_consumes_bounded_body_before_response(self):
         import io
         handler=object.__new__(AgentHandler)

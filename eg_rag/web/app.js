@@ -15,6 +15,7 @@ const state = {
   pending: false,
   jobs: new Map(),
   polling: new Set(),
+  previews: new Map(),
   tasks: [],
   artifact: null,
 };
@@ -482,7 +483,36 @@ function renderMessages(scroll = true) {
     }
     container.append(row);
   }
+  renderReplyPreview(state.previews.get(jobKey(state.sessionId)), false);
   if (scroll) $('#conversation-scroll').scrollTop = $('#conversation-scroll').scrollHeight;
+}
+
+function renderReplyPreview(text, follow = true) {
+  let preview = $('#reply-preview');
+  if (!text) { preview?.remove(); return; }
+  const scroll = $('#conversation-scroll');
+  const nearEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 100;
+  if (!preview) {
+    preview = element('article', 'message assistant');
+    preview.id = 'reply-preview';
+    preview.append(element('div', 'assistant-heading', 'EG-RAG · 生成中'),
+      element('div', 'reply-preview-text'));
+    $('#messages').append(preview);
+  }
+  preview.lastElementChild.textContent = text;
+  if (follow && nearEnd) scroll.scrollTop = scroll.scrollHeight;
+}
+
+async function revealCompletedReply(answer, active, update) {
+  if (!answer || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const characters = Array.from(answer);
+  const step = Math.max(1, Math.ceil(characters.length / 60));
+  let shown = '';
+  for (let i = 0; i < characters.length && active(); i += step) {
+    shown += characters.slice(i, i + step).join('');
+    update(shown);
+    if (i + step < characters.length) await new Promise(resolve => setTimeout(resolve, 25));
+  }
 }
 
 function renderSessions() {
@@ -581,14 +611,14 @@ async function selectSession(id, title, keepPreview = false) {
   const workspaceId = state.workspaceId;
   const scrollArea = $('#conversation-scroll');
   const switching = id !== state.sessionId;
-  if (id !== state.sessionId) {
+  if (switching) {
     rememberDraft();
+    state.sessionId = id;
     state.messages = [];
     state.artifact = null;
     $('.workspace').classList.add('references-hidden');
     renderMessages();
   }
-  state.sessionId = id;
   restoreDraft();
   localStorage.setItem(sessionStorageKey(), id);
   if (workspaceId === 'default') localStorage.removeItem('eg-rag-session');
@@ -722,26 +752,40 @@ async function sendMessage(event) {
 async function poll(id, jobId, workspaceId) {
   if (state.polling.has(jobId)) return;
   state.polling.add(jobId);
+  const key = jobKey(id, workspaceId);
+  const active = () => state.sessionId === id && state.workspaceId === workspaceId;
+  const update = text => {
+    if (text) state.previews.set(key, text);
+    else state.previews.delete(key);
+    if (active()) renderReplyPreview(text);
+  };
   try {
     while (true) {
-      const job = await api('/api/jobs/' + encodeURIComponent(jobId));
-      if (state.sessionId === id && state.workspaceId === workspaceId) $('#working-label').textContent = job.phase;
+      const job = await api('/api/jobs/' + encodeURIComponent(jobId), undefined, workspaceId);
+      if (active()) $('#working-label').textContent = job.phase;
       if (['completed', 'failed'].includes(job.status)) {
-        state.jobs.delete(jobKey(id, workspaceId));
+        if (job.status === 'completed' && !state.previews.has(key) && active()) {
+          await revealCompletedReply(job.result?.answer, active, update);
+        }
+        if (job.status === 'failed') update('');
+        state.previews.delete(key);
+        state.jobs.delete(key);
         if (state.workspaceId !== workspaceId) break;
         await refresh(workspaceId);
-        if (state.sessionId === id && state.workspaceId === workspaceId) {
+        if (active()) {
           await selectSession(id);
           if (job.status === 'failed') showError(job.error);
           updateComposer();
         }
         break;
       }
-      await new Promise((resolve) => setTimeout(resolve, 750));
+      if ((job.preview || '') !== (state.previews.get(key) || '')) update(job.preview);
+      await new Promise((resolve) => setTimeout(resolve, 'preview' in job && active() ? 240 : 750));
     }
   } catch (error) {
-    state.jobs.delete(jobKey(id, workspaceId));
-    if (state.sessionId === id && state.workspaceId === workspaceId) { showError(error.message); updateComposer(); }
+    update('');
+    state.jobs.delete(key);
+    if (active()) { showError(error.message); updateComposer(); }
   } finally { state.polling.delete(jobId); }
 }
 

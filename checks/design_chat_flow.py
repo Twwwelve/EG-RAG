@@ -62,7 +62,9 @@ class DesignChatFlow(unittest.TestCase):
                 return {'content':'固定样例已生成，网表与 ERC 通过。'}
             if messages[-1]['content']=='继续聊点别的':return {'content':'可以。'}
             return {'tool_calls':[{'id':'cad-build','type':'function','function':{'name':'build_tmp117_schematic','arguments':'{}'}}]}
-        def run(knowledge,question,**kwargs):return run_query(knowledge,question,chat=chat,**kwargs)
+        def run(knowledge,question,**kwargs):
+            kwargs['chat'] = chat
+            return run_query(knowledge, question, **kwargs)
         server=AgentHTTPServer(('127.0.0.1',0),self.config)
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -130,7 +132,11 @@ class DesignChatFlow(unittest.TestCase):
             if messages[-1]['role']=='tool':return {'content':'PCB 已生成并核验。'}
             return {'tool_calls':[{'id':'pcb-build','type':'function','function':{'name':'build_tmp117_pcb','arguments':json.dumps(arguments)}}]}
         result=run_query(self.kb,'生成 TMP117 电路板',session_id='pcb-delivery',chat=chat)
+        prior_id = result['designs'][0]['design_id']
+        result = run_query(self.kb, '请按上一版方案生成新的 KiCad 工程并重新核验。',
+                           session_id='pcb-delivery', chat=chat)
         design=result['designs'][0]
+        self.assertNotEqual(design['design_id'], prior_id)
         self.assertEqual(design['kind'],'tmp117_pcb');self.assertEqual(design['status'],'verified')
         self.assertTrue(design['pcb']['passed']);self.assertEqual(design['pcb']['unconnected_count'],0)
         history=conversation_history(self.kb,'pcb-delivery')

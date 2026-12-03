@@ -4,17 +4,26 @@ import hashlib
 import json
 import re
 from .engineering_retrieval import models
+from .memory.conditions import design_names
 
 VERSION = 'eg-harness-v1'
 
 CAD_OBJECT = r'原理图|电路图|电路板|PCB|schematic|布线|板图|KiCad\s*(?:工程|项目)'
-CAD_ACTION = r'生成|画|绘制|导出|制作|布局|布线|重跑|重新核验|设计|build|generate|draw|route|export|design'
+CAD_ACTION = r'生成|画|绘制|导出|制作|布局|布线|重跑|重新核验|设计|更新|重做|build|generate|draw|route|export|design'
+NO_CAD = re.compile(
+    r'(?:不要|不需要|不用|无需|先不)\s*(?:再|实际)?\s*(?:生成|出图|绘制|画|设计|导出|做板)|'
+    r'(?:仅|只(?:需|要)?)\s*(?:解释|分析|说明|给.*?方案)|'
+    r'(?:解释|介绍|如何|怎样|为什么|怎么).{0,12}(?:生成|绘制|设计)', re.I)
+NEW_TARGET = re.compile(r'其他器件|别的器件|换型号|另一种|另外一种|换个|换(?:一种|一个)(?:器件|型号|芯片)|另一(?:块板|款芯片)|新(?:建一个|的)\s*(?:不同|其他)', re.I)
+CAD_REFERENCE = re.compile(r'之前|上一版|上次|上面|上述|这版|这块|这个方案|该方案|沿用|基于|继续|重新|重跑|再生成|重做')
+DESIGN_CHANGE = re.compile(r'改成|改为|调整|修改|改一下', re.I)
+CAD_PARAMETER = re.compile(r'供电|电压|地址|上拉|温度|阈值|尺寸|速率|alert|therm|0x|\d\s*(?:v|k?hz|mm|pf|度|℃)', re.I)
 DISPUTE = re.compile(r'冲突|矛盾|不一致|不相符|相悖|相反|工具拒绝|手册.{0,24}(?:但是|但|却)|(?:datasheet|manual).{0,60}(?:conflict|contradict|disagree)', re.I)
 
 
 def requested_cad(question):
     """Recognize an artifact request independently of the planner's proposal."""
-    if re.search(r'不要(?:生成|画|设计)|不需要(?:生成|画)|仅分析|只(?:需)?(?:解释|分析|说明)|(?:解释|介绍|如何|怎样).{0,4}(?:生成|绘制|设计)', question):
+    if NO_CAD.search(question):
         return False
     return bool(re.search(CAD_OBJECT, question, re.I) and re.search(CAD_ACTION, question, re.I))
 
@@ -32,22 +41,46 @@ def needs_candidate_search(state):
                 and re.search(r'选型|选哪|选什么|怎么选|如何选|怎样选|推荐.{0,8}(?:器件|芯片|运放)|选择.{0,12}(?:器件|模块|运放|转换器|比较器)', question))
 
 
-def design_enabled(state):
+def cad_target(state):
+    """Resolve TMP117 only from the user's request or a bounded same-thread reference."""
     question = state['question']
+    if NO_CAD.search(question) or NEW_TARGET.search(question):
+        return None
+    part_names = models(question)
     if requested_cad(question) and tmp117_only(question):
-        return True
-    previous = None
-    for turn in reversed(state.get('turns', [])):
-        if models(turn.get('question', '')) and not tmp117_only(turn['question']):
+        return {'origin': 'explicit'}
+    if part_names and not tmp117_only(question):
+        return None
+    changes_parameter = bool(DESIGN_CHANGE.search(question) and CAD_PARAMETER.search(question))
+    artifact_requested = requested_cad(question) or bool(
+        CAD_REFERENCE.search(question) and re.search(r'出(?:图|一版|工程)|重跑|重做', question))
+    if not (artifact_requested or changes_parameter):
+        return None
+    names = design_names(question)
+    if len(names) > 1:
+        return None
+    for turn in reversed(state.get('turns', [])[-8:]):
+        earlier = turn.get('question', '')
+        if NEW_TARGET.search(earlier) or (models(earlier) and not tmp117_only(earlier)):
             break
-        if turn.get('designs'):
-            previous = turn
+        earlier_names = design_names(earlier)
+        if names and earlier_names and names.isdisjoint(earlier_names):
             break
-    return bool(previous and
-                re.match(r'^(改成|改为|改用|把.{0,12}改|重新生成|重跑|继续生成|再生成)', question) and
-                re.search(r'供电|电压|地址|上拉|温度|阈值|尺寸|速率|alert|therm|0x|\d\s*(?:v|k?hz|mm|pf|度|℃)|原理图|pcb|板图|^重跑$', question, re.I) and
-                (not models(question) or tmp117_only(question)) and
-                not re.search(r'其他器件|别的器件|换型号|另一种|另外一种|换个', question))
+        for design in reversed(turn.get('designs', [])):
+            if design.get('kind') in {'tmp117_design', 'tmp117_pcb'} and design.get('design_id'):
+                remembered_name = (design.get('condition_snapshot') or {}).get('design')
+                if names and remembered_name not in names and names.isdisjoint(earlier_names):
+                    continue
+                return {'origin': 'previous_artifact', 'design': design}
+        if artifact_requested and tmp117_only(earlier) and (not names or names == earlier_names):
+            return {'origin': 'previous_request'}
+        if not (needs_engineering_context({'question': earlier}) or CAD_REFERENCE.search(earlier)):
+            break
+    return None
+
+
+def design_enabled(state):
+    return cad_target(state) is not None
 
 
 def needs_engineering_context(state):

@@ -70,11 +70,17 @@ class ProjectAuditFlow(unittest.TestCase):
                 method('Gain',page=False)
 
     def test_design_followup_survives_discussion_but_stops_at_new_device(self):
-        turns = [{'question':'生成 TMP117 原理图','designs':[{'design_id':'previous'}]},
+        turns = [{'question':'生成 TMP117 原理图','designs':[{'design_id':'previous','kind':'tmp117_design'}]},
                  {'question':'这里的电容是干什么的','designs':[]}]
         self.assertTrue(design_enabled({'question':'改成 400 kHz','turns':turns}))
         turns.append({'question':'改用 ADS1115','designs':[]})
         self.assertFalse(design_enabled({'question':'改成 400 kHz','turns':turns}))
+        request = '请按上一版方案生成新的 KiCad 工程并重新核验。'
+        self.assertTrue(design_enabled({'question': request, 'turns': turns[:-1]}))
+        self.assertFalse(design_enabled({'question': request, 'turns': turns}))
+        self.assertFalse(design_enabled({'question': request, 'turns': []}))
+        self.assertFalse(design_enabled({'question': '先给 PCB 方案，不用实际生成工程。', 'turns': turns[:-1]}))
+        self.assertFalse(design_enabled({'question': '设计「控制板」，生成 KiCad 工程。', 'turns': turns[:-1]}))
         result = calculate('i2c_pullup',dict(pullup_ohm=4700,bus_pf=50,tolerance_pct=0,
                            rise_limit_ns=300,vpull_v=3.3,vol_max_v=0,iol_ma=3))
         self.assertTrue(result['result']['within_limits'])

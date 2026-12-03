@@ -1,5 +1,6 @@
 """DeepSeek and compatible Chat Completions transport."""
 
+import http.client
 import json
 import os
 import time
@@ -9,7 +10,67 @@ import urllib.request
 from ..tools import tools_for_turn
 
 
-def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_tokens=None, temperature=None):
+def _events(response):
+    lines = []
+    for raw in response:
+        line = raw.decode('utf-8').rstrip('\r\n')
+        if line.startswith('data:'):
+            lines.append(line[5:].lstrip(' '))
+        elif not line and lines:
+            yield '\n'.join(lines)
+            lines.clear()
+    if lines:
+        yield '\n'.join(lines)
+
+
+def _read_stream(response, on_delta):
+    message = {'role': 'assistant', 'content': None}
+    calls = {}
+    usage = finish = returned_model = None
+    try:
+        for event in _events(response):
+            if event == '[DONE]':
+                break
+            chunk = json.loads(event)
+            if not isinstance(chunk, dict) or chunk.get('error'):
+                raise ValueError
+            usage = chunk.get('usage') or usage
+            returned_model = chunk.get('model') or returned_model
+            for choice in chunk.get('choices') or []:
+                if choice.get('index', 0) != 0:
+                    continue
+                finish = choice.get('finish_reason') or finish
+                delta = choice.get('delta') or {}
+                for field in ('content', 'reasoning_content'):
+                    fragment = delta.get(field)
+                    if isinstance(fragment, str):
+                        message[field] = (message.get(field) or '') + fragment
+                fragments = delta.get('tool_calls') or []
+                for fragment in fragments:
+                    index = fragment['index']
+                    if type(index) is not int or not 0 <= index < 64:
+                        raise ValueError
+                    call = calls.setdefault(index, {'id': '', 'type': 'function', 'function': {'name': '', 'arguments': ''}})
+                    call['id'] += fragment.get('id') or ''
+                    fields = fragment.get('function') or {}
+                    for key in ('name', 'arguments'):
+                        call['function'][key] += fields.get(key) or ''
+                if fragments:
+                    on_delta(None)
+                elif not calls and isinstance(delta.get('content'), str) and delta['content']:
+                    on_delta(delta['content'])
+    except (AttributeError, KeyError, TypeError, UnicodeError, ValueError, http.client.IncompleteRead) as exc:
+        raise RuntimeError('模型流式回复中断或格式异常，未提交这次回复。') from exc
+    if not finish:
+        raise RuntimeError('模型连接提前结束，未提交这次回复。')
+    if calls:
+        if finish == 'length' or any(not call['id'] or not call['function']['name'] for call in calls.values()):
+            raise RuntimeError('模型的工具调用流未完整生成，请恢复会话后重试。')
+        message['tool_calls'] = [calls[i] for i in sorted(calls)]
+    return {'choices': [{'message': message, 'finish_reason': finish}], 'usage': usage, 'model': returned_model}
+
+
+def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_tokens=None, temperature=None, on_delta=None):
     from ..configuration import effective_model
     config=effective_model(config)
     base_env = config.get("api_base_env", "EG_RAG_API_BASE")
@@ -58,20 +119,33 @@ def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_token
                 payload['messages'] = payload['messages'][:2] + payload['messages'][current:]
             if not fits():
                 raise ValueError('当前请求超出配置的上下文预算，请缩短本轮输入或减少检索片段。')
-    request = urllib.request.Request(
-        base + "/chat/completions", data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", **({"Authorization":"Bearer "+key} if key else {})})
+    streaming = on_delta is not None and config.get('provider') != 'local'
+    if streaming:
+        payload['stream'] = True
+        if config.get('provider') == 'deepseek':
+            payload['stream_options'] = {'include_usage': True}
     started = time.monotonic()
-    for attempt in range(3):
+    attempt = 0
+    while True:
+        request = urllib.request.Request(
+            base + "/chat/completions", data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", **({"Authorization":"Bearer "+key} if key else {})})
         try:
             with urllib.request.urlopen(request, timeout=300 if config.get('provider')=='local' else 90) as response:
-                result = json.load(response)
+                content_type = getattr(response, 'headers', {}).get('Content-Type', '')
+                result = _read_stream(response, on_delta) if streaming and 'text/event-stream' in content_type.lower() else json.load(response)
             break
         except urllib.error.HTTPError as exc:
             code = exc.code
             exc.close()
+            if streaming and code in {400, 415, 422, 501}:
+                streaming = False
+                payload.pop('stream', None)
+                payload.pop('stream_options', None)
+                continue
             if code in {429, 500, 502, 503, 504} and attempt < 2:
                 time.sleep(2 ** attempt)
+                attempt += 1
                 continue
             hints = {401: "请检查 API Key", 402: "请检查账户余额", 429: "请求受限，请稍后重试"}
             hint = hints.get(code, "请检查接口地址、模型名及工具调用支持")
@@ -88,7 +162,7 @@ def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_token
         output = {name: value for name, value in message.items()
                   if name in {"role", "content", "tool_calls", "reasoning_content"}}
         from ..observability import normalize_usage
-        output["_metrics"] = {"model": result.get("model", model), "usage": normalize_usage(result.get("usage")),
+        output["_metrics"] = {"model": result.get("model") or model, "usage": normalize_usage(result.get("usage")),
                               "latency_ms": round((time.monotonic() - started) * 1000, 2), "retries": attempt,
                               'finish_reason':result['choices'][0].get('finish_reason')}
         return output

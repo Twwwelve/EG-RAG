@@ -1772,3 +1772,4 @@ dialog::backdrop {
   .composer textarea { font-size:16px; }
   .references-toggle, .mobile-menu { min-height:40px; }
 }
+.reply-preview-text { white-space: pre-wrap; overflow-wrap: anywhere; }

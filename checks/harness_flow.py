@@ -136,6 +136,39 @@ class HarnessFlow(unittest.TestCase):
             api_chat([],config,allow_tools=False)
         self.assertEqual(json.loads(send.call_args.args[0].data)['response_format'],{'type':'json_object'})
 
+    def test_sse_rebuilds_tools_and_never_previews_reasoning_or_arguments(self):
+        chunks = [
+            {'choices': [{'delta': {'reasoning_content': '内部推理'}}]},
+            {'choices': [{'delta': {'content': '暂拟'}}]},
+            {'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': 'call1',
+                                                   'function': {'name': 'search_knowledge', 'arguments': '{"q'}}]}}]},
+            {'choices': [{'delta': {'tool_calls': [{'index': 0, 'function': {'arguments': '":1}'}}]},
+                          'finish_reason': 'tool_calls'}]},
+            {'choices': [], 'usage': {'total_tokens': 42}},
+        ]
+        body = ''.join('data: ' + json.dumps(chunk) + '\n\n' for chunk in chunks) + 'data: [DONE]\n\n'
+        response = io.BytesIO(body.encode())
+        response.headers = {'Content-Type': 'text/event-stream'}
+        config = {'api_base': 'https://example.invalid', 'api_key': 'fixture', 'model': 'fixture', 'provider': 'deepseek'}
+        previews = []
+        with patch('eg_rag.integrations.llm.urllib.request.urlopen', return_value=response) as send:
+            message = api_chat([], config, on_delta=previews.append)
+        self.assertEqual(message['reasoning_content'], '内部推理')
+        self.assertEqual(message['tool_calls'][0]['function']['arguments'], '{"q":1}')
+        self.assertEqual(message['_metrics']['usage']['total_tokens'], 42)
+        self.assertEqual(previews, ['暂拟', None, None])
+        self.assertTrue(json.loads(send.call_args.args[0].data)['stream'])
+
+    def test_aborted_sse_is_not_a_final_answer(self):
+        response = io.BytesIO(b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')
+        response.headers = {'Content-Type': 'text/event-stream'}
+        previews = []
+        config = {'api_base': 'https://example.invalid', 'api_key': 'fixture', 'model': 'fixture'}
+        with patch('eg_rag.integrations.llm.urllib.request.urlopen', return_value=response):
+            with self.assertRaisesRegex(RuntimeError, '未提交'):
+                api_chat([], config, on_delta=previews.append)
+        self.assertEqual(previews, ['partial'])
+
     def test_repeated_identical_tool_failure_does_not_repeat_side_effects(self):
         count = 0
         def client(messages, config):

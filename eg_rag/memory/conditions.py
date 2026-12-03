@@ -36,6 +36,10 @@ FOLLOW_UP = re.compile(r'重新.{0,5}(?:核算|计算|检查|生成)|(?:设计|�
 OPERATIVE = re.compile(r'^[\s]*(?:(?:请)?(?:把|将|要求)\s*)?', re.I)
 
 
+def design_names(question):
+    return {next(value for value in match.groups() if value) for match in DESIGN.finditer(question)}
+
+
 def normalize(field, raw):
     if field not in FIELDS or not isinstance(raw, str) or not 1 <= len(raw.strip()) <= 100:
         raise ValueError('请选择设计条件并填写有效值。')
@@ -137,7 +141,7 @@ class Conditions:
 
     def prepare(self, question, session_id, turn_id, previous_design=None):
         updates, conditional = explicit_conditions(question)
-        named = {next(value for value in match.groups() if value) for match in DESIGN.finditer(question)}
+        named = design_names(question)
         owner = self._owner(session_id)
         with closing(self.sessions.connect()) as db, db:
             if updates and not conditional and turn_id:

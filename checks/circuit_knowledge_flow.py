@@ -103,7 +103,7 @@ class CircuitKnowledgeFlow(unittest.TestCase):
             execute.assert_not_called()
         result = ask(self.kb, '运放手册与测量冲突', chat=lambda *args: {'content': '验证通过'})
         self.assertIn('尚未核实', result['answer'])
-        prior = [{'designs': [{'design_id': 'previous'}]}]
+        prior = [{'designs': [{'design_id': 'previous', 'kind': 'tmp117_design'}]}]
         self.assertFalse(design_enabled({'question': '改成 NE555 原理图', 'turns': prior}))
         self.assertTrue(design_enabled({'question': '改成 400 kHz', 'turns': prior}))
         agent = TaskAgent(self.kb.config_directory, lambda _: self.kb)
