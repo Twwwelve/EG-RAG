@@ -89,7 +89,15 @@ class AgentHandler(BaseHTTPRequestHandler):
                 self.send(service.history(path.rsplit("/", 1)[1], workspace_id))
             elif path.startswith("/api/jobs/"):
                 workspace = service.workspaces.get(workspace_id)
-                self.send(service.job(path.rsplit("/", 1)[1], workspace['id']))
+                remainder = path.removeprefix('/api/jobs/')
+                job_id, _, operation = remainder.partition('/')
+                if operation == 'stream':
+                    service.job(job_id, workspace['id'])
+                    self.stream(service.stream_job(job_id, workspace['id']))
+                elif not operation:
+                    self.send(service.job(job_id, workspace['id']))
+                else:
+                    self.send({'error': '接口不存在。'}, status=404)
             elif path == "/api/search":
                 self.send(service.knowledge(workspace_id).search(query.get("q", [""])[0], limit=12))
             elif path == "/api/document":
@@ -128,6 +136,21 @@ class AgentHandler(BaseHTTPRequestHandler):
                 self.send((ASSETS / name).read_bytes(), mime + "; charset=utf-8")
         except (ValueError, OSError, sqlite3.Error, ImportError, RuntimeError) as exc:
             self.send({"error": str(exc)}, status=400)
+
+    def stream(self, events):
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.end_headers()
+        try:
+            self.connection.settimeout(20)
+            for event in events:
+                data = ': heartbeat' if event is None else 'data: ' + json.dumps(event, ensure_ascii=False)
+                self.wfile.write((data + '\n\n').encode('utf-8'))
+                self.wfile.flush()
+        except OSError:
+            return
 
     def document(self, relative, workspace_id=None):
         vault = self.server.service.knowledge(workspace_id).vault

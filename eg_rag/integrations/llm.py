@@ -55,7 +55,7 @@ def _read_stream(response, on_delta):
                     fields = fragment.get('function') or {}
                     for key in ('name', 'arguments'):
                         call['function'][key] += fields.get(key) or ''
-                if fragments:
+                if fragments or delta.get('clear_preview') is True:
                     on_delta(None)
                 elif not calls and isinstance(delta.get('content'), str) and delta['content']:
                     on_delta(delta['content'])
@@ -119,7 +119,7 @@ def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_token
                 payload['messages'] = payload['messages'][:2] + payload['messages'][current:]
             if not fits():
                 raise ValueError('当前请求超出配置的上下文预算，请缩短本轮输入或减少检索片段。')
-    streaming = on_delta is not None and config.get('provider') != 'local'
+    streaming = on_delta is not None
     if streaming:
         payload['stream'] = True
         if config.get('provider') == 'deepseek':

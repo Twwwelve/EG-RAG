@@ -1,6 +1,7 @@
 """Application services shared by local web routes."""
 
 import copy
+import logging
 import threading
 import time
 from contextlib import closing
@@ -26,6 +27,7 @@ class AgentService:
         self.workspaces = Workspaces(self.settings)
         self.jobs = {}
         self.lock = threading.Lock()
+        self.job_changed = threading.Condition(self.lock)
         self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="agent")
         self.monitor = Monitor(self.settings.path.parent / 'runtime/observability.sqlite3')
         self.reviewer = OnlineReviewer(self.monitor)
@@ -118,6 +120,7 @@ class AgentService:
         with self.lock:
             job = self.jobs[job_id]
             job.update(status="running", phase="正在思考")
+            self.job_changed.notify_all()
             session_id = job["session_id"]
 
         def record(kind, **details):
@@ -130,12 +133,16 @@ class AgentService:
                     job['phase']='正在生成原理图并运行网表核验 / ERC'
                 if kind=='tool_started' and details.get('name')=='build_tmp117_pcb':
                     job['phase']='正在生成原理图和 PCB，执行自动布局 / 布线 / DRC'
+                if kind=='tool_started' and details.get('name') in {'import_kicad_project', 'edit_kicad_project'}:
+                    job['phase']='正在检查 KiCad 原理图和 PCB'
                 if kind == "tool_result":
                     job["events"].append({"tool": details.get("name"), "failed": tool_failed(details.get('result'))})
+                self.job_changed.notify_all()
 
         def publish(fragment):
             with self.lock:
                 job['preview'] = (job['preview'] + fragment) if fragment is not None else ''
+                self.job_changed.notify_all()
 
         chat = partial(api_chat, on_delta=publish)
         try:
@@ -143,16 +150,43 @@ class AgentService:
                 result = resume_query(knowledge, session_id, chat=chat, record=record)
             else:
                 result = run_query(knowledge, question, chat=chat, session_id=session_id, record=record)
-            with self.lock:
-                job.update(status="completed", phase="已完成", result=result)
-            # Quality evaluation runs separately and never changes a delivered answer.
-            try:
-                self.reviewer.submit(result['run_id'], knowledge.config)
-            except Exception:
-                self.monitor.automatic(result['run_id'], {'status':'failed','error':'未能安排自动评审，可手动重试。'})
         except Exception as exc:
             with self.lock:
                 job.update(status="failed", phase="请求未完成", error=str(exc), preview="")
+                self.job_changed.notify_all()
+            return
+        with self.lock:
+            if job['preview'] != result.get('answer'):
+                job['preview'] = ''
+            job.update(status="completed", phase="已完成", result=result)
+            self.job_changed.notify_all()
+        # Review runs after delivery. Its failures cannot roll back committed history.
+        if run_id := result.get('run_id'):
+            try:
+                self.reviewer.submit(run_id, knowledge.config)
+            except Exception:
+                try:
+                    self.monitor.automatic(run_id, {'status': 'failed', 'error': '未能安排自动评审，可手动重试。'})
+                except Exception:
+                    logging.getLogger(__name__).warning('Unable to record review failure for run %s', run_id)
+
+    def stream_job(self, job_id, workspace_id):
+        previous = None
+        while True:
+            with self.job_changed:
+                job = self.jobs.get(job_id)
+                if not job or job['workspace_id'] != workspace_id:
+                    return
+                current = {key: job[key] for key in ('status', 'phase', 'preview', 'error') if key in job}
+                if current == previous:
+                    if self.job_changed.wait(timeout=12):
+                        continue
+                    current = None
+            yield current
+            if current:
+                previous = current
+                if current['status'] in {'completed', 'failed'}:
+                    return
 
     def job(self, job_id, workspace_id=None):
         with self.lock:

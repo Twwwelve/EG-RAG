@@ -12,6 +12,9 @@ from unittest.mock import patch
 from eg_rag.agent import conversation_history, run_query
 from eg_rag.api.web import AgentHTTPServer
 from eg_rag.design.chat import DesignArtifacts, ROOT
+from eg_rag.design.imported_project import ImportedProjects
+from eg_rag.design.kicad_document import Documents
+from eg_rag.integrations.kicad import digest
 from eg_rag.knowledge import Knowledge
 from eg_rag.tools import execute_tool
 
@@ -155,6 +158,73 @@ class DesignChatFlow(unittest.TestCase):
                 self.assertEqual(report['violations'],[]);self.assertEqual(report['unconnected_items'],[]);self.assertEqual(report['schematic_parity'],[])
         finally:
             server.shutdown();thread.join(timeout=3);server.server_close()
+
+    @unittest.skipUnless((ROOT/'tools/freerouting/2.6.0/freerouting-cli.exe').exists(), 'Prepare the PCB toolchain first')
+    def test_import_existing_board_edit_from_new_chat_and_keep_baseline(self):
+        generated = DesignArtifacts(self.kb).build({}, generate_pcb=True)
+        self.assertEqual(generated['status'], 'verified', generated.get('error'))
+        source = Path(generated['directory'])
+        original = {path.name: digest(path) for path in source.glob('*.kicad_*')}
+        project = Knowledge(self.config, overrides={'project_id': 'import-fixture', 'project_directory': str(source)})
+        registered = ImportedProjects(project)
+
+        def tool_reply(name, arguments):
+            return {'tool_calls': [{'id': name, 'function': {'name': name, 'arguments': json.dumps(arguments)}}]}
+
+        def importing(messages, config):
+            self.assertTrue(config['_kicad_project'])
+            if messages[-1]['role'] == 'tool':
+                return {'content': '导入完成。'}
+            return tool_reply('import_kicad_project', {'name': '测温板', 'path': 'tmp117_m0.kicad_sch'})
+
+        base = run_query(project, '把 tmp117_m0.kicad_sch 导入为 KiCad 工程测温板。',
+                         session_id='import', chat=importing)['designs'][0]
+        self.assertEqual(base['status'], 'verified', json.dumps({key: base.get(key) for key in ('error', 'checks', 'pcb', 'findings')}))
+
+        def editing(messages, config):
+            self.assertTrue(config['_kicad_project'])
+            if messages[-1]['role'] == 'user':
+                return tool_reply('inspect_kicad_project', {'name': '测温板', 'query': 'R1'})
+            observed = json.loads(messages[-1]['content'])
+            if 'inventory' in observed:
+                return tool_reply('edit_kicad_project', {'name': '测温板', 'revision': observed['revision'],
+                  'operations': [{'op': 'set_value', 'ref': 'R1', 'value': '4.7k'}]})
+            return {'content': '检查结束。'}
+
+        new = run_query(project, '续做 KiCad 工程测温板，R1 改为 4.7k，重新跑 ERC 和 DRC。',
+                        session_id='edit', chat=editing)['designs'][0]
+        self.assertEqual(new['status'], 'verified', json.dumps({key: new.get(key) for key in ('error', 'checks', 'pcb', 'findings')}))
+        self.assertEqual(new['parent_revision'], base['revision'])
+        self.assertEqual(new['checks']['erc_exit_code'], 0)
+        self.assertEqual(new['pcb']['drc_exit_code'], 0)
+        inspected = registered.inspect('测温板', 'R1')
+        for result in inspected['inventory'].values():
+            self.assertEqual(result['components'], [{'ref': 'R1', 'value': '4.7k'}])
+        self.assertEqual({path.name: digest(path) for path in source.glob('*.kicad_*')}, original)
+        self.assertTrue(registered.file(new['revision'], 'bundle')[0].is_file())
+        rejected = registered.edit('测温板', new['revision'],
+            [{'op': 'move_footprint', 'ref': 'U1', 'x_mm': 0, 'y_mm': 0}], action_id='bad-layout')
+        self.assertEqual(rejected['status'], 'failed')
+        self.assertEqual(registered.inspect('测温板')['revision'], new['revision'])
+        replay = registered.edit('测温板', new['revision'], rejected['operations'], action_id='bad-layout')
+        self.assertEqual(replay['revision'], rejected['revision'])
+        with self.assertRaisesRegex(ValueError, '修订'):
+            registered.edit('测温板', base['revision'], [])
+        isolated = Knowledge(self.config, overrides={'project_id': 'other', 'project_directory': str(source)})
+        with self.assertRaisesRegex(ValueError, '当前工作区'):
+            ImportedProjects(isolated).inspect('测温板')
+
+    def test_kicad_structural_patch_is_lossless_for_unrelated_fields(self):
+        sch = '(kicad_sch (symbol (property "Reference" "R1") (property "Value" "1k")) (text "Before"))'
+        pcb = '(kicad_pcb (footprint "R" (at 1 2 90) (fp_text reference "R1") (fp_text value "1k")) (segment))'
+        documents = Documents(sch, pcb)
+        files = documents.edited([{'op': 'set_value', 'ref': 'R1', 'value': '2k'},
+                                  {'op': 'replace_text', 'file': 'schematic', 'old': 'Before', 'text': 'After'},
+                                  {'op': 'move_footprint', 'ref': 'R1', 'x_mm': 3, 'y_mm': 4.5}])
+        self.assertEqual(files['schematic'], sch.replace('"1k"', '"2k"').replace('"Before"', '"After"'))
+        self.assertEqual(files['pcb'], pcb.replace('"1k"', '"2k"').replace('(at 1 2 90)', '(at 3 4.5 90)'))
+        with self.assertRaisesRegex(ValueError, '层级'):
+            Documents('(kicad_sch (sheet))', pcb)
 
 
 if __name__=='__main__':unittest.main()

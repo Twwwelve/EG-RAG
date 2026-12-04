@@ -379,7 +379,7 @@ async function showDesignReport(design, key, title) {
 function designCard(design) {
   const card = element('section', 'design-card');
   const top = element('div', 'design-card-heading');
-  const isBoard = design.kind === 'tmp117_pcb';
+  const isBoard = ['tmp117_pcb', 'kicad_revision'].includes(design.kind);
   const review = design.conditions_need_review;
   const badge = review ? '条件已变更 · 待复核' : design.status === 'verified' ? (isBoard ? 'PCB 通过' : '核验通过') : '未通过';
   top.append(element('strong', '', design.title), element('span', `design-status ${!review && design.status === 'verified' ? 'verified' : 'failed'}`, badge));
@@ -501,18 +501,6 @@ function renderReplyPreview(text, follow = true) {
   }
   preview.lastElementChild.textContent = text;
   if (follow && nearEnd) scroll.scrollTop = scroll.scrollHeight;
-}
-
-async function revealCompletedReply(answer, active, update) {
-  if (!answer || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const characters = Array.from(answer);
-  const step = Math.max(1, Math.ceil(characters.length / 60));
-  let shown = '';
-  for (let i = 0; i < characters.length && active(); i += step) {
-    shown += characters.slice(i, i + step).join('');
-    update(shown);
-    if (i + step < characters.length) await new Promise(resolve => setTimeout(resolve, 25));
-  }
 }
 
 function renderSessions() {
@@ -759,34 +747,53 @@ async function poll(id, jobId, workspaceId) {
     else state.previews.delete(key);
     if (active()) renderReplyPreview(text);
   };
+  const path = '/api/jobs/' + encodeURIComponent(jobId);
+  const showProgress = job => {
+    if (active()) $('#working-label').textContent = job.phase;
+    if ((job.preview || '') !== (state.previews.get(key) || '')) update(job.preview);
+  };
   try {
-    while (true) {
-      const job = await api('/api/jobs/' + encodeURIComponent(jobId), undefined, workspaceId);
-      if (active()) $('#working-label').textContent = job.phase;
-      if (['completed', 'failed'].includes(job.status)) {
-        if (job.status === 'completed' && !state.previews.has(key) && active()) {
-          await revealCompletedReply(job.result?.answer, active, update);
-        }
-        if (job.status === 'failed') update('');
-        state.previews.delete(key);
-        state.jobs.delete(key);
-        if (state.workspaceId !== workspaceId) break;
-        await refresh(workspaceId);
-        if (active()) {
-          await selectSession(id);
-          if (job.status === 'failed') showError(job.error);
-          updateComposer();
-        }
-        break;
+    let job = await streamJob(path, workspaceId, showProgress);
+    while (!job) {
+      const snapshot = await api(path, undefined, workspaceId);
+      showProgress(snapshot);
+      if (['completed', 'failed'].includes(snapshot.status)) job = snapshot;
+      else await new Promise(resolve => setTimeout(resolve, 750));
+    }
+    if (job.status === 'failed') update('');
+    state.previews.delete(key);
+    state.jobs.delete(key);
+    if (state.workspaceId === workspaceId) {
+      await refresh(workspaceId);
+      if (active()) {
+        await selectSession(id);
+        if (job.status === 'failed') showError(job.error);
+        updateComposer();
       }
-      if ((job.preview || '') !== (state.previews.get(key) || '')) update(job.preview);
-      await new Promise((resolve) => setTimeout(resolve, 'preview' in job && active() ? 240 : 750));
     }
   } catch (error) {
     update('');
     state.jobs.delete(key);
     if (active()) { showError(error.message); updateComposer(); }
   } finally { state.polling.delete(jobId); }
+}
+
+function streamJob(path, workspaceId, onProgress) {
+  if (!('EventSource' in window)) return Promise.resolve(null);
+  return new Promise(resolve => {
+    const address = new URL(path + '/stream', location.origin);
+    address.searchParams.set('workspace_id', workspaceId);
+    const stream = new EventSource(address);
+    const finish = job => { stream.close(); resolve(job); };
+    stream.onmessage = event => {
+      try {
+        const job = JSON.parse(event.data);
+        onProgress(job);
+        if (['completed', 'failed'].includes(job.status)) finish(job);
+      } catch { finish(null); }
+    };
+    stream.onerror = () => finish(null);
+  });
 }
 
 function settingsProvider(choice,base,previous={}) {
@@ -1088,7 +1095,8 @@ document.addEventListener('keydown', (event) => {
 $('#panel-references-tab').onclick = () => showReferences(state.evidence);
 $('#panel-files-tab').onclick = () => {
   const design = state.artifact?.design || [...state.messages].reverse().flatMap(message => [...(message.designs || [])].reverse())[0];
-  if (design) openDesignFile(design, state.artifact?.key || (design.kind === 'tmp117_pcb' ? 'pcb_top' : 'preview'));
+  if (design) openDesignFile(design, state.artifact?.key || (design.kind === 'kicad_revision' ? 'schematic' :
+    design.kind === 'tmp117_pcb' ? 'pcb_top' : 'preview'));
   else { setPanelMode('files'); $('#artifact-title').textContent = '生成文件'; $('#artifact-files').replaceChildren(); $('#artifact-toolbar').replaceChildren(); $('#artifact-content').replaceChildren(element('p','task-muted','本会话尚未生成文件')); }
 };
 

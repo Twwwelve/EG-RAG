@@ -9,7 +9,7 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from .tools import execute_tool
+from .tools import KICAD_PROJECT_NAMES, execute_tool
 from .memory.conditions import Conditions, FIELDS
 from .harness import DISPUTE, cad_target, design_enabled, needs_candidate_search, requested_cad, request_context, reconcile_citations, tool_failed, needs_engineering_context
 from .circuit_review import missing_review
@@ -42,6 +42,18 @@ class ConversationState(TypedDict, total=False):
     active_design: str | None
     condition_retried: bool
     condition_errors: dict[str, str]
+    imported_project: str
+
+
+def kicad_project_turn(state):
+    question = state.get('question', '')
+    if re.search(r'KiCad|\.kicad_(?:sch|pcb|pro)|导入.{0,10}(?:工程|图纸|原理图|PCB)|续做|(?:修改|继续).{0,12}工程|重新跑.{0,8}(?:ERC|DRC)', question, re.I):
+        return True
+    if state.get('imported_project') and re.search(r'替换|移动|重跑|(?:改|调整).{0,16}(?:器件|位号|标注|阻值|封装)|(?:ERC|DRC)', question, re.I):
+        return True
+    latest = state.get('turns', [])[-1:]
+    return bool(latest and re.search(r'继续|改|替换|移动|重跑|核验|工程', question) and any(
+        item.get('kind') == 'kicad_revision' for item in latest[0].get('designs', [])))
 
 
 def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, domain_prompt=None, cad_prompt=None):
@@ -110,6 +122,13 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         selected_prompt = domain_prompt if domain_prompt and engineering else system_prompt
         if cad and cad_prompt:
             selected_prompt += '\n' + cad_prompt
+        imported = bool(directory and kicad_project_turn(state))
+        if imported:
+            context += ('\n已有 KiCad 工程用 import_kicad_project、inspect_kicad_project、edit_kicad_project。'
+                        '用户点名已导入工程时先获取当前修订。按用户指示修改后实际运行检查并报告结果。'
+                        '区分新建 TMP117 与续做已导入工程。不得用新工程替换既有设计。')
+            if state.get('imported_project'):
+                context += '\n本会话已查看的工程名称（供继续操作）：' + json.dumps(state['imported_project'], ensure_ascii=False)
         target = None if knowledge.config.get('goal_mode') else cad_target(state)
         if target and target['origin'] != 'explicit':
             previous = target.get('design', {})
@@ -151,7 +170,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         emit('model_started')
         try:
             message = chat(messages, {**knowledge.config, '_engineering': engineering, '_cad_enabled': cad,
-                                      '_budget_context': True})
+                                      '_kicad_project': imported, '_budget_context': True})
         except Exception:
             emit("model_error", metrics={"latency_ms": round((time.monotonic() - started) * 1000, 2)})
             raise
@@ -194,6 +213,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         reviews = list(state.get('reviews', []))
         review_required = state.get('review_required', False)
         condition_errors = dict(state.get('condition_errors', {}))
+        imported_project = state.get('imported_project', '')
         # Commit each tool result separately, so pausing between calls does not replay completed tools.
         for call in pending_calls(state)[:1]:
             started = time.monotonic()
@@ -246,6 +266,15 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                         result = {**result, 'condition_snapshot': {'design': memory['design'], 'versions': condition_versions}}
                     if result.get('design_id'):designs.append(result)
                     evidence.update({item['id']:item for item in result.get('evidence',[])})
+                elif name in KICAD_PROJECT_NAMES:
+                    if not kicad_project_turn(state):
+                        raise ValueError('本轮需要先明确要操作的 KiCad 工程。')
+                    action_id = f'{state.get("session_id")}:{state.get("turn_id")}:{call["id"]}'
+                    result = execute_tool(knowledge, name, arguments, context={'session_id': state.get('session_id'),
+                                                                             'action_id': action_id})
+                    imported_project = arguments['name']
+                    if result.get('design_id') and all(item['design_id'] != result['design_id'] for item in designs):
+                        designs.append(result)
                 elif name == 'review_circuit_claim':
                     history_designs = [d for t in state.get('turns', []) for d in t.get('designs', [])]
                     result = execute_tool(knowledge, name, arguments,
@@ -276,7 +305,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             messages.append({"role": "tool", "tool_call_id": call["id"],
                              "content": json.dumps(result, ensure_ascii=False)})
         return {"messages": messages, "evidence": evidence, "designs": designs, 'failed_tool_attempts': attempts,
-                'reviews': reviews, 'review_required': review_required, 'condition_errors': condition_errors}
+                'reviews': reviews, 'review_required': review_required, 'condition_errors': condition_errors,
+                'imported_project': imported_project}
 
     def finish(state):
         answer = state["messages"][-1]["content"]
@@ -290,6 +320,11 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         return {"answer": answer, "status": "completed", "turns": [*state.get("turns", []), turn]}
 
     def validate(state):
+        imported = next((item for item in reversed(state.get('designs', [])) if item.get('kind') == 'kicad_revision'), None)
+        if imported and imported['status'] == 'failed':
+            action = '修改未通过，本次修订供排查。' if imported['parent_revision'] else '工程已导入，基线检查未通过。'
+            answer = action + imported['error'] + '检查结果见工程卡片。'
+            return {'messages': [*state['messages'][:-1], {'role': 'assistant', 'content': answer}], 'status': 'validated'}
         current = max((i for i, m in enumerate(state['messages']) if m.get('role') == 'user'), default=-1)
         condition_error = next(iter(state.get('condition_errors', {}).values()), None)
         if condition_error:

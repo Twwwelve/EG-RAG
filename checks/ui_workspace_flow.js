@@ -63,10 +63,6 @@ async function exercise() {
     check(!button('reply-preview').querySelector('img'), 'preview renders as text');
     renderReplyPreview('');
     check(!button('reply-preview'), 'tool phase clears preview');
-    const typing=[];
-    await revealCompletedReply('逐字输出', ()=>true, text=>typing.push(text));
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
-      check(typing.join('/')==='逐/逐字/逐字输/逐字输出','nonstream replies are revealed progressively');
     openSessionCleanup('delete','first','历史');
     check(button('session-clean-dialog').open,'delete confirmation visible');
     check(button('session-clean-description').textContent.includes('不可撤销'),'delete consequence shown');

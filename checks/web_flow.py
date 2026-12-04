@@ -56,7 +56,15 @@ class WebFlow(unittest.TestCase):
                     progress = request(address)
                     self.assertEqual(progress['status'], 'running')
                     self.assertEqual(progress['preview'], 'first')
-                    release.set()
+                    stream_url = f'http://127.0.0.1:{server.server_port}' + address + '/stream'
+                    with opener.open(stream_url, timeout=5) as stream:
+                        self.assertIn('text/event-stream', stream.headers['Content-Type'])
+                        first_event = json.loads(stream.readline().decode().removeprefix('data: '))
+                        self.assertEqual(first_event['preview'], 'first')
+                        release.set()
+                        events = [json.loads(line.decode().removeprefix('data: '))
+                                  for line in stream if line.startswith(b'data: ')]
+                        self.assertEqual(events[-1]['status'], 'completed')
                     for _ in range(100):
                         if request(address)['status'] != 'running':
                             break

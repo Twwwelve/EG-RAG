@@ -12,6 +12,40 @@ from uuid import uuid4
 MODEL_NAME='eg-qwen-lora-v4'
 
 
+class VisibleText:
+    """Filter split tool and reasoning delimiters before publishing text."""
+    def __init__(self, publish):
+        self.publish = publish
+        self.pending = ''
+        self.mode = 'text'
+
+    def receive(self, text, final=False):
+        self.pending += text
+        while self.mode != 'hidden':
+            markers = {'<tool_call>': 'hidden', '<|im_end|>': 'hidden', '<|endoftext|>': 'hidden'}
+            markers.update({'<think>': 'reasoning'} if self.mode == 'text' else {'</think>': 'text'})
+            matches = [(self.pending.index(marker), marker) for marker in markers if marker in self.pending]
+            if matches:
+                start, marker = min(matches)
+                self._show(self.pending[:start])
+                self.pending = self.pending[start + len(marker):]
+                self.mode = markers[marker]
+                if marker == '<tool_call>':
+                    self.publish(None)
+                continue
+            saved = max((size for marker in markers for size in range(1, len(marker))
+                         if self.pending.endswith(marker[:size])), default=0)
+            end = len(self.pending) - saved
+            self._show(self.pending[:end])
+            self.pending = '' if final else self.pending[end:]
+            return
+        self.pending = ''
+
+    def _show(self, text):
+        if self.mode == 'text' and text:
+            self.publish(text)
+
+
 def project_history(messages, *, include_history=True):
     """Match the adapter's single-user tool trajectories without erasing history."""
     current=max((i for i,m in enumerate(messages) if m.get('role')=='user'),default=-1)
@@ -41,7 +75,7 @@ def completion_message(raw):
         calls.append({'id':'call_'+uuid4().hex,'type':'function','function':
                       {'name':value['name'],'arguments':json.dumps(value['arguments'],ensure_ascii=False)}})
     if len(calls)>4:raise ValueError('Excessive model tool calls')
-    content=re.sub(r'<tool_call>.*?</tool_call>','',raw,flags=re.S).strip()
+    content=re.sub(r'<tool_call>.*?</tool_call>|<think>.*?(?:</think>|$)','',raw,flags=re.S).strip()
     result={'role':'assistant','content':content or None}
     if calls:result['tool_calls']=calls
     return result
@@ -67,9 +101,8 @@ class QwenEngine:
         self.lock=threading.Lock()
         self.queue=threading.BoundedSemaphore(4)
 
-    def complete(self,payload):
+    def complete(self,payload,on_delta=None):
         if payload.get('model')!=MODEL_NAME:raise ValueError('Unknown local model')
-        if payload.get('stream'):raise ValueError('Streaming is not supported')
         messages=payload.get('messages')
         if not isinstance(messages,list) or not messages or len(messages)>200:raise ValueError('Invalid messages')
         if any(not isinstance(m,dict) or m.get('role') not in {'system','user','assistant','tool'} for m in messages):
@@ -95,8 +128,19 @@ class QwenEngine:
                 budget=min(limit,2048,16384-prompt)
                 if budget<=0:raise ValueError('context_limit')
                 inputs=inputs.to(self.model.device)
+                generation = {}
+                if on_delta is not None:
+                    from transformers import TextStreamer
+                    visible = VisibleText(on_delta)
+
+                    class ReplyStreamer(TextStreamer):
+                        def on_finalized_text(self, text, stream_end=False):
+                            visible.receive(text, stream_end)
+
+                    generation['streamer'] = ReplyStreamer(self.tokenizer, skip_prompt=True, skip_special_tokens=False)
                 with self.torch.inference_mode():
-                    output=self.model.generate(**inputs,do_sample=False,max_new_tokens=budget,pad_token_id=self.tokenizer.pad_token_id)
+                    output=self.model.generate(**inputs,do_sample=False,max_new_tokens=budget,
+                                               pad_token_id=self.tokenizer.pad_token_id,**generation)
                 ids=output[0,prompt:].tolist()
                 eos=self.model.generation_config.eos_token_id
                 eos={eos} if isinstance(eos,int) else set(eos or [])
@@ -141,19 +185,56 @@ class LocalHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.trusted():return self.reply(403,{'error':{'message':'Loopback client required'}})
         if self.path!='/v1/chat/completions':return self.reply(404,{'error':{'message':'Not found'}})
+        streaming = False
+
+        def event(value):
+            nonlocal streaming
+            if not streaming:
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                streaming = True
+            encoded = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+            self.wfile.write(('data: ' + encoded + '\n\n').encode('utf-8'))
+            self.wfile.flush()
+
+        def publish(fragment):
+            if fragment is not None:
+                event({'choices': [{'index': 0, 'delta': {'content': fragment}}]})
+            else:
+                event({'choices': [{'index': 0, 'delta': {'clear_preview': True}}]})
+
+        def failure(status, message):
+            data = {'error': {'message': message}}
+            if streaming:
+                event(data)
+            else:
+                self.reply(status, data)
+
         try:
             length=int(self.headers.get('Content-Length','0'))
             if not 0<length<=2_000_000:raise ValueError('Request size invalid')
             self.connection.settimeout(15)
             payload=json.loads(self.rfile.read(length))
             if not isinstance(payload,dict):raise ValueError('Object required')
-            self.reply(200,self.server.engine.complete(payload))
-        except BlockingIOError:self.reply(503,{'error':{'message':'Local model busy'}})
+            if not payload.get('stream'):
+                return self.reply(200, self.server.engine.complete(payload))
+            result = self.server.engine.complete(payload, on_delta=publish)
+            choice = result['choices'][0]
+            calls = choice['message'].get('tool_calls', [])
+            delta = {'tool_calls': [{'index': index, **call} for index, call in enumerate(calls)]} if calls else {}
+            event({'model': result['model'], 'usage': result['usage'],
+                   'choices': [{'index': 0, 'delta': delta, 'finish_reason': choice['finish_reason']}]})
+            event('[DONE]')
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except BlockingIOError:failure(503, 'Local model busy')
         except (ValueError,TypeError,KeyError) as exc:
             code='context_limit' if str(exc)=='context_limit' else 'invalid_request_or_tool_output'
             print(json.dumps({'event':'local_rejection','code':code,'exception':type(exc).__name__}),flush=True)
-            self.reply(400,{'error':{'message':code}})
-        except Exception:self.reply(500,{'error':{'message':'Local inference failed; inspect local service log'}})
+            failure(400, code)
+        except Exception:failure(500, 'Local inference failed; inspect local service log')
 
 
 def main():

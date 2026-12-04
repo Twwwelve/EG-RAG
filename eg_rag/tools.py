@@ -38,6 +38,32 @@ PROJECT_TOOLS = [
             "required": ["path", "content"], "additionalProperties": False}}},
 ]
 
+KICAD_PROJECT_TOOLS = [
+    {"type": "function", "function": {
+        "name": "import_kicad_project",
+        "description": "在用户要求导入时，从绑定文件夹读取同目录同名的原理图和 PCB，按 name 登记，并运行基线 ERC/DRC。path 是 .kicad_sch 相对路径。返回可跨会话沿用的工程修订。",
+        "parameters": {"type": "object", "properties": {"name": {"type": "string"}, "path": {"type": "string"}},
+                       "required": ["name", "path"], "additionalProperties": False}}},
+    {"type": "function", "function": {
+        "name": "inspect_kicad_project",
+        "description": "按工程名称查看当前修订、器件位号与标注。新会话续做或修改前读取此工具。query 可过滤位号或标注。名称不确定时先询问。",
+        "parameters": {"type": "object", "properties": {"name": {"type": "string"}, "query": {"type": "string"}},
+                       "required": ["name"], "additionalProperties": False}}},
+    {"type": "function", "function": {
+        "name": "edit_kicad_project",
+        "description": "按用户需求修改已导入工程的副本，重跑 ERC/DRC，检查通过才推进当前修订。以 inspect 的 revision 为基线。operations 支持 set_value(op,ref,value) 同步修改两份文件的器件值，replace_text(op,file,old,text) 改 schematic 或 pcb 的唯一标注，move_footprint(op,ref,x_mm,y_mm) 改绝对坐标。空列表只重跑校验。移动不会重布线。失败时按报告修正允许的修改，禁止为过检弱化规则。",
+        "parameters": {"type": "object", "properties": {
+            "name": {"type": "string"}, "revision": {"type": "string"},
+            "operations": {"type": "array", "maxItems": 30, "items": {
+                "type": "object", "properties": {"op": {"type": "string"}, "ref": {"type": "string"},
+                    "value": {"type": "string"}, "file": {"type": "string"}, "old": {"type": "string"},
+                    "text": {"type": "string"}, "x_mm": {"type": "number"}, "y_mm": {"type": "number"}},
+                "required": ["op"], "additionalProperties": False}}},
+            "required": ["name", "revision", "operations"], "additionalProperties": False}}},
+]
+
+KICAD_PROJECT_NAMES = {tool['function']['name'] for tool in KICAD_PROJECT_TOOLS}
+
 DESIGN_TOOLS = [{"type":"function","function":{
     "name":"build_tmp117_schematic",
     "description":"依据知识库已核验器件规则设计 TMP117AIDRVR 电路，计算上拉、地址接线与 ALERT 外围/主机初始化配置，实际生成原理图并按网表和 ERC 有限自动修复。供电1.7–5.5V受温度约束，I²C1–400kHz，七位地址0x48–0x4B。主机电平/上拉电压等于供电，无其他并联上拉；仅WSON-6 DRV，无PCB或实物验证。多轮修改时传入全部已确认参数，不能恢复默认值覆盖用户之前要求。",
@@ -58,7 +84,7 @@ DESIGN_TOOLS.append({'type':'function','function':{
         'board_width_mm':{'type':'number','minimum':28,'maximum':60},
         'board_height_mm':{'type':'number','minimum':24,'maximum':60}}}}})
 
-TOOLS = KNOWLEDGE_TOOLS + [REVIEW_TOOL] + PROJECT_TOOLS + DESIGN_TOOLS
+TOOLS = KNOWLEDGE_TOOLS + [REVIEW_TOOL] + PROJECT_TOOLS + KICAD_PROJECT_TOOLS + DESIGN_TOOLS
 
 
 def tools_for_turn(config):
@@ -67,6 +93,8 @@ def tools_for_turn(config):
         selected.append(REVIEW_TOOL)
     if config.get('project_directory'):
         selected.extend(PROJECT_TOOLS)
+        if config.get('_kicad_project'):
+            selected.extend(KICAD_PROJECT_TOOLS)
     if config.get('_cad_enabled'):
         selected.extend(DESIGN_TOOLS)
     return selected
@@ -83,6 +111,17 @@ def execute_tool(knowledge, name, arguments, *, context=None):
     if name in {'build_tmp117_schematic','build_tmp117_pcb'}:
         from .design.chat import DesignArtifacts
         return DesignArtifacts(knowledge).build(arguments,session_id=(context or {}).get('session_id'),generate_pcb=name=='build_tmp117_pcb')
+    if name in KICAD_PROJECT_NAMES:
+        from .design.imported_project import ImportedProjects
+        store = ImportedProjects(knowledge)
+        context = context or {}
+        if name == 'import_kicad_project' and set(arguments) == {'name', 'path'}:
+            return store.import_project(**arguments, session_id=context.get('session_id'))
+        if name == 'inspect_kicad_project' and 'name' in arguments and set(arguments) <= {'name', 'query'}:
+            return store.inspect(**arguments)
+        if name == 'edit_kicad_project' and set(arguments) == {'name', 'revision', 'operations'}:
+            return store.edit(**arguments, session_id=context.get('session_id'), action_id=context.get('action_id'))
+        raise ValueError('KiCad 工程工具参数缺失或含未知字段。')
     if name == "search_knowledge":
         if set(arguments) - {"query", "part", "limit"}:
             raise ValueError("search_knowledge 包含未知参数。")

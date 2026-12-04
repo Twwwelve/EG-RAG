@@ -59,6 +59,8 @@ class ProjectFiles:
 
     def write(self, path, content, expected_sha256=None):
         target = self.resolve(path)
+        if target.suffix.lower() in {'.kicad_sch', '.kicad_pcb', '.kicad_pro', '.kicad_dru'}:
+            raise ValueError('KiCad 工程使用专用导入与修改工具，修改后会产生带检查结果的修订。')
         if not isinstance(content, str) or (expected_sha256 is not None and not isinstance(expected_sha256, str)):
             raise ValueError("content 和 expected_sha256 需要为字符串。")
         data = content.encode("utf-8")
