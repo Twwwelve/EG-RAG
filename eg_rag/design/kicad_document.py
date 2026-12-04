@@ -9,6 +9,8 @@ import re
 
 
 TOKEN = re.compile(r'\s+|[()]|"(?:[^"\\]|\\.)*"|[^\s()"]+')
+ROUTE_FIELDS = {'op', 'net', 'layer', 'width_mm'}
+VIA_FIELDS = {'via_diameter_mm', 'via_drill_mm'}
 
 
 @dataclass(slots=True)
@@ -239,8 +241,9 @@ class Documents:
                     raise ValueError('原理图导线需要一段非零长度的横线或竖线。')
                 for index, coordinate in enumerate(new, 1):
                     replace(scope, points[operation['end']].get(index), coordinate)
-            elif kind == 'reroute_net' and set(operation) == {'op', 'net', 'layer', 'width_mm'}:
-                continue
+            elif kind == 'reroute_net':
+                if set(operation) not in (ROUTE_FIELDS, ROUTE_FIELDS | VIA_FIELDS):
+                    raise ValueError('跨层布线需同时指定过孔外径和钻孔直径。')
             else:
                 raise ValueError('不支持的 KiCad 修改或参数。')
         result = dict(self.text)

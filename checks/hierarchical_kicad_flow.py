@@ -11,7 +11,7 @@ from eg_rag.agent import run_query
 from eg_rag.design.chat import ROOT
 from eg_rag.design.imported_project import ImportedProjects
 from eg_rag.design.kicad_document import parse, sheet_tree
-from eg_rag.design.kicad_topology import compare
+from eg_rag.design.kicad_topology import board_route_audit, compare, routing_options
 from eg_rag.integrations.kicad import KiCad, digest
 from eg_rag.knowledge import Knowledge
 
@@ -24,7 +24,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 import pcbnew as p
 
-root, directory = map(Path, sys.argv[1:])
+root, directory = map(Path, sys.argv[1:3])
+cross = sys.argv[3] == 'cross'
 data = ET.parse(directory/'initial.xml')
 board = p.BOARD()
 board.SetCopperLayerCount(2)
@@ -59,14 +60,30 @@ for index, net in enumerate(data.findall('./nets/net'), 1):
     connected = sorted((node.get('ref') for node in net.findall('node')), key=positions.get)
     for ref in connected:
         pads[ref].SetNet(info)
-    for first, last in zip(connected, connected[1:]):
+    def segment(first, last, layer):
         track = p.PCB_TRACK(board)
-        track.SetStart(pads[first].GetPosition())
-        track.SetEnd(pads[last].GetPosition())
+        track.SetStart(first)
+        track.SetEnd(last)
         track.SetNet(info)
         track.SetWidth(p.FromMM(.25))
-        track.SetLayer(p.F_Cu)
+        track.SetLayer(layer)
         board.Add(track)
+    for first, last in zip(connected, connected[1:]):
+        if cross and net.get('name') in ('/C', '/Signals/B'):
+            x = (positions[first][0] + positions[last][0]) / 2
+            center = point(x, positions[first][1])
+            segment(pads[first].GetPosition(), center, p.F_Cu)
+            segment(center, pads[last].GetPosition(), p.B_Cu)
+            via = p.PCB_VIA(board)
+            via.SetViaType(p.VIATYPE_THROUGH)
+            via.SetLayerPair(p.F_Cu, p.B_Cu)
+            via.SetPosition(center)
+            via.SetWidth(p.FromMM(.6))
+            via.SetDrill(p.FromMM(.3))
+            via.SetNet(info)
+            board.Add(via)
+        else:
+            segment(pads[first].GetPosition(), pads[last].GetPosition(), p.F_Cu)
 outline = [(50,50),(85,50),(85,76),(50,76)]
 for first, last in zip(outline, outline[1:]+outline[:1]):
     edge = p.PCB_SHAPE()
@@ -84,14 +101,14 @@ def uid(name):
     return str(uuid5(NAMESPACE_URL, 'eg-rag/kicad-hierarchy/' + name))
 
 
-def tracks(path, net):
+def tracks(path, net, kind='segment'):
     text = path.read_text(encoding='utf-8')
     board = parse(text, 'kicad_pcb')
-    return [text[item.start:item.end] for item in board.groups('segment')
+    return [text[item.start:item.end] for item in board.groups(kind)
             if any(field.atom(1) == net for field in item.groups('net'))]
 
 
-def circuit_fixture(directory):
+def circuit_fixture(directory, cross=False):
     adapter = KiCad(ROOT)
     font = '(effects (font (size 1.27 1.27)))'
     stock = (adapter.symbols/'Connector.kicad_sym').read_text(encoding='utf-8')
@@ -141,7 +158,8 @@ def circuit_fixture(directory):
     if exported['exit_code']:
         raise AssertionError(exported['stderr'])
     python = adapter.home/'bin/python.exe'
-    subprocess.run([str(python), '-c', PCB_FIXTURE, str(ROOT), str(directory)], check=True, capture_output=True,
+    subprocess.run([str(python), '-c', PCB_FIXTURE, str(ROOT), str(directory), 'cross' if cross else 'flat'],
+                   check=True, capture_output=True,
                    env={**adapter.env, 'PYTHONHOME': str(python.parent), 'PYTHONPATH': '', 'PYTHONNOUSERSITE': '1'})
 
 
@@ -159,13 +177,30 @@ class HierarchicalKiCadFlow(unittest.TestCase):
         self.assertFalse(result['passed'])
         self.assertEqual(result['unexpected'][0]['pin'], 'TP1.1')
 
+    def test_copper_audit_detects_mutation_of_a_protected_via(self):
+        with tempfile.TemporaryDirectory() as temp:
+            board = Path(temp)/'board.kicad_pcb'
+            changed = Path(temp)/'changed.kicad_pcb'
+            board.write_text('(kicad_pcb (via (at 20 30) (drill 0.3) (net "/C")))')
+            changed.write_text('(kicad_pcb (via (at 20 31) (drill 0.3) (net "/C")))')
+            self.assertFalse(board_route_audit(board, changed, {'/A': {}})['passed'])
+        with self.assertRaisesRegex(ValueError, '钻孔'):
+            routing_options({'layer': 'F.Cu', 'width_mm': .2, 'via_diameter_mm': .6, 'via_drill_mm': .6})
+
     @unittest.skipUnless((ROOT/'tools/kicad/10.0/bin/python.exe').is_file(), 'Requires native KiCad')
     def test_real_hierarchy_edit_reroutes_and_verifies(self):
+        self._exercise_hierarchy(cross=False)
+
+    @unittest.skipUnless((ROOT/'tools/kicad/10.0/bin/python.exe').is_file(), 'Requires native KiCad')
+    def test_real_hierarchy_cross_layer_reroute_keeps_unselected_via(self):
+        self._exercise_hierarchy(cross=True)
+
+    def _exercise_hierarchy(self, cross):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             source = directory/'source'
             source.mkdir()
-            circuit_fixture(source)
+            circuit_fixture(source, cross)
             config = directory/'fixture.json'
             config.write_text(json.dumps({'vault': 'vault', 'database': 'index.db'}), encoding='utf-8')
             knowledge = Knowledge(config, overrides={'project_id': 'hierarchy', 'project_directory': str(source)})
@@ -199,9 +234,14 @@ class HierarchicalKiCadFlow(unittest.TestCase):
                 operations = [{'op': 'reconnect_wire', 'file': 'sheets/signals.kicad_sch', 'wire_id': uid('TP3wire'),
                                'end': 1, 'x_mm': 76.2, 'y_mm': 50.8, 'pin': 'TP3.1', 'from_net': old, 'to_net': new}]
                 operations.extend({'op': 'reroute_net', 'net': net, 'layer': 'F.Cu', 'width_mm': .25} for net in (old, new))
+                if cross:
+                    operations[-1].update(via_diameter_mm=.6, via_drill_mm=.3)
                 return call('edit_kicad_project', {'name': '接线板', 'revision': observed['revision'], 'operations': operations})
 
-            second = run_query(knowledge, '续做 KiCad 工程接线板，把 TP3 从 A 改到 B，并对这两个网络局部重布线。',
+            request = '续做 KiCad 工程接线板，把 TP3 从 A 改到 B，并对这两个网络局部重布线。'
+            if cross:
+                request += 'B 使用跨层布线，过孔外径 0.6 mm，孔径 0.3 mm。'
+            second = run_query(knowledge, request,
                                session_id='second', chat=editor)['designs'][0]
             self.assertEqual(second['status'], 'verified', json.dumps({key: second.get(key) for key in ('error','findings','netlist_delta')}, ensure_ascii=True))
             self.assertEqual(second['checks']['erc_exit_code'], 0)
@@ -213,9 +253,22 @@ class HierarchicalKiCadFlow(unittest.TestCase):
             self.assertEqual(store.inspect('接线板')['revision'], second['revision'])
             self.assertEqual({path: digest(path) for path in original}, original)
             self.assertTrue(store.file(second['revision'], 'comparison')[0].is_file())
-            unchanged = tracks(store.file(first['revision'], 'pcb')[0], '/C')
+            original_board = store.file(first['revision'], 'pcb')[0]
+            routed_board = store.file(second['revision'], 'pcb')[0]
+            unchanged = tracks(original_board, '/C')
             self.assertTrue(unchanged)
-            self.assertEqual(tracks(store.file(second['revision'], 'pcb')[0], '/C'), unchanged)
+            self.assertEqual(tracks(routed_board, '/C'), unchanged)
+            self.assertTrue(second['route_audit']['unchanged_copper'])
+            if cross:
+                vias = tracks(original_board, '/C', 'via')
+                self.assertTrue(vias)
+                self.assertEqual(tracks(routed_board, '/C', 'via'), vias)
+                selected = second['route_audit']['selected']['/Signals/B']
+                self.assertEqual(selected['before']['vias'], 1)
+                self.assertEqual(selected['after']['vias'], 2)
+                self.assertEqual(selected['after']['layers'], ['B.Cu', 'F.Cu'])
+                self.assertTrue(all('(size 0.6)' in via and '(drill 0.3)' in via
+                                    for via in tracks(routed_board, '/Signals/B', 'via')))
 
             incorrect = [{'op': 'reconnect_wire', 'file': 'sheets/signals.kicad_sch', 'wire_id': uid('TP3wire'),
                           'end': 1, 'x_mm': 50.8, 'y_mm': 50.8, 'pin': 'TP5.1',

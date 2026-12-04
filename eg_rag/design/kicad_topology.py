@@ -2,8 +2,25 @@
 
 import json
 import xml.etree.ElementTree as ET
+from collections import Counter
 
-from .kicad_document import checked_text
+from .kicad_document import Group, VIA_FIELDS, checked_text, parse, property_atom
+
+
+def routing_options(operation):
+    width = operation['width_mm']
+    if operation['layer'] not in ('F.Cu', 'B.Cu') or type(width) not in (float, int) or not .1 <= width <= 2:
+        raise ValueError('局部布线支持 F.Cu/B.Cu 和 0.1–2 mm 线宽。')
+    options = {'layer': operation['layer'], 'width_mm': width}
+    if VIA_FIELDS & operation.keys():
+        if not VIA_FIELDS <= operation.keys():
+            raise ValueError('跨层布线需同时指定过孔外径和钻孔直径。')
+        diameter, drill = operation['via_diameter_mm'], operation['via_drill_mm']
+        if (type(diameter) not in (float, int) or type(drill) not in (float, int)
+                or not .3 <= diameter <= 3 or not .15 <= drill < diameter):
+            raise ValueError('通孔外径需为 0.3–3 mm，钻孔需至少 0.15 mm 且小于外径。')
+        options.update(via_diameter_mm=diameter, via_drill_mm=drill)
+    return options
 
 
 def read_netlist(path):
@@ -47,11 +64,9 @@ def compare(before, after, operations):
             moves.append({'pin': pin, 'from_net': old, 'to_net': new})
         elif operation['op'] == 'reroute_net':
             name = checked_text(operation['net'])
-            width = operation['width_mm']
-            if (name in routes or operation['layer'] not in ('F.Cu', 'B.Cu')
-                    or type(width) not in (float, int) or not .1 <= width <= 2):
-                raise ValueError('局部布线支持每个网络一次、F.Cu/B.Cu 和 0.1–2 mm 线宽。')
-            routes[name] = {'layer': operation['layer'], 'width_mm': width}
+            if name in routes:
+                raise ValueError('每个网络只能指定一次局部布线。')
+            routes[name] = routing_options(operation)
     uncovered = {step[key] for step in moves for key in ('from_net', 'to_net')} - routes.keys()
     if uncovered or len(routes) > 3:
         raise ValueError('改线涉及的网络均需指定局部布线，一次最多处理三个网络。')
@@ -63,6 +78,79 @@ def compare(before, after, operations):
     return {'passed': not unexpected and components_match, 'planned_moves': moves,
             'changed_pins': changes, 'unexpected': unexpected, 'components_match': components_match,
             'routes': routes}
+
+
+def board_route_audit(before, after, routes):
+    """Read the saved board independently and match protected tracks, arcs and vias."""
+    def summarize(path):
+        board = parse(path.read_text(encoding='utf-8-sig'), 'kicad_pcb')
+        net_ids = {node.atom(1): node.atom(2) for node in board.groups('net') if node.atom(2)}
+        untouched = Counter()
+        selected = {net: {'segments': 0, 'vias': 0, 'layers': set(), 'via_dimensions': set()} for net in routes}
+
+        def net_name(item):
+            field = item.groups('net')
+            key = field[0].atom(1) if field else None
+            return net_ids.get(key, key)
+
+        def structure(item, *, omit_net=False):
+            if not isinstance(item, Group):
+                return item.value
+            return tuple(structure(part) for part in item.parts
+                         if not (omit_net and isinstance(part, Group) and part.atom(0) == 'net'))
+
+        for kind in ('segment', 'arc', 'via'):
+            for item in board.groups(kind):
+                name = net_name(item)
+                if name not in selected:
+                    untouched[(name, structure(item, omit_net=True))] += 1
+                    continue
+                entry = selected[name]
+                if kind == 'via':
+                    entry['vias'] += 1
+                    size = item.groups('size')
+                    drill = item.groups('drill')
+                    layers = item.groups('layers')
+                    entry['via_dimensions'].add((size[0].atom(1) if size else '', drill[0].atom(1) if drill else '',
+                                                 layers[0].atom(1) if layers else '', layers[0].atom(2) if layers else ''))
+                else:
+                    entry['segments'] += 1
+                    entry['layers'].update(layer.atom(1) for layer in item.groups('layer') if layer.atom(1))
+        for entry in selected.values():
+            entry['layers'] = sorted(entry['layers'])
+            entry['via_dimensions'] = sorted(entry['via_dimensions'])
+        for zone in board.groups('zone'):
+            untouched[(net_name(zone), structure(zone, omit_net=True))] += 1
+        for footprint in board.groups('footprint'):
+            ref = property_atom(footprint, 'Reference')
+            for pad in footprint.groups('pad'):
+                name = net_name(pad)
+                if name and name not in routes:
+                    untouched[('pad', ref.value if ref else '', name, structure(pad, omit_net=True))] += 1
+        return untouched, selected
+
+    protected_before, selected_before = summarize(before)
+    protected_after, selected_after = summarize(after)
+    differences = {
+        net: {'before': selected_before[net], 'after': selected_after[net]}
+        for net in routes
+    }
+    across_layers = True
+    for net, options in routes.items():
+        if 'via_diameter_mm' not in options:
+            continue
+        entry = selected_after[net]
+        dimensions = entry['via_dimensions']
+        valid_dimensions = (
+            len(dimensions) == 1
+            and dimensions[0][2:] == ('F.Cu', 'B.Cu')
+            and all(actual and abs(float(actual) - options[key]) <= 1e-6
+                    for actual, key in zip(dimensions[0][:2], ('via_diameter_mm', 'via_drill_mm')))
+        )
+        across_layers &= bool(entry['vias'] and entry['layers'] == ['B.Cu', 'F.Cu'] and valid_dimensions)
+    return {'passed': protected_before == protected_after and across_layers,
+            'unchanged_copper': protected_before == protected_after,
+            'protected_objects': sum(protected_before.values()), 'selected': differences}
 
 
 def write_json(path, data):

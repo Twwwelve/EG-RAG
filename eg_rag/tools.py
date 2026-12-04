@@ -52,7 +52,7 @@ KICAD_PROJECT_TOOLS = [
                        "required": ["name"], "additionalProperties": False}}},
     {"type": "function", "function": {
         "name": "edit_kicad_project",
-        "description": "按当前 revision 修改已导入工程副本，以网表差异、ERC、DRC 验收。set_value 同步器件值；replace_text 改已导入页或 pcb 的唯一标注；move_footprint 改封装绝对坐标。reconnect_wire 指定页 file、wire_id、端点 end=0或1、新坐标 x_mm/y_mm，以及唯一预期迁移 pin（例如 TP3.1）、原网 from_net、目标网 to_net。对每个受影响网络另附 reroute_net，指定 net、layer=F.Cu或B.Cu、width_mm。网名按实际网表填写。空列表只重跑校验。禁止放宽检查规定以过检。",
+        "description": "按当前 revision 修改已导入工程副本，以网表差异、ERC、DRC 验收。set_value 同步器件值；replace_text 改已导入页或 pcb 的唯一标注；move_footprint 改封装绝对坐标。reconnect_wire 指定页 file、wire_id、端点 end=0或1、新坐标 x_mm/y_mm、预期迁移 pin、from_net、to_net。每个受影响网络需附 reroute_net，提供实际网名、首选 layer=F.Cu或B.Cu、width_mm。双层板跨层须同时提供通孔外径 via_diameter_mm 和钻孔 via_drill_mm。空列表只重跑校验。禁止放宽规则以过检。",
         "parameters": {"type": "object", "properties": {
             "name": {"type": "string"}, "revision": {"type": "string"},
             "operations": {"type": "array", "maxItems": 30, "items": {
@@ -62,7 +62,8 @@ KICAD_PROJECT_TOOLS = [
                     "wire_id": {"type": "string"}, "end": {"type": "integer", "enum": [0, 1]},
                     "pin": {"type": "string"}, "from_net": {"type": "string"}, "to_net": {"type": "string"},
                     "net": {"type": "string"}, "layer": {"type": "string", "enum": ["F.Cu", "B.Cu"]},
-                    "width_mm": {"type": "number"}},
+                    "width_mm": {"type": "number"}, "via_diameter_mm": {"type": "number"},
+                    "via_drill_mm": {"type": "number"}},
                 "required": ["op"], "additionalProperties": False}}},
             "required": ["name", "revision", "operations"], "additionalProperties": False}}},
 ]

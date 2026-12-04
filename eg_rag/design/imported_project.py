@@ -13,7 +13,7 @@ from ..memory.conversations import session_lock
 from ..project_files import ProjectFiles
 from .chat import BUILD_LOCK, FILES, ROOT, DesignArtifacts
 from .kicad_document import Documents, checked_text, component_ref, parse, sheet_tree
-from .kicad_topology import compare, read_netlist, write_json
+from .kicad_topology import board_route_audit, compare, read_netlist, write_json
 
 
 MAX_BYTES = 12 * 1024 * 1024
@@ -316,11 +316,15 @@ class ImportedProjects(DesignArtifacts):
             raise ValueError('缺少 KiCad 自带的 PCB Python。')
         environment = {**adapter.env, 'PYTHONHOME': str(python.parent), 'PYTHONNOUSERSITE': '1', 'PYTHONPATH': ''}
         attempts = []
-        for mode in range(4):
-            board.write_bytes(original)
+        drc = None
+        modes = 8 if any('via_diameter_mm' in route for route in plan['routes'].values()) else 4
+        for mode in range(modes):
             result = subprocess.run([str(python), str(ROOT/'scripts/kicad_local_route.py'),
                                      str(baseline), str(board), str(request), str(mode)],
                                     cwd=reports.parent, env=environment, capture_output=True, timeout=90)
+            if result.returncode == 3:
+                attempts.append({'candidate': mode, 'exit_code': None})
+                continue
             if result.returncode:
                 raise ValueError(result.stderr.decode('utf-8', errors='replace').strip() or '局部布线生成失败。')
             (reports / 'drc.json').unlink(missing_ok=True)
@@ -328,7 +332,9 @@ class ImportedProjects(DesignArtifacts):
             attempts.append({'candidate': mode, 'exit_code': drc['exit_code']})
             if drc['exit_code'] != 5:
                 break
-        return drc, attempts
+        if drc is None:
+            raise ValueError('未找到可生成的跨层路径。')
+        return drc, attempts, board_route_audit(baseline, board, plan['routes'])
 
     def _validate(self, files, reports, record, operations, parent):
         adapter = KiCad(ROOT)
@@ -351,8 +357,11 @@ class ImportedProjects(DesignArtifacts):
         erc_path, drc_path = reports / 'erc.json', reports / 'drc.json'
         erc = adapter.run(['sch', 'erc', *flags, '-o', erc_path, files['schematic']], reports, 'erc-command')
         drc_args = ['pcb', 'drc', *flags, '--schematic-parity', '-o', drc_path, files['pcb']]
+        routing_ok = True
         if plan and plan['passed'] and plan['routes']:
-            drc, record['route_attempts'] = self._run_route(adapter, files, reports, plan, after, drc_args)
+            drc, record['route_attempts'], record['route_audit'] = self._run_route(adapter, files, reports, plan, after, drc_args)
+            routing_ok = record['route_audit']['passed']
+            write_json(reports / 'netlist-delta.json', {**plan, 'routing': record['route_audit']})
         else:
             drc = adapter.run(drc_args, reports, 'drc-command')
         if not erc_path.is_file() or not drc_path.is_file():
@@ -363,11 +372,12 @@ class ImportedProjects(DesignArtifacts):
         drc_violations = drc_data['violations']
         unconnected, parity = drc_data['unconnected_items'], drc_data['schematic_parity']
         expected = plan is None or plan['passed']
-        passed = expected and erc['exit_code'] == drc['exit_code'] == 0 and not (violations or drc_violations or unconnected or parity)
+        passed = routing_ok and expected and erc['exit_code'] == drc['exit_code'] == 0 and not (
+            violations or drc_violations or unconnected or parity)
         record['checks'] = {'passed': passed, 'erc_exit_code': erc['exit_code'],
                             'erc_errors': count(violations, 'error'), 'erc_warnings': count(violations, 'warning'),
                             'netlist_passed': expected and not parity, 'erc_ignored_checks': erc_data.get('ignored_checks', [])}
-        record['pcb'] = {'passed': drc['exit_code'] == 0 and not (drc_violations or unconnected or parity),
+        record['pcb'] = {'passed': routing_ok and drc['exit_code'] == 0 and not (drc_violations or unconnected or parity),
                          'drc_exit_code': drc['exit_code'], 'drc_errors': count(drc_violations, 'error'),
                          'drc_warnings': count(drc_violations, 'warning'), 'unconnected_count': len(unconnected),
                          'schematic_parity_count': len(parity), 'ignored_checks': drc_data.get('ignored_checks', [])}
@@ -381,6 +391,8 @@ class ImportedProjects(DesignArtifacts):
             record['status'] = 'verified'
         elif not expected:
             record['error'] = '实际网表变更与计划不一致，已阻止发布。'
+        elif not routing_ok:
+            record['error'] = '局部布线未满足铜层、过孔或保留未选中网络的要求。'
         else:
             record['error'] = 'ERC 或 DRC 未通过。可查看这次修订和检查报告。'
 
