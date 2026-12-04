@@ -46,18 +46,23 @@ KICAD_PROJECT_TOOLS = [
                        "required": ["name", "path"], "additionalProperties": False}}},
     {"type": "function", "function": {
         "name": "inspect_kicad_project",
-        "description": "按工程名称查看当前修订、器件位号与标注。新会话续做或修改前读取此工具。query 可过滤位号或标注。名称不确定时先询问。",
-        "parameters": {"type": "object", "properties": {"name": {"type": "string"}, "query": {"type": "string"}},
+        "description": "按名称查看当前修订、层级页、位号与标注。提供 sheet 路径可查看该页导线 UUID、坐标和网表。有 wire_next_offset 时用 wire_offset 查看后续导线。query 可过滤位号、标注、导线 UUID 或网名。",
+        "parameters": {"type": "object", "properties": {"name": {"type": "string"}, "query": {"type": "string"},
+            "sheet": {"type": "string"}, "wire_offset": {"type": "integer", "minimum": 0}},
                        "required": ["name"], "additionalProperties": False}}},
     {"type": "function", "function": {
         "name": "edit_kicad_project",
-        "description": "按用户需求修改已导入工程的副本，重跑 ERC/DRC，检查通过才推进当前修订。以 inspect 的 revision 为基线。operations 支持 set_value(op,ref,value) 同步修改两份文件的器件值，replace_text(op,file,old,text) 改 schematic 或 pcb 的唯一标注，move_footprint(op,ref,x_mm,y_mm) 改绝对坐标。空列表只重跑校验。移动不会重布线。失败时按报告修正允许的修改，禁止为过检弱化规则。",
+        "description": "按当前 revision 修改已导入工程副本，以网表差异、ERC、DRC 验收。set_value 同步器件值；replace_text 改已导入页或 pcb 的唯一标注；move_footprint 改封装绝对坐标。reconnect_wire 指定页 file、wire_id、端点 end=0或1、新坐标 x_mm/y_mm，以及唯一预期迁移 pin（例如 TP3.1）、原网 from_net、目标网 to_net。对每个受影响网络另附 reroute_net，指定 net、layer=F.Cu或B.Cu、width_mm。网名按实际网表填写。空列表只重跑校验。禁止放宽检查规定以过检。",
         "parameters": {"type": "object", "properties": {
             "name": {"type": "string"}, "revision": {"type": "string"},
             "operations": {"type": "array", "maxItems": 30, "items": {
                 "type": "object", "properties": {"op": {"type": "string"}, "ref": {"type": "string"},
                     "value": {"type": "string"}, "file": {"type": "string"}, "old": {"type": "string"},
-                    "text": {"type": "string"}, "x_mm": {"type": "number"}, "y_mm": {"type": "number"}},
+                    "text": {"type": "string"}, "x_mm": {"type": "number"}, "y_mm": {"type": "number"},
+                    "wire_id": {"type": "string"}, "end": {"type": "integer", "enum": [0, 1]},
+                    "pin": {"type": "string"}, "from_net": {"type": "string"}, "to_net": {"type": "string"},
+                    "net": {"type": "string"}, "layer": {"type": "string", "enum": ["F.Cu", "B.Cu"]},
+                    "width_mm": {"type": "number"}},
                 "required": ["op"], "additionalProperties": False}}},
             "required": ["name", "revision", "operations"], "additionalProperties": False}}},
 ]
@@ -117,7 +122,7 @@ def execute_tool(knowledge, name, arguments, *, context=None):
         context = context or {}
         if name == 'import_kicad_project' and set(arguments) == {'name', 'path'}:
             return store.import_project(**arguments, session_id=context.get('session_id'))
-        if name == 'inspect_kicad_project' and 'name' in arguments and set(arguments) <= {'name', 'query'}:
+        if name == 'inspect_kicad_project' and 'name' in arguments and set(arguments) <= {'name', 'query', 'sheet', 'wire_offset'}:
             return store.inspect(**arguments)
         if name == 'edit_kicad_project' and set(arguments) == {'name', 'revision', 'operations'}:
             return store.edit(**arguments, session_id=context.get('session_id'), action_id=context.get('action_id'))

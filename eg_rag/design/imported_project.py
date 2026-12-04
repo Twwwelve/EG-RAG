@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import xml.etree.ElementTree as ET
 from uuid import uuid4
 import zipfile
 
@@ -11,7 +12,8 @@ from ..integrations.kicad import KiCad, digest
 from ..memory.conversations import session_lock
 from ..project_files import ProjectFiles
 from .chat import BUILD_LOCK, FILES, ROOT, DesignArtifacts
-from .kicad_document import Documents, checked_text, parse
+from .kicad_document import Documents, checked_text, component_ref, parse, sheet_tree
+from .kicad_topology import compare, read_netlist, write_json
 
 
 MAX_BYTES = 12 * 1024 * 1024
@@ -67,6 +69,20 @@ class ImportedProjects(DesignArtifacts):
             elif key in ('schematic', 'pcb'):
                 raise ValueError('原理图和 PCB 必须同目录、同文件名。')
         self._libraries(source.parent, inputs)
+        project_file = source.stem + '.kicad_pro'
+        if project_file not in inputs:
+            inputs[project_file] = json.dumps({'meta': {'filename': project_file, 'version': 1}}).encode('utf-8')
+        def read_sheet(relative):
+            if relative not in inputs:
+                child = (source.parent / relative).resolve()
+                if not child.is_relative_to(source.parent) or not child.is_file():
+                    raise ValueError(f'缺少工程内的层级子页 {relative}。')
+                inputs[relative] = bounded_read(child)
+            if sum(map(len, inputs.values())) > 18 * 1024 * 1024:
+                raise ValueError('工程和自定义库文件总大小最多 18 MiB。')
+            return inputs[relative].decode('utf-8-sig')
+
+        sheet_tree(source.name, read_sheet)
         if sum(map(len, inputs.values())) > 18 * 1024 * 1024:
             raise ValueError('工程和自定义库文件总大小最多 18 MiB。')
         return source, inputs
@@ -124,13 +140,16 @@ class ImportedProjects(DesignArtifacts):
 
     @staticmethod
     def _documents(inputs, stem):
+        root = stem + '.kicad_sch'
         return Documents(inputs[stem + '.kicad_sch'].decode('utf-8-sig'),
-                         inputs[stem + '.kicad_pcb'].decode('utf-8-sig'))
+                         inputs[stem + '.kicad_pcb'].decode('utf-8-sig'), root_file=root,
+                         sheets={path: content.decode('utf-8-sig') for path, content in inputs.items()
+                                 if path.endswith('.kicad_sch') and path != root})
 
     def _revision_inputs(self, record):
         inputs = {}
         for item in record['files']:
-            if item['key'] in PROJECT_FILES.values() or item['key'].startswith('library_'):
+            if item['key'] in PROJECT_FILES.values() or item['key'].startswith(('library_', 'sheet_')):
                 path, _ = self.file(record['design_id'], item['key'])
                 content = bounded_read(path)
                 if hashlib.sha256(content).hexdigest() != item['sha256']:
@@ -149,20 +168,48 @@ class ImportedProjects(DesignArtifacts):
                     return self.public(self.get(head[1]))
                 raise ValueError('该工程名已绑定其他源文件，请为这次导入使用另一个名称。')
             self._documents(inputs, source.stem)
-            record = self._check(name, inputs, [], None, session_id)
+            record = self._check(name, source.stem, inputs, [], None, session_id)
             self._publish(name, relative, record, action=None, promote=True)
             return self.public(record)
 
-    def inspect(self, name, query=''):
+    def inspect(self, name, query='', sheet=None, wire_offset=0):
         name = checked_text(name).strip()
         if not isinstance(query, str) or len(query) > 200:
             raise ValueError('查询需要是位号或标注关键词。')
+        if type(wire_offset) is not int or wire_offset < 0:
+            raise ValueError('导线分页位置需要非负整数。')
         if not (head := self._head(name)):
             raise ValueError('当前工作区没有这个已导入工程。')
         record = self.get(head[1])
-        inventory = self._documents(self._revision_inputs(record), Path(head[0]).stem).inventory(query.strip().casefold())
-        return {'project': name, 'revision': head[1], 'status': record['status'], 'inventory': inventory,
-                'findings': record.get('findings', [])}
+        documents = self._documents(self._revision_inputs(record), Path(head[0]).stem)
+        query = query.strip().casefold()
+        scope = documents.root_file if sheet in (None, 'schematic') else checked_text(sheet)
+        if scope not in documents.uses:
+            raise ValueError('未找到对应的原理图页。')
+        inventory = documents.inventory(query, None if query and sheet is None else {scope, 'pcb'})
+        # Keep the original root key for tool callers and return child paths as separate scopes.
+        if documents.root_file in inventory:
+            inventory['schematic'] = inventory.pop(documents.root_file)
+        result = {'project': name, 'revision': head[1], 'status': record['status'], 'inventory': inventory,
+                  'sheets': documents.uses, 'findings': record.get('findings', [])}
+        if sheet is not None:
+            result['wires'], result['wire_next_offset'] = documents.wire_inventory(scope, query, wire_offset)
+            result['symbols_at'] = [
+                {'ref': component_ref(node), 'at': [at.atom(1), at.atom(2)]}
+                for node in documents.components[scope] for at in node.groups('at')
+                if component_ref(node) and query in component_ref(node).casefold()
+            ][:40]
+            result['labels'] = [
+                {'name': node.atom(1), 'at': [at.atom(1), at.atom(2)]}
+                for kind in ('label', 'global_label', 'hierarchical_label')
+                for node in documents.roots[scope].groups(kind) for at in node.groups('at')
+                if query in (node.atom(1) or '').casefold()
+            ][:40]
+            if any(item['key'] == 'netlist' for item in record['files']):
+                pins = read_netlist(self.file(head[1], 'netlist')[0])['pins']
+                result['nets'] = {pin: net for pin, net in list(
+                    (pin, net) for pin, net in pins.items() if query in pin.casefold() or query in net.casefold())[:80]}
+        return result
 
     def edit(self, name, revision, operations, session_id=None, action_id=None):
         name = checked_text(name).strip()
@@ -184,10 +231,10 @@ class ImportedProjects(DesignArtifacts):
             stem = Path(head[0]).stem
             documents = self._documents(inputs, stem)
             edited = documents.edited(operations)
-            for suffix, scope in (('.kicad_sch', 'schematic'), ('.kicad_pcb', 'pcb')):
+            for scope in documents.text:
                 if edited[scope] != documents.text[scope]:
-                    inputs[stem + suffix] = edited[scope].encode('utf-8')
-            record = self._check(name, inputs, operations, revision, session_id)
+                    inputs[stem + '.kicad_pcb' if scope == 'pcb' else scope] = edited[scope].encode('utf-8')
+            record = self._check(name, stem, inputs, operations, revision, session_id)
             self._publish(name, head[0], record, action, promote=record['status'] == 'verified')
             return self.public(record)
 
@@ -205,7 +252,7 @@ class ImportedProjects(DesignArtifacts):
                 db.execute('INSERT INTO imported_kicad_actions VALUES (?,?,?,?)',
                            (self.workspace, name, action, identifier))
 
-    def _check(self, name, inputs, operations, parent, session_id):
+    def _check(self, name, stem, inputs, operations, parent, session_id):
         identifier = uuid4().hex
         directory = (self.knowledge.config_directory / 'runtime' / 'kicad-revisions' / identifier).resolve()
         reports = directory / 'reports'
@@ -215,43 +262,99 @@ class ImportedProjects(DesignArtifacts):
             path = directory / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
-            key = PROJECT_FILES.get(path.suffix) if path.parent == directory else None
-            files[key or f'library_{index}'] = path
+            key = PROJECT_FILES.get(path.suffix) if relative == stem + path.suffix else None
+            prefix = 'sheet' if path.suffix == '.kicad_sch' else 'library'
+            files[key or f'{prefix}_{index}'] = path
         record = {'design_id': identifier, 'kind': 'kicad_revision', 'title': f'{name} · {identifier[:8]}',
                   'revision': identifier, 'parent_revision': parent, 'operations': operations,
                   'session_id': session_id, 'directory': str(directory), 'evidence': [], 'status': 'failed',
                   'not_validated': ['功能仿真及实物性能'], 'files': []}
         try:
             with BUILD_LOCK:
-                self._validate(files, reports, record)
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                self._validate(files, reports, record, operations, parent)
+        except (OSError, ValueError, ET.ParseError, subprocess.SubprocessError) as exc:
             record['error'] = 'KiCad 校验未完成：' + str(exc)
         except (KeyError, TypeError, AttributeError):
             record['error'] = 'KiCad 检查报告格式不完整，需查看原始报告。'
         outputs = {key: files[key] for key in files}
         outputs.update(erc=reports / 'erc.json', drc=reports / 'drc.json')
+        outputs.update(netlist=reports / 'netlist.xml', before_netlist=reports / 'netlist-before.xml',
+                       comparison=reports / 'netlist-delta.json')
+        outputs = {key: path for key, path in outputs.items() if path.is_file()}
         if record['status'] == 'verified':
             bundle = directory / 'kicad-revision.zip'
             with zipfile.ZipFile(bundle, 'w', zipfile.ZIP_DEFLATED) as archive:
                 for path in outputs.values():
                     archive.write(path, path.relative_to(directory).as_posix())
             outputs['bundle'] = bundle
-        labels = {'project': ('KiCad 工程设置', 'application/json'), 'rules': ('KiCad 自定义规则', 'text/plain')}
+        labels = {'project': ('KiCad 工程设置', 'application/json'), 'rules': ('KiCad 自定义规则', 'text/plain'),
+                  'before_netlist': ('修改前网表 XML', 'application/xml')}
         for key, path in outputs.items():
-            if path.is_file():
-                label, mime = FILES[key][1:] if key in FILES else labels.get(key, ('工程库文件', 'application/octet-stream'))
-                record['files'].append({'key': key, 'relative': path.relative_to(directory).as_posix(),
-                                        'label': label, 'mime': mime, 'sha256': digest(path)})
+            label, mime = FILES[key][1:] if key in FILES else labels.get(key, (path.name, 'application/octet-stream'))
+            record['files'].append({'key': key, 'relative': path.relative_to(directory).as_posix(),
+                                    'label': label, 'mime': mime, 'sha256': digest(path)})
         return record
 
     @staticmethod
-    def _validate(files, reports, record):
+    def _export_netlist(adapter, schematic, reports, output):
+        command = adapter.run(['sch', 'export', 'netlist', '--format', 'kicadxml', '-o', output, schematic],
+                              reports, output.stem + '-command')
+        if command['exit_code'] or not output.is_file():
+            raise ValueError('KiCad 网表导出失败，请查看工程层级和源文件。')
+        return read_netlist(output)
+
+    @staticmethod
+    def _run_route(adapter, files, reports, plan, after, drc_args):
+        board = files['pcb']
+        original = bounded_read(board)
+        baseline = reports.parent / 'before-routing.kicad_pcb'
+        baseline.write_bytes(original)
+        request = reports / 'route-plan.json'
+        write_json(request, {**plan, 'after_pins': after['pins']})
+        python = adapter.home / 'bin/python.exe'
+        if not python.is_file():
+            raise ValueError('缺少 KiCad 自带的 PCB Python。')
+        environment = {**adapter.env, 'PYTHONHOME': str(python.parent), 'PYTHONNOUSERSITE': '1', 'PYTHONPATH': ''}
+        attempts = []
+        for mode in range(4):
+            board.write_bytes(original)
+            result = subprocess.run([str(python), str(ROOT/'scripts/kicad_local_route.py'),
+                                     str(baseline), str(board), str(request), str(mode)],
+                                    cwd=reports.parent, env=environment, capture_output=True, timeout=90)
+            if result.returncode:
+                raise ValueError(result.stderr.decode('utf-8', errors='replace').strip() or '局部布线生成失败。')
+            (reports / 'drc.json').unlink(missing_ok=True)
+            drc = adapter.run(drc_args, reports, 'drc-command')
+            attempts.append({'candidate': mode, 'exit_code': drc['exit_code']})
+            if drc['exit_code'] != 5:
+                break
+        return drc, attempts
+
+    def _validate(self, files, reports, record, operations, parent):
         adapter = KiCad(ROOT)
+        after_path = reports / 'netlist.xml'
+        after = self._export_netlist(adapter, files['schematic'], reports, after_path)
+        plan = None
+        if parent:
+            prior = self.get(parent)
+            before_path = reports / 'netlist-before.xml'
+            if any(item['key'] == 'netlist' for item in prior['files']):
+                source, _ = self.file(parent, 'netlist')
+                before_path.write_bytes(bounded_read(source))
+                before = read_netlist(before_path)
+            else:
+                before = self._export_netlist(adapter, self.file(parent, 'schematic')[0], reports, before_path)
+            plan = compare(before, after, operations)
+            write_json(reports / 'netlist-delta.json', plan)
+            record['netlist_delta'] = {key: plan[key] for key in ('passed', 'changed_pins', 'unexpected', 'components_match')}
         flags = ['--format', 'json', '--severity-all', '--exit-code-violations']
         erc_path, drc_path = reports / 'erc.json', reports / 'drc.json'
         erc = adapter.run(['sch', 'erc', *flags, '-o', erc_path, files['schematic']], reports, 'erc-command')
-        drc = adapter.run(['pcb', 'drc', *flags, '--schematic-parity', '-o', drc_path, files['pcb']],
-                          reports, 'drc-command')
+        drc_args = ['pcb', 'drc', *flags, '--schematic-parity', '-o', drc_path, files['pcb']]
+        if plan and plan['passed'] and plan['routes']:
+            drc, record['route_attempts'] = self._run_route(adapter, files, reports, plan, after, drc_args)
+        else:
+            drc = adapter.run(drc_args, reports, 'drc-command')
         if not erc_path.is_file() or not drc_path.is_file():
             raise ValueError(f'缺少检查报告（ERC 退出码 {erc["exit_code"]}，DRC 退出码 {drc["exit_code"]}）。')
         erc_data = json.loads(erc_path.read_text(encoding='utf-8'))
@@ -259,10 +362,11 @@ class ImportedProjects(DesignArtifacts):
         violations = [issue for sheet in erc_data['sheets'] for issue in sheet['violations']]
         drc_violations = drc_data['violations']
         unconnected, parity = drc_data['unconnected_items'], drc_data['schematic_parity']
-        passed = erc['exit_code'] == drc['exit_code'] == 0 and not (violations or drc_violations or unconnected or parity)
+        expected = plan is None or plan['passed']
+        passed = expected and erc['exit_code'] == drc['exit_code'] == 0 and not (violations or drc_violations or unconnected or parity)
         record['checks'] = {'passed': passed, 'erc_exit_code': erc['exit_code'],
                             'erc_errors': count(violations, 'error'), 'erc_warnings': count(violations, 'warning'),
-                            'netlist_passed': not parity, 'erc_ignored_checks': erc_data.get('ignored_checks', [])}
+                            'netlist_passed': expected and not parity, 'erc_ignored_checks': erc_data.get('ignored_checks', [])}
         record['pcb'] = {'passed': drc['exit_code'] == 0 and not (drc_violations or unconnected or parity),
                          'drc_exit_code': drc['exit_code'], 'drc_errors': count(drc_violations, 'error'),
                          'drc_warnings': count(drc_violations, 'warning'), 'unconnected_count': len(unconnected),
@@ -275,6 +379,8 @@ class ImportedProjects(DesignArtifacts):
         ]
         if passed:
             record['status'] = 'verified'
+        elif not expected:
+            record['error'] = '实际网表变更与计划不一致，已阻止发布。'
         else:
             record['error'] = 'ERC 或 DRC 未通过。可查看这次修订和检查报告。'
 

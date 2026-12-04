@@ -424,7 +424,7 @@ function designCard(design) {
   const moreActions = element('details', 'design-conditions');
   moreActions.append(element('summary', '', '更多文件与报告'));
   const secondary = element('div', 'design-actions'); moreActions.append(secondary);
-  for (const [key, label, download] of [['preview', '右侧预览', false], ['pdf', '查看图纸', false], ['bundle', '下载 KiCad 项目', true], ['pcb', '电路板文件', false], ['schematic', '原理图文件', false], ['netlist', '网表 XML', false]]) {
+  for (const [key, label, download] of [['preview', '右侧预览', false], ['pdf', '查看图纸', false], ['bundle', '下载 KiCad 项目', true], ['pcb', '电路板文件', false], ['schematic', '原理图文件', false], ['before_netlist', '修改前网表', false], ['netlist', '网表 XML', false]]) {
     if (!keys.has(key)) continue;
     const link = element('a', '', label); link.href = designAddress(design, key, download); link.target = '_blank'; link.rel = 'noopener';
     if (!download) link.onclick = (event) => { event.preventDefault(); openDesignFile(design, key); };

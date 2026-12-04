@@ -49,7 +49,7 @@ def kicad_project_turn(state):
     question = state.get('question', '')
     if re.search(r'KiCad|\.kicad_(?:sch|pcb|pro)|导入.{0,10}(?:工程|图纸|原理图|PCB)|续做|(?:修改|继续).{0,12}工程|重新跑.{0,8}(?:ERC|DRC)', question, re.I):
         return True
-    if state.get('imported_project') and re.search(r'替换|移动|重跑|(?:改|调整).{0,16}(?:器件|位号|标注|阻值|封装)|(?:ERC|DRC)', question, re.I):
+    if state.get('imported_project') and re.search(r'改线|布线|替换|移动|重跑|(?:改|调整).{0,16}(?:器件|位号|标注|阻值|封装)|(?:ERC|DRC)', question, re.I):
         return True
     latest = state.get('turns', [])[-1:]
     return bool(latest and re.search(r'继续|改|替换|移动|重跑|核验|工程', question) and any(
