@@ -12,10 +12,21 @@ async function exercise() {
   const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
   const button = id => document.getElementById(id);
   const check = (ok, reason) => { if (!ok) throw Error(reason); };
-    const mobile = location.search === '?mobile';
+    const mobile = ['?mobile','?compact'].includes(location.search);
   try {
     while (!state.workspaceId) await wait(20);
+    check(innerWidth === Number(window.frameElement.width), 'exact CSS viewport width');
     check(mobile === matchMedia('(max-width:760px)').matches, 'breakpoint');
+    const prompt = document.querySelector('[data-prompt]');
+    prompt.click();
+    check(document.activeElement === button('question') && button('question').value === prompt.dataset.prompt &&
+      !button('send-button').disabled, 'suggestion prepares an editable message');
+    if (mobile) {
+      for (const id of ['menu-button','files-toggle','send-button','reasoning-trigger']) {
+        const target = button(id).getBoundingClientRect();
+        check(target.width >= 44 && target.height >= 44, id + ' touch target');
+      }
+    }
     button('menu-button').click();
     check(mobile === (getComputedStyle(button('sidebar')).display !== 'none'), 'sidebar toggle');
     if (mobile) button('sidebar-backdrop').click();
@@ -30,13 +41,22 @@ async function exercise() {
     check(button('question').value === 'unsent new', 'new draft lost');
     await selectSession('first');
     check(button('question').value === 'unsent history', 'history draft lost');
-    button('files-toggle').click();
+    button('files-toggle').focus(); button('files-toggle').click();
+    await wait(20);
     check(getComputedStyle(button('reference-panel')).display !== 'none','preview missing');
     if (innerWidth <= 1190) {
       check(getComputedStyle(button('preview-backdrop')).display !== 'none','preview backdrop missing');
+      check(document.querySelector('main').inert && document.activeElement === button('close-references'),
+        'overlay owns keyboard focus');
+      button('artifact-content').focus();
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));
+      const first = mobile ? button('close-references') : button('right-resizer');
+      check(document.activeElement === first, 'preview keyboard wrap');
       button('preview-backdrop').click();
     } else button('files-toggle').click();
     check(getComputedStyle(button('reference-panel')).display === 'none','preview did not close');
+    check(!document.querySelector('main').inert && document.activeElement === button('files-toggle'),
+      'closing preview restores focus');
     check(document.documentElement.scrollWidth <= innerWidth,'horizontal overflow');
     check(!document.querySelector('#tasks-dialog > h3'),'removed task heading');
     check(Boolean(button('task-list')),'task records preserved');
@@ -79,12 +99,20 @@ async function exercise() {
     openSessionCleanup('delete','first','历史');await confirmSessionCleanup();
     check(state.sessionId===null&&state.sessions.length===0,'delete returns to new chat');
     check(localStorage.getItem(sessionStorageKey())===null,'deleted selection forgotten');
-    document.body.dataset.result='passed';
-  } catch (error) { document.body.dataset.result=error.message; }
+    parent.document.body.dataset.viewport=innerWidth+'×'+innerHeight;
+    parent.document.body.dataset.result='passed';
+  } catch (error) { parent.document.body.dataset.result=error.message; }
 }
 async function run() {
   const server = http.createServer((req,res) => {
     const url = new URL(req.url,'http://localhost');
+    if (url.pathname === '/viewport') {
+      const width = Number(url.searchParams.get('width'));
+      const mode = encodeURIComponent(url.searchParams.get('mode'));
+      res.setHeader('Content-Type','text/html; charset=utf-8');
+      return res.end('<!doctype html><body style="margin:0"><iframe title="工作区" width="'+width+
+        '" height="773" style="border:0" src="/?'+mode+'"></iframe></body>');
+    }
     if (url.pathname.startsWith('/api/')) {
       if(url.pathname==='/api/sessions/manage') {
         let body='';req.on('data',chunk=>{body+=chunk;});req.on('end',()=>{
@@ -112,12 +140,12 @@ async function run() {
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   try {
-    for (const [width,mode] of [[1340,'desktop'],[1000,'tablet'],[477,'mobile']]) {
+    for (const [width,mode] of [[1340,'desktop'],[1190,'overlay-edge'],[1000,'tablet'],[477,'mobile'],[375,'compact']]) {
       const profile=fs.mkdtempSync(path.join(os.tmpdir(),'eg-ui-'));
       try {
         const child=spawn(browser,['--headless','--disable-gpu','--disable-extensions','--no-first-run',
           '--user-data-dir='+profile,'--window-size='+width+',800','--virtual-time-budget=5000','--dump-dom',
-          'http://127.0.0.1:'+server.address().port+'/?'+mode],{windowsHide:true,stdio:['ignore','pipe','pipe']});
+          'http://127.0.0.1:'+server.address().port+'/viewport?width='+width+'&mode='+mode],{windowsHide:true,stdio:['ignore','pipe','pipe']});
         let output='',errors='';child.stdout.on('data',chunk=>{output+=chunk.toString();});
         child.stderr.on('data',chunk=>{errors+=chunk.toString();});
         await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',code=>code===0?resolve():reject(Error('Edge exit '+code)));});
@@ -128,7 +156,7 @@ async function run() {
           fs.writeFileSync(path.join(debug,mode+'.stderr.log'),errors);
         }
         assert.equal(result,'passed',mode+' layout');
-        console.log(mode+' browser flow passed');
+        console.log(mode+' browser flow passed', /data-viewport="([^"]*)"/.exec(output)?.[1]);
       } finally {
         const target=path.resolve(profile), temporary=path.resolve(os.tmpdir())+path.sep;
         if (!target.startsWith(temporary)||!path.basename(target).startsWith('eg-ui-')) throw Error('Unexpected browser profile path');

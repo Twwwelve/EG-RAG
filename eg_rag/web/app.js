@@ -240,7 +240,13 @@ async function openOriginal(item) {
   } catch (error) { toast(error.message); }
 }
 
+let panelOpener = null;
+const previewOverlay = window.matchMedia('(max-width:1190px)');
+
 function setPanelMode(mode) {
+  if ($('.workspace').classList.contains('references-hidden')) {
+    panelOpener = document.activeElement;
+  }
   const files = mode === 'files';
   $('.workspace').classList.toggle('file-preview-open', files);
   $('#reference-body').classList.toggle('hidden', files);
@@ -981,7 +987,28 @@ $('#workspace-form').onsubmit = async (event) => {
 };
 function closePanel() {
   $('.workspace').classList.add('references-hidden');
-  $('#files-toggle').focus();
+  syncPreviewFocus();
+  const opener = panelOpener;
+  panelOpener = null;
+  const visibleOpener = opener?.isConnected && opener !== document.body &&
+    !$('#reference-panel').contains(opener) && opener.getClientRects().length;
+  (visibleOpener ? opener : $('#files-toggle')).focus({preventScroll:true});
+}
+function syncPreviewFocus() {
+  const panel = $('#reference-panel');
+  const overlay = previewOverlay.matches && !$('.workspace').classList.contains('references-hidden');
+  $('.main').inert = overlay;
+  $('#sidebar').inert = overlay;
+  if (overlay) {
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-modal', 'true');
+    if (!panel.contains(document.activeElement) && !document.querySelector('dialog[open]')) {
+      $('#close-references').focus({preventScroll:true});
+    }
+  } else {
+    panel.removeAttribute('role');
+    panel.removeAttribute('aria-modal');
+  }
 }
 $('#files-toggle').onclick = () => {
   if ($('.workspace').matches('.file-preview-open:not(.references-hidden)')) closePanel();
@@ -1023,7 +1050,7 @@ $('#library-button').onclick = async () => {
   setSidebar(false);
   try { await api('/api/obsidian/open', {}); toast('已请求在 Obsidian 打开知识库'); }
   catch (error) {
-    $('.workspace').classList.remove('references-hidden');
+    setPanelMode('references');
     toast(error.message);
   }
 };
@@ -1066,8 +1093,10 @@ document.querySelectorAll('[data-prompt]').forEach((button) => {
 });
 document.addEventListener('keydown', (event) => {
   if (event.isComposing || document.querySelector('dialog[open]')) return;
-  if (event.key === 'Tab' && $('#sidebar').classList.contains('open')) {
-    const items = [...$('#sidebar').querySelectorAll('button, a, input')].filter(node => !node.disabled && node.getClientRects().length);
+  const drawer = $('#reference-panel').matches('[aria-modal="true"]') ? $('#reference-panel') : $('#sidebar.open');
+  if (event.key === 'Tab' && drawer) {
+    const items = [...drawer.querySelectorAll('button, a[href], input, summary, iframe, [tabindex="0"]')]
+      .filter(node => !node.disabled && node.getClientRects().length);
     const first = items[0], last = items[items.length - 1];
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -1118,6 +1147,7 @@ $('#panel-files-tab').onclick = () => {
       max:Math.max(side === 'left' ? 180 : 280, Math.min(side === 'left' ? 360 : 640, size - other - 420))};
   }
   function render() {
+    syncPreviewFocus();
     const filesOpen = workspace.matches('.file-preview-open:not(.references-hidden)');
     $('#files-toggle').setAttribute('aria-expanded', String(filesOpen));
     $('#files-toggle').setAttribute('aria-label', filesOpen ? '收起生成文件' : '打开生成文件');
