@@ -141,6 +141,8 @@ class OnlineReviewer:
         if local_specialist(config):return
         if not config.get('online_review_enabled',False): return
         for run in self.monitor.dashboard(include_evaluations=False)['runs']:
+            if run.get('benchmark_case'):
+                continue
             auto=run.get('automatic_review') or {}
             if run['status']!='completed' or auto.get('status') in {'completed','queued','running','not_sampled'}: continue
             if auto.get('attempt',0)>=3 or auto.get('retry_after',0)>time.time(): continue

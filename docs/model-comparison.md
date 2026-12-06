@@ -1,5 +1,7 @@
 # DeepSeek API 与本地 Qwen＋LoRA 对照
 
+六道新自然语言电路题的真实聊天运行见[逐轮实测与错因](circuit-trace-evaluation.md)。下文为早期 V4 回归实验。
+
 入口为`scripts/compare_agent_models.py`；复用V4隔离知识库、ToolSession、生产计算核查工具和确定性评分。本地推理沿用`scripts/train_lora_trajectories.py evaluate`。不切换网页聊天模型，不重新训练，不写用户vault。API测试需要本轮明确授权，默认不会因启动网页自动运行。
 
 ## 固定条件

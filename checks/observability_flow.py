@@ -12,7 +12,7 @@ from eg_rag.agent import run_query, conversation_history
 from eg_rag.evaluation import RetrievalEvaluation
 from eg_rag.integrations.llm import api_chat
 from eg_rag.knowledge import Knowledge
-from eg_rag.observability import Monitor, normalize_usage
+from eg_rag.observability import Monitor, circuit_trace, normalize_usage
 
 
 class ObservabilityFlow(unittest.TestCase):
@@ -59,7 +59,32 @@ class ObservabilityFlow(unittest.TestCase):
         self.assertEqual(summary['citation_validity'], 1)
         self.assertEqual(summary['usage_coverage'], 1)
         self.assertEqual(len(result['usage']), 2)
+        turns = self.monitor.run(result['run_id'])['circuit_trace']
+        self.assertEqual([turn['round'] for turn in turns], [1, 2])
+        self.assertEqual(turns[0]['steps'][0]['hits'][0]['path'], 'PART1.md')
+        self.assertEqual(turns[1]['steps'], [])
+        self.assertNotIn('circuit_trace', self.monitor.dashboard()['runs'][0])
         self.assertEqual(len(conversation_history(self.kb, 'device')['messages'][-1]['usage']), 2)
+        snapshot = json.loads(Path(result['trace_path']).read_text(encoding='utf-8'))
+        self.monitor.record_run({**snapshot, 'run_id':'paired-evaluation', 'benchmark_case':'DIV'})
+        dashboard = self.monitor.dashboard()
+        self.assertEqual(dashboard['summary']['usage']['total_tokens'], 260)
+        self.assertEqual(dashboard['summary']['runs'], 1)
+        self.assertEqual(len(dashboard['runs']), 2)
+
+    def test_rejected_calculation_and_automatic_search_remain_distinct(self):
+        trace = circuit_trace([
+            {'kind': 'tool_result', 'name': 'search_knowledge', 'result': []},
+            {'kind': 'model_started'},
+            {'kind': 'tool_result', 'name': 'review_circuit_claim', 'arguments': {
+                'calculation': 'rc_lowpass', 'inputs': {'c_nf': 3900}},
+             'result': {'error': 'wrong value'}}])
+        self.assertEqual(trace[0]['round'], 0)
+        step = trace[1]['steps'][0]
+        self.assertFalse(step['accepted'])
+        self.assertEqual(step['inputs'], [{'field': 'c_nf', 'value': 3900, 'unit': 'nF'}])
+        self.assertEqual(step['error'], 'wrong value')
+        self.assertIsNone(step['result'])
 
     def test_unknown_and_failed_usage_are_not_zero(self):
         run_query(self.kb, 'hello', chat=lambda m, c: {'content': 'hi'})

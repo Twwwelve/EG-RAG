@@ -1,0 +1,8 @@
+[
+  {"id":"RC","question":"请查本地知识库并用工具核算：理想一阶 RC 低通的电阻 R=8.2 kΩ，电容 C=3.9 nF，高阻负载。截止频率是多少 kHz？给出依据。","source":"RC一阶低通滤波.md","method":"rc_lowpass","inputs":{"r_ohm":8200,"c_nf":3.9},"reference":"1/(2π·8200·3.9e-9)，约 4.977 kHz"},
+  {"id":"DIV","question":"请查本地资料并用工具复算分压输出。输入电压 Vin=7.2 V，上臂 Rtop=18 kΩ，下臂 Rbottom=12 kΩ，输出端对地接入负载 Rload=24 kΩ。带载输出是多少 V？","source":"无源分压与负载.md","method":"voltage_divider","inputs":{"vin_v":7.2,"r_top_ohm":18000,"r_bottom_ohm":12000,"load_ohm":24000},"reference":"下臂与负载并联为 8 kΩ，7.2×8/26≈2.215 V"},
+  {"id":"AMP","question":"根据知识库并用计算工具复核：理想同相放大器低频工作，反馈电阻 Rf=27 kΩ，接地电阻 Rg=6.8 kΩ。闭环电压增益是多少倍？","source":"同相放大与反馈.md","method":"noninverting_gain","inputs":{"rf_ohm":27000,"rg_ohm":6800},"reference":"1+27/6.8≈4.971 倍"},
+  {"id":"BUS","question":"根据本地资料，用工具核算 I²C 总线上拉电阻 2.7 kΩ，公差 ±1%，总线电容 130 pF，上拉电压 3.3 V，VOLmax=0.4 V，IOL=3 mA，上升时间上限 300 ns。分别给最坏上升时间、所需灌电流以及是否通过。","source":"I2C上拉与时序.md","method":"i2c_pullup","inputs":{"pullup_ohm":2700,"tolerance_pct":1,"bus_pf":130,"vpull_v":3.3,"vol_max_v":0.4,"iol_ma":3,"rise_limit_ns":300},"reference":"0.8473×2727×130e-3≈300.38 ns；2.9/2673≈1.085 mA；上升时间超过上限，整体不通过"},
+  {"id":"CMP","question":"查本地知识库。两路电池告警需要共享一根低有效信号线，主控输入没有内部上拉。标准型号 TLV7031 和 TLV7041 选哪个？说明另一个的输出级和所需外围。","source":"TLV7031与TLV7041阈值检测.md","reference":"选开漏 TLV7041，共用外部上拉；TLV7031 是推挽输出"},
+  {"id":"SHUNT","question":"请查本地 INA219 器件笔记。测直流负载电流时，只给了最大电流，工程师就要我确定分流电阻的阻值。INA219 还要外接分流电阻吗？仅凭现有条件能否定值，至少还要核对什么？","source":"INA219分流电流检测.md","reference":"需外部分流电阻；无法唯一定值；需核对允许压降、功耗、差分量程等"}
+]

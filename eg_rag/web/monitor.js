@@ -18,7 +18,9 @@
     const filter=$('#monitor-filter').value, query=$('#monitor-search').value.trim().toLowerCase();
     for(const run of runs.filter(r=>(filter==='all'||(filter==='attention'?r.quality.alerts.length>0:r.quality.state==='unassessed'))&&(!query||r.question.toLowerCase().includes(query)))) {
       const row=element('tr'), question=element('td'), button=element('button','run-link',run.question||'恢复执行');
-      button.title=run.question; button.onclick=()=>selectRun(run.run_id); button.setAttribute('aria-pressed',String(run.run_id===selected)); question.append(button); row.append(question);
+      button.title=run.question; button.onclick=()=>selectRun(run.run_id); button.setAttribute('aria-pressed',String(run.run_id===selected)); question.append(button);
+      if(run.benchmark_case) question.append(element('small','monitor-note',['实测',run.benchmark_case,run.benchmark_model].filter(Boolean).join(' · ')));
+      row.append(question);
       const auto=run.automatic_review;
       for(const value of [statuses[run.status]||run.status,qualityNames[run.quality?.state]||'尚未评估',statuses[auto?.status]||'未评审',percent(auto?.faithfulness),number(run.usage.total_tokens),`${number(run.latency_ms/1000)} s`]) row.append(element('td','',value));
       body.append(row);
@@ -37,6 +39,7 @@
   function renderDetail(run) {
     revision=version(run); const box=$('#run-quality-detail'); box.replaceChildren();
     box.append(element('h3','','运行详情'),element('p','',run.question),element('pre','quality-answer',run.answer||'回答尚未完成或旧记录没有快照。'));
+    if(run.error) box.append(element('p','quality-alert',run.error));
     const auto=run.automatic_review; box.append(element('h3','',qualityNames[run.quality?.state]||'尚未评估'));
     for(const alert of run.quality?.alerts||[]) box.append(element('p','quality-alert',alert.reason));
     box.append(element('p','monitor-note',`状态：${statuses[auto?.status]||'未评审'} · 证据支持度 ${percent(auto?.faithfulness)} · 回答相关性 ${percent(auto?.relevance)} · 评审 Tokens ${number(auto?.usage?.total_tokens)}`));
@@ -47,6 +50,30 @@
       const item=element('details','case-hits'), label={supported:'有证据支持',unsupported:'与证据矛盾',uncertain:'待核实'}[claim.verdict];
       item.append(element('summary','',`${label} · ${claim.text}`),element('p','',claim.reason));
       if(claim.quote) item.append(element('p','',`[${claim.evidence_id}] ${claim.quote}`)); box.append(item);
+    }
+    for(const turn of run.circuit_trace||[]) {
+      const panel=element('details','case-hits');
+      const lookups=turn.steps.filter(s=>s.name==='search_knowledge').length;
+      const reads=turn.steps.filter(s=>s.name==='read_evidence').length;
+      const title=turn.round ? `模型第 ${turn.round} 轮` : '编排预检';
+      panel.append(element('summary','',[title,turn.model,`检索 ${lookups} 次`,`回读 ${reads} 次`].filter(Boolean).join(' · ')));
+      for(const step of turn.steps) {
+        if(step.name==='review_circuit_claim') {
+          panel.append(element('strong','',step.method||'电路核查'));
+          if(step.source_id) panel.append(element('p','',`核查片段 · ${step.source_id}`));
+          if(step.inputs.length) panel.append(element('p','',`${step.accepted?'工具确认的输入':'提交的输入'} · ${step.inputs.map(i=>`${i.field} = ${i.value} ${i.unit||''}`).join('，')}`));
+          if(step.requirements) panel.append(element('p','',`器件筛选条件 · ${JSON.stringify(step.requirements)}`));
+          if(step.numeric_claim) panel.append(element('p','',`比较目标 · ${JSON.stringify(step.numeric_claim)}`));
+          if(step.result) panel.append(element('pre','quality-answer',JSON.stringify(step.result,null,2)));
+        } else {
+          panel.append(element('strong','',step.query||step.chunk_id||step.name));
+          if(step.part) panel.append(element('p','',`型号条件 · ${step.part}`));
+          for(const hit of step.hits) panel.append(element('p','',`${hit.path} · ${hit.heading} [${hit.id}]`),element('pre','quality-answer',hit.excerpt));
+          if(!step.hits.length&&!step.error) panel.append(element('p','monitor-note','未命中片段'));
+        }
+        if(step.error) panel.append(element('p','quality-alert',step.error));
+      }
+      box.append(panel);
     }
     const sources=element('details','case-hits'); sources.append(element('summary','',`本轮引用证据 · ${run.evidence?.length||0}`));
     for(const source of run.evidence||[]) sources.append(element('p','',`${source.path||source.title||''} · ${source.heading||''} [${source.id}]`),element('pre','quality-answer',source.text||''));

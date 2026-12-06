@@ -28,6 +28,46 @@ def normalize_usage(raw):
     return result if any(value is not None for value in result.values()) else None
 
 
+def circuit_trace(events):
+    """Group observed lookups and calculation receipts by the issuing model call."""
+    from .calculation_inputs import FIELDS
+    turns = [{"round": 0, "steps": []}]
+    for event in events:
+        if event["kind"] == "model_started":
+            turns.append({"round": len(turns), "steps": []})
+        if event["kind"] == "model_response":
+            turns[-1]["model"] = event.get("metrics", {}).get("model")
+        if event["kind"] != "tool_result":
+            continue
+        name = event.get("name")
+        if name not in {"search_knowledge", "read_evidence", "review_circuit_claim"}:
+            continue
+        args = event.get("arguments")
+        args = args if isinstance(args, dict) else {}
+        result = event.get("result")
+        receipt = result if isinstance(result, dict) else {}
+        step = {"name": name}
+        if name == "review_circuit_claim":
+            calc = receipt.get("calculation") or {}
+            values = calc.get("inputs", args.get("inputs"))
+            step.update(method=calc.get("method", args.get("calculation")), accepted=bool(calc),
+                        inputs=[{"field": k, "value": v, "unit": FIELDS[k][1] if k in FIELDS else None}
+                                for k, v in values.items()] if isinstance(values, dict) else [],
+                        result=calc.get("result"), source_id=args.get("source_id"))
+            for key in ("requirements", "numeric_claim"):
+                if isinstance(args.get(key), dict):
+                    step[key] = args[key]
+        else:
+            hits = result if isinstance(result, list) else [receipt] if "id" in receipt else []
+            step.update(query=args.get("query"), part=args.get("part"), chunk_id=args.get("chunk_id"),
+                        hits=[{**{k: hit.get(k) for k in ("id", "path", "heading", "line", "page")},
+                               "excerpt": str(hit.get("text", ""))[:240]} for hit in hits if isinstance(hit, dict)])
+        if receipt.get("error"):
+            step["error"] = receipt["error"]
+        turns[-1]["steps"].append(step)
+    return turns if turns[0]["steps"] else turns[1:]
+
+
 class Monitor:
     def __init__(self, path):
         self.path = Path(path)
@@ -76,6 +116,12 @@ class Monitor:
                 "retrieval_calls": sum(e.get("name") == "search_knowledge" for e in tools),
                 "empty_retrievals": sum(e.get("name") == "search_knowledge" and e.get("result") == [] for e in tools),
                 "citations": len(citations), "valid_citations": len(citations & available)}
+        data['circuit_trace'] = circuit_trace(events)
+        if run.get("benchmark_case"):
+            data["benchmark_case"] = run["benchmark_case"]
+            data["benchmark_model"] = next((m["model"] for m in models if m.get("model")), None)
+        if run["status"] == "failed":
+            data["error"] = events[-1].get("error")
         data['designs'] = final.get('designs', []) or [e['result'] for e in tools
             if e.get('name') in {'build_tmp117_schematic','build_tmp117_pcb'} and isinstance(e.get('result'), dict) and e['result'].get('design_id')]
         data['circuit_reviews'] = final.get('circuit_reviews', []) or [e['result'] for e in tools
@@ -134,6 +180,8 @@ class Monitor:
                        for r in db.execute('SELECT run_id,human,automatic FROM run_reviews')}
         for run in runs:
             run['human_review'], run['automatic_review'] = reviews.get(run['run_id'], (None, None))
+        listed = runs
+        runs = [r for r in listed if not r.get("benchmark_case")]
         human = [r['human_review'] for r in runs if r['status'] == 'completed' and r['human_review'] and r['human_review']['verdict'] != 'unreviewed']
         automatic = [r['automatic_review'] for r in runs if r['automatic_review'] and r['automatic_review'].get('status') == 'completed']
         grounded = [r['faithfulness'] for r in automatic if r.get('faithfulness') is not None]
@@ -164,10 +212,13 @@ class Monitor:
                        automatic_reviewed=len(automatic), automatic_faithfulness=sum(grounded) / len(grounded) if grounded else None,
                        automatic_relevance=sum(r['relevance'] for r in automatic) / len(automatic) if automatic else None,
                        review_tokens=sum(review_tokens) if review_tokens else None)
-        from .monitoring import report, POLICY
+        from .monitoring import assess, report, POLICY
         automatic_summary,alerts,trends=report(runs)
         summary.update(automatic_summary)
+        for run in listed[:100]:
+            if run.get("benchmark_case"):
+                run["quality"] = assess(run)
         # Full answer/evidence is loaded on demand, keeping live polling small.
-        compact = [{k:v for k,v in r.items() if k not in {'answer','evidence','tools','history','model_spans','designs','circuit_reviews'}} for r in runs[:100]]
+        compact = [{k:v for k,v in r.items() if k not in {'answer','evidence','tools','history','model_spans','designs','circuit_reviews','circuit_trace'}} for r in listed[:100]]
         return {"summary": summary, "runs": compact, "evaluations": evaluations,
                 "alerts":alerts[:100],"trends":trends,"policy":POLICY}
