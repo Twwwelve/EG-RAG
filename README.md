@@ -151,3 +151,6 @@ EG-RAG/
 专项 EDA 检查需要独立工具环境；真实模型验证会产生 API 请求，应由使用者单独执行。维护整理不加载私有配置或调用真实模型。
 
 README 的信息组织参考了 [Local Deep Researcher](https://github.com/langchain-ai/local-deep-researcher) 的项目介绍、Quickstart 与配置说明形式；功能与命令以本项目源码为准。
+### 目录外的原厂资料
+
+工程对话可以在本地笔记和静态来源目录缺少证据时调用 `search_manufacturer`。给出完整产品型号时，工具查 TI 和 Analog Devices 的产品页；给出电路需求时，工具按拓扑从 TI 模拟电路目录找参考设计。随后由 `read_url` 读取正文，核对型号、页码和工作条件。产品页命名、订货后缀和厂商覆盖会影响命中率。发现资料与支持自动生成该器件的 KiCad 工程是两项独立能力。

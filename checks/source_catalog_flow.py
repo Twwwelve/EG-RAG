@@ -11,6 +11,15 @@ from eg_rag.tools import execute_tool, tools_for_turn
 
 
 class SourceCatalogFlow(unittest.TestCase):
+    @patch('eg_rag.integrations.manufacturer.links')
+    def test_exact_manufacturer_part(self, links):
+        args = {'query': 'temperature scale', 'part': 'LM35'}
+        url = 'https://www.ti.com/lit/gpn/LM35'
+        links.return_value = ('LM350', [('LM350 datasheet', url)])
+        self.assertEqual(execute_tool(None, 'search_manufacturer', args)['sources'], [])
+        links.return_value = ('LM35', [('LM35 datasheet', url)])
+        self.assertEqual(execute_tool(None, 'search_manufacturer', args)['sources'][0]['url'], url)
+
     def test_known_parts_unknown_suffix_and_reference_design(self):
         names = {tool['function']['name'] for tool in tools_for_turn({'_engineering': True})}
         self.assertIn('find_cloud_sources', names)
