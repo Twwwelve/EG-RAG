@@ -90,13 +90,19 @@ DESIGN_TOOLS.append({'type':'function','function':{
         'board_width_mm':{'type':'number','minimum':28,'maximum':60},
         'board_height_mm':{'type':'number','minimum':24,'maximum':60}}}}})
 
-TOOLS = KNOWLEDGE_TOOLS + [REVIEW_TOOL] + PROJECT_TOOLS + KICAD_PROJECT_TOOLS + DESIGN_TOOLS
+SOURCE_CATALOG = {"type": "function", "function": {
+    "name": "find_cloud_sources", "description": "本地证据不足时，按料号或功能查找原厂公开手册和参考设计的链接。",
+    "parameters": {"type": "object", "properties": {"query": {"type": "string"},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 10}}, "required": ["query"],
+        "additionalProperties": False}}}
+
+TOOLS = KNOWLEDGE_TOOLS + [REVIEW_TOOL, SOURCE_CATALOG] + PROJECT_TOOLS + KICAD_PROJECT_TOOLS + DESIGN_TOOLS
 
 
 def tools_for_turn(config):
     selected = list(KNOWLEDGE_TOOLS)
     if config.get('_engineering'):
-        selected.append(REVIEW_TOOL)
+        selected.extend([REVIEW_TOOL, SOURCE_CATALOG])
     if config.get('project_directory'):
         selected.extend(PROJECT_TOOLS)
         if config.get('_kicad_project'):
@@ -110,6 +116,11 @@ def execute_tool(knowledge, name, arguments, *, context=None):
     """Validate model-supplied arguments before invoking a local tool."""
     if not isinstance(arguments, dict):
         raise ValueError("工具参数必须是 JSON 对象。")
+    if name == 'find_cloud_sources':
+        from .integrations.source_catalog import find_sources
+        if 'query' not in arguments or set(arguments) - {'query', 'limit'}:
+            raise ValueError('请传 query，可选 limit。')
+        return find_sources(**arguments)
     if name == 'review_circuit_claim':
         from .circuit_review import review_claim
         context = context or {}

@@ -1,19 +1,28 @@
 # 云端电子电路资料
 
+工程对话可调用 `find_cloud_sources` 按型号或功能查询仓库维护的原厂链接目录，再由 `read_url` 读取网页或 PDF。前者返回资料标题和地址，后者生成可回读的正文证据。目录搜索范围限于清单条目；用户也可以直接发送清单外的公开资料链接。
+
+| 资料库 | 适用问题 | 当前使用方式 |
+| --- | --- | --- |
+| [TI 模拟电路库](https://www.ti.com/en-us/design-development/analog-circuits)与[参考设计库](https://www.ti.com/reference-designs/index.html) | 从放大、滤波、电源等功能找到电路与设计依据 | 引用具体设计说明或原厂 PDF；交互式目录用于找入口 |
+| [ADI Circuits from the Lab 示例 CN0398](https://www.analog.com/en/resources/reference-designs/circuits-from-the-lab/cn0398.html) | 查传感器前端、ADC、基准和调理电路怎样协作 | 该设计的电路说明 PDF 已加入目录。网页还提供原理图、BOM 和布局等下载资源 |
+| [DigiKey Product Information V4](https://developer.digikey.com/products/product-information-v4/productsearch/productdetails?prod=true) | 跨厂商查料号、参数与数据手册链接 | 可作为后续选型接口，须配置 DigiKey OAuth；本项目本次未接入账户 |
+| [Nexar / Octopart Supply](https://support.nexar.com/support/solutions/articles/101000470421-working-with-octopart-s-supply-data) | 跨厂商搜索零件与供应信息 | 可作为后续 GraphQL 数据源，须配置 Nexar 应用凭据及相应权限 |
+
 ## 直接读取网页和 PDF
 
 安装解析依赖，然后读取链接。fetch 不调用模型 API，不需要 API Key。
 
 ```powershell
 python -m pip install -r requirements-cloud.txt
-python -m eg_rag fetch "https://www.ti.com/lit/ds/symlink/tmp117.pdf" --query "bypass capacitor" --limit 3
-python -m eg_rag fetch "https://www.ti.com/lit/ds/symlink/tmp117.pdf" --page 35
+python -m eg_rag fetch "https://www.ti.com/lit/ds/symlink/ina219.pdf" --query "shunt voltage" --limit 3
+python -m eg_rag fetch "https://www.analog.com/media/en/reference-design-documentation/reference-designs/cn0398.pdf" --page 2
 python -m eg_rag fetch "https://developer.analog.com/docs/system-level/university/courses/tutorials/" --query "amplifier"
 ```
 
 ## 批量导入电子电路资料
 
-`cloud-sources.json` 包含 44 份 TI、ADI、NXP 官方资料：温度传感器、运放、555、ADC、电流检测、电压基准、Buck/Boost、I2C、噪声、接地、比较器、仪表放大器和有源滤波器等。Obsidian 中可打开 [云端资料目录](../vault/资料/云端电子电路资料目录.md) 查看逐条链接。
+仓库的[原厂资料清单](../cloud-sources.json)覆盖温度传感器、运放、定时器、ADC、电流检测、电压基准、Buck/Boost、LDO、数字逻辑和模拟参考设计。
 
 ```powershell
 python -m eg_rag sync-sources

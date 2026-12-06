@@ -14,6 +14,8 @@ Obsidian 知识库 · 可追溯证据 · 多轮对话 · KiCad 核验
 
 ## 可以做什么
 
+从功能开始提问，例如“测直流负载电流如何选分流电阻和监测芯片？”或“慢边沿输入怎样用施密特触发器整形？”。公共笔记覆盖电源、放大、比较、采样、定时、数字整形和接口。可按型号查询 ADS1115、INA219、NE555、TL431 等器件，也可按需读取原厂手册与参考电路。[云端资料入口](docs/cloud-sources.md)
+
 | 能力 | 说明 |
 | --- | --- |
 | 器件资料检索 | Markdown / PDF 索引，中文关键词检索，按型号过滤并定位原文 |
@@ -23,7 +25,7 @@ Obsidian 知识库 · 可追溯证据 · 多轮对话 · KiCad 核验
 | 云端资料 | 读取公开网页与文字 PDF，提取正文并缓存 |
 | TMP117 设计 | 参数化原理图、PCB 布局布线，以及真实网表、ERC / DRC 检查 |
 
-> 当前是开发原型。电路生成功能限于已实现的 TMP117 模块；检查通过不代表实物性能、制造与 EMC 已通过验证。
+> KiCad 从零生成目前有经过验证的 TMP117 拓扑。已有的其他器件工程可使用受支持的导入、编辑和局部布线操作。器件问答、选型、复算与这些生成器独立。[工程编辑范围](docs/kicad-project-editing.md)
 
 知识包安装、器件手册来源和本机检索结果见 [电路知识与核查](docs/circuit-knowledge.md)。
 
@@ -92,7 +94,8 @@ EDA 工具二进制不随源码同步。新电脑需按专项文档准备 `tools
 
 ```powershell
 .\.venv\Scripts\python.exe -m eg_rag --help
-.\.venv\Scripts\python.exe -m eg_rag search "TMP117 去耦电容" --part TMP117
+.\.venv\Scripts\python.exe -m eg_rag search "INA219 分流电阻" --part INA219
+.\.venv\Scripts\python.exe -m eg_rag search "慢边沿 施密特触发器"
 .\.venv\Scripts\python.exe -m eg_rag chat --session my-board
 .\.venv\Scripts\python.exe -m eg_rag history --session my-board
 .\.venv\Scripts\python.exe -m eg_rag resume --session my-board

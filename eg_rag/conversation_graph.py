@@ -85,12 +85,19 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         selection = needs_candidate_search(state) and not can_design(state)
         emit("prepared", strategy="requirement_search" if selection else "model_selected_tools")
         if selection:
-            arguments = {'query': question, 'limit': 4}
+            arguments = {'query': question, 'limit': 12}
             started = time.monotonic()
             emit('tool_started', name='search_knowledge')
             candidates = execute_tool(knowledge, 'search_knowledge', arguments)
             emit('tool_result', name='search_knowledge', arguments=arguments, result=candidates,
                  latency_ms=round((time.monotonic() - started) * 1000, 2))
+            # Open-ended selection benefits from distinct sources before more pages of one manual.
+            first, extra, paths = [], [], set()
+            for hit in candidates:
+                path = hit.get('path') or hit['id']
+                (extra if path in paths else first).append(hit)
+                paths.add(path)
+            candidates = (first + extra)[:4]
         return {"messages": messages, "evidence": {hit['id']: hit for hit in candidates}, 'candidates': candidates,
                 'condition_memory': memory,
                 'active_design': memory['design'] if memory.get('explicit') and not (memory.get('ambiguous') or memory.get('conditional'))

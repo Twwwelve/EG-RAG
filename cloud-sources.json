@@ -47,6 +47,9 @@
     {"title": "ADI MT-222 Sallen-Key 有源滤波器", "url": "https://www.analog.com/media/en/training-seminars/tutorials/MT-222.pdf"},
     {"title": "ADI MT-220 多重反馈 有源滤波器 MFB", "url": "https://www.analog.com/media/en/training-seminars/tutorials/MT-220.pdf"},
     {"title": "ADI 电子电路 大学课程 运放 ADC 滤波器 教程目录", "url": "https://developer.analog.com/docs/system-level/university/courses/tutorials/"},
-    {"title": "TI 模拟工程师电路 电路设计 工具 参考设计", "url": "https://www.ti.com/design-development/analog-circuits.html"}
+    {"title": "TI 模拟工程师电路 电路设计 工具 参考设计", "url": "https://www.ti.com/en-us/design-development/analog-circuits"},
+    {"title": "ADI CN0398 传感器模拟前端 pH 土壤湿度 RTD 信号调理 AD7124-8 参考电路", "url": "https://www.analog.com/media/en/reference-design-documentation/reference-designs/cn0398.pdf"},
+    {"title": "TI SN74LVC1G17 施密特触发器 慢边沿 整形 数字逻辑", "url": "https://www.ti.com/lit/ds/symlink/sn74lvc1g17.pdf"},
+    {"title": "TI TLV755P 线性稳压器 LDO 电源 压差", "url": "https://www.ti.com/lit/ds/symlink/tlv755p.pdf"}
   ]
 }
