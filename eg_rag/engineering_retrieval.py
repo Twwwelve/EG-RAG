@@ -3,15 +3,22 @@ import hashlib
 import json
 import re
 
-VERSION = 'engineering-v2'
-MODEL = re.compile(r'(?<![a-z0-9])[a-z]{2,}\d{2,}[a-z0-9]*(?:-[a-z0-9]+)*(?![a-z0-9])', re.I)
-PACKAGE = re.compile(r'\b(?:WSON|SOT|SOIC|VSSOP|TSSOP|QFN|DFN|DIP|BGA)[- ]?\d*\b', re.I)
-TEMP = re.compile(r'([−–-]?\d+(?:\.\d+)?)\s*(?:°\s*C|℃|度|\bC\b)', re.I)
-RANGE = re.compile(r'([−–-]?\d+(?:\.\d+)?)\s*(?:°\s*C|℃)?\s*(?:至|到|to|~|～)\s*([−–-]?\d+(?:\.\d+)?)\s*(?:°\s*C|℃)', re.I)
+VERSION = 'engineering-v3'
+DASHES = str.maketrans({'−': '-', '–': '-', '—': '-'})
+MODEL = re.compile(r'(?<![a-z0-9])(?:[a-z]{2,}\d{2,}|(?:[123]N|2S[ABCDJK]|74[A-Z]{1,4})\d+)[a-z0-9]*(?:-[a-z0-9]+)*(?![a-z0-9])', re.I | re.ASCII)
+PACKAGE = re.compile(r'(?<![a-z0-9])(?:WSON|SOT|SOIC|VSSOP|TSSOP|QFN|DFN|DIP|BGA)(?:[-‑– ]?\d+(?:-\d+)*)?(?![a-z0-9])', re.I | re.ASCII)
+DEGREES = r'(?:°\s*C|℃|摄氏度|度|C(?![a-zA-Z]))'
+NUMBER = r'[+\-]?\d+(?:\.\d+)?'
+TEMP = re.compile(rf'({NUMBER})\s*{DEGREES}', re.I)
+RANGE = re.compile(rf'({NUMBER})\s*(?:{DEGREES})?\s*(?:至|到|to|[~～–—-])\s*({NUMBER})\s*{DEGREES}', re.I)
+
+
+def package_names(text):
+    return {re.sub('[-‑– ]', '', m.group().upper()) for m in PACKAGE.finditer(text)}
 
 
 def models(text):
-    return set(m.group().upper() for m in MODEL.finditer(text))
+    return {m.group().upper() for m in MODEL.finditer(PACKAGE.sub(' ', text))}
 
 
 def prepare(db, rows):
@@ -46,10 +53,13 @@ def prepare(db, rows):
 def constraints(query, part):
     requested = models(query) | models(part)
     if part and not models(part): requested.add(part.upper())
-    temperatures = [float(m.group(1).replace('−','-').replace('–','-')) for m in TEMP.finditer(query)]
-    packages = {re.sub('[- ]','',m.group().upper()) for m in PACKAGE.finditer(query)}
+    normalized = query.translate(DASHES)
+    ranges = [tuple(map(float, m.groups())) for m in RANGE.finditer(normalized)]
+    temperatures = [float(m[1]) for m in TEMP.finditer(RANGE.sub(' ', normalized))]
+    packages = package_names(query)
     complex_query = bool(re.search(r'比较|对比|选型|设计|权衡|补偿|冲突|差异|compare|difference|versus|\bvs\b|design|trade.?off',query,re.I)) or len(requested)>1
-    return {'models':sorted(requested),'temperature_c':temperatures,'packages':sorted(packages),'complex':complex_query}
+    return {'models':sorted(requested),'part':part.upper().strip(),'temperature_c':temperatures,'temperature_ranges':ranges,
+            'packages':sorted(packages),'complex':complex_query}
 
 
 def expand_query(query):
@@ -67,24 +77,43 @@ def expand_query(query):
 def accept(row, meta, filters):
     from .knowledge import tokens
     available = set(meta['models']) | models(row['text'])
+    part = filters.get('part')
+    if part and part not in available:
+        if part.lower() not in tokens(row['title'] + ' ' + row['text']):
+            return False, []
+        available.add(part)
     if filters['models'] and not (set(filters['models']) & available or any(m.lower() in tokens(row['text']) for m in filters['models'])):
         return False, []
     notes = []
-    present = {re.sub('[- ]','',m.group().upper()) for m in PACKAGE.finditer(row['text'])}
+    present = package_names(row['text'])
     if filters['packages']:
         # Only explicit competing packages justify exclusion; missing metadata stays visible.
         if present and not present.intersection(filters['packages']): return False, []
         if not present: notes.append('封装条件未在该片段确认')
     intervals=[]
     for line in row['text'].splitlines():
-        if '|' in line:  # bounded table rows only; do not infer from absolute ratings prose
-            for match in RANGE.finditer(line):
-                intervals.append(tuple(float(v.replace('−','-').replace('–','-')) for v in match.groups()))
-    if filters['temperature_c']:
+        if '|' in line or (re.search(r'工作温度|操作温度|operating temperature', line, re.I)
+                           and not re.search(r'绝对最大|存储|贮存|absolute maximum|storage', line, re.I)):
+            for match in RANGE.finditer(line.translate(DASHES)):
+                intervals.append(tuple(map(float, match.groups())))
+    requested_ranges = filters.get('temperature_ranges', [])
+    if requested_ranges or filters['temperature_c']:
         # A comparison needs the union of evidence for each requested condition.
-        if intervals and not any(lo<=t<=hi for t in filters['temperature_c'] for lo,hi in intervals): return False, []
+        requests = requested_ranges + [(t, t) for t in filters['temperature_c']]
+        if intervals and not any(lo <= start <= end <= hi for start,end in requests for lo,hi in intervals):
+            return False, []
         notes.append('温度范围需结合表格逐行核验' if intervals else '该片段未提供可解析的温度范围')
     return True, notes
+
+
+def row_eligible(row, filters):
+    # The legacy rankers also retrieve background notes for unqualified model-name
+    # searches. Keep that behavior while enforcing explicit conditions and digit-led parts.
+    if not (any(filters[key] for key in ('part', 'packages', 'temperature_c', 'temperature_ranges'))
+            or any(part[0].isdigit() for part in filters['models'])):
+        return True
+    identity = models(row['title']) | models(row['path'].split('/')[-1])
+    return accept(row, {'models': identity}, filters)[0]
 
 
 def rerank_view(row, query, maximum=800):

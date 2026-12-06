@@ -38,7 +38,8 @@ def search(kb, query, limit, part, path, page, strategy):
         from .engineering_retrieval import search as engineering_search
         return engineering_search(kb, query, limit, part, path, page)
     import numpy as np
-    from .knowledge import tokens
+    from .engineering_retrieval import constraints, row_eligible
+    filters = constraints(query, part)
     if strategy not in STRATEGIES:
         raise ValueError('未知检索策略。')
     opts = settings(kb)
@@ -48,8 +49,8 @@ def search(kb, query, limit, part, path, page, strategy):
     cache = str(kb.config_directory / 'runtime/models')
     with LOCK, closing(kb.connect()) as db:
         rows = [dict(r) for r in db.execute('SELECT * FROM chunks ORDER BY id')]
-        eligible = [r for r in rows if (not part or part.lower() in tokens(r['title']+' '+r['text']))
-                    and (path is None or r['path']==path) and (page is None or r['page']==page)]
+        eligible = [r for r in rows if (path is None or r['path']==path) and (page is None or r['page']==page)
+                    and row_eligible(r, filters)]
         if not eligible or not query.strip():
             return []
         model = encoder(opts['embedding_model'], cache)

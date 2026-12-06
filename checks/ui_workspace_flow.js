@@ -57,6 +57,21 @@ async function exercise() {
     check(getComputedStyle(button('reference-panel')).display === 'none','preview did not close');
     check(!document.querySelector('main').inert && document.activeElement === button('files-toggle'),
       'closing preview restores focus');
+    const revision = designCard({design_id:'rerouted', title:'两页接线板', kind:'kicad_revision',
+      status:'verified', files:[{key:'comparison', label:'网表核验报告'}]});
+    button('messages').append(revision);
+    [...revision.querySelectorAll('button')].find(node => node.textContent === '改线差异').click();
+    for(let i=0;i<50 && !button('artifact-content').querySelector('table');i++) await wait(10);
+    const diff = button('artifact-content');
+    check(diff.querySelector('tbody tr')?.textContent === 'TP3.1/Signals/A/Signals/B', 'actual pin/net delta');
+    check(diff.textContent.includes('过孔 1 → 2') && diff.textContent.includes('未选中网络的铜箔核对一致'),
+      'board change audit');
+    const failure = document.createElement('section');
+    renderNetlistChanges(failure,{passed:false,changed_pins:[{pin:'TP5.1',before:'B',after:'B',expected:'A'}]});
+    check(failure.textContent.includes('引脚连接相同') && failure.textContent.includes('预期为 A') &&
+      failure.textContent.includes('未通过'), 'unfulfilled plan is not counted as an actual move');
+    button('close-references').click();
+    revision.remove();
     check(document.documentElement.scrollWidth <= innerWidth,'horizontal overflow');
     check(!document.querySelector('#tasks-dialog > h3'),'removed task heading');
     check(Boolean(button('task-list')),'task records preserved');
@@ -114,6 +129,13 @@ async function run() {
         '" height="773" style="border:0" src="/?'+mode+'"></iframe></body>');
     }
     if (url.pathname.startsWith('/api/')) {
+      if(url.pathname === '/api/designs/rerouted/files/comparison') {
+        res.setHeader('Content-Type','application/json');
+        return res.end(JSON.stringify({passed:true,changed_pins:[
+          {pin:'TP3.1',before:'/Signals/A',after:'/Signals/B',expected:'/Signals/B'}],
+          routing:{unchanged_copper:true,selected:{'/Signals/B':{geometry_changed:true,
+            before:{segments:2,vias:1},after:{segments:5,vias:2}}}}}));
+      }
       if(url.pathname==='/api/sessions/manage') {
         let body='';req.on('data',chunk=>{body+=chunk;});req.on('end',()=>{
           const value=JSON.parse(body);

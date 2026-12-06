@@ -124,7 +124,8 @@ def execute_tool(knowledge, name, arguments, *, context=None):
     if name == 'review_circuit_claim':
         from .circuit_review import review_claim
         context = context or {}
-        return review_claim(knowledge, arguments, context.get('evidence', {}), context.get('designs', []))
+        return review_claim(knowledge, arguments, context.get('evidence', {}), context.get('designs', []),
+                            context.get('question', ''), context.get('condition_memory'))
     if name in {'build_tmp117_schematic','build_tmp117_pcb'}:
         from .design.chat import DesignArtifacts
         return DesignArtifacts(knowledge).build(arguments,session_id=(context or {}).get('session_id'),generate_pcb=name=='build_tmp117_pcb')

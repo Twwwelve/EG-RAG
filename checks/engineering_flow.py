@@ -10,6 +10,36 @@ from retrieval_flow import Encoder, Ranker
 
 
 class EngineeringFlow(unittest.TestCase):
+    def test_user_conditions_survive_chinese_boundaries_and_datasheet_notation(self):
+        query = '核对2N3904的WSON-6封装在125℃的引脚'
+        filters = constraints(query, '')
+        self.assertEqual(filters['models'], ['2N3904'])
+        self.assertEqual(filters['packages'], ['WSON6'])
+        self.assertEqual(constraints('1N4148W-7-F与1N4148', '')['models'], ['1N4148', '1N4148W-7-F'])
+        self.assertEqual(constraints('QFN32封装', '')['models'], [])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            vault = root / 'notes'
+            vault.mkdir()
+            for label, body in {
+                'match':'2N3904的WSON-6封装\n| 工作温度 | −40 °C – 125 °C |',
+                'wrong_package':'2N3904的SOT-23封装\n| 工作温度 | −40 °C – 125 °C |',
+                'wrong_temp':'2N3904的WSON-6封装\n工作温度 −40°C—85°C',
+                'wrong_part':'2N3904A的WSON-6封装\n| 工作温度 | -40~125℃ |',
+            }.items():
+                (vault / (label + '.md')).write_text(body, encoding='utf-8')
+            cfg = root / 'fixture.json'
+            cfg.write_text(json.dumps({'vault':'notes','database':'db.sqlite3'}))
+            kb = Knowledge(cfg)
+            kb.index()
+            with patch('eg_rag.retrieval.encoder', return_value=Encoder()), patch('eg_rag.retrieval.reranker', return_value=Ranker()):
+                for strategy in ('adaptive', 'bm25', 'vector', 'hybrid', 'hybrid_rerank'):
+                    self.assertEqual([r['path'] for r in kb.search(query, strategy=strategy)], ['match.md'], strategy)
+        for spelling in ('−40°C – −10°C', '-40--10℃', '–40 至 –10摄氏度'):
+            row = {'text': '| ' + spelling + ' |'}
+            self.assertTrue(accept(row, {'models':[]}, constraints('-20°C', ''))[0])
+            self.assertFalse(accept(row, {'models':[]}, constraints('-60 至 -20℃', ''))[0])
+
     def test_suffix_multidevice_unknown_and_temperature_conditions(self):
         self.assertEqual(constraints('比较 LM358 和 LM358B', '')['models'],['LM358','LM358B'])
         row={'text':'| −55 °C 至 70 °C | 1.7 V |'}

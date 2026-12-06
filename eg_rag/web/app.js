@@ -259,6 +259,7 @@ function setPanelMode(mode) {
 
 function primaryDesignFiles(design) {
   return new Set(['preview', 'pcb_top', 'pcb_bottom', 'bom', 'bundle',
+    ...(design.kind === 'kicad_revision' ? ['comparison'] : []),
     design.files.some(file => file.key === 'pcb_validation') ? 'pcb_validation' : 'validation']);
 }
 
@@ -273,7 +274,8 @@ function openArtifactShell(design, key) {
   more.append(element('summary', '', '更多文件与报告'));
   more.open = !primary.has(key);
   for (const file of design.files || []) {
-    const label = file.key === 'preview' ? '原理图' : ['validation', 'pcb_validation'].includes(file.key) ? '核验结果' : file.label;
+    const label = file.key === 'comparison' && design.kind === 'kicad_revision' ? '改线差异' :
+      file.key === 'preview' ? '原理图' : ['validation', 'pcb_validation'].includes(file.key) ? '核验结果' : file.label;
     const button = element('button', '', label);
     button.setAttribute('aria-pressed', String(file.key === key));
     button.onclick = () => openDesignFile(design, file.key);
@@ -341,6 +343,41 @@ function designAddress(design, key, download = false) {
   return address.href;
 }
 
+function renderNetlistChanges(content, report) {
+  if (!Array.isArray(report.changed_pins)) {
+    content.append(element('p', 'task-muted', '该修订缺少可显示的引脚差异。'));
+    return;
+  }
+  const changes = report.changed_pins.filter(row => row.before !== row.after);
+  content.append(element('h3', '', '引脚连接'), element('p', '', changes.length ?
+    `与上一修订相比，${changes.length} 个引脚的网络发生变化。` : '与上一修订相比，引脚连接相同。'));
+  if (report.changed_pins.length) {
+    const table = element('table', 'netlist-changes');
+    const head = table.createTHead().insertRow();
+    for (const label of ['引脚', '修改前', '修改后']) head.append(element('th', '', label));
+    const body = table.createTBody();
+    for (const item of report.changed_pins) {
+      const row = body.insertRow();
+      row.append(element('th', '', item.pin), element('td', '', item.before ?? '无网络'));
+      const after = element('td', '', item.after ?? '无网络');
+      if (item.expected !== item.after) after.append(element('small', 'reference-warning', '预期为 ' + (item.expected ?? '无网络')));
+      row.append(after);
+    }
+    content.append(table);
+  }
+  const routed = Object.entries(report.routing?.selected || {});
+  if (routed.length) {
+    content.append(element('h3', '', 'PCB 走线'));
+    for (const [net, entry] of routed) {
+      const geometry = entry.geometry_changed === true ? '几何已变更' :
+        entry.geometry_changed === false ? '几何相同' : '已核对数量';
+      content.append(element('p', '', `${net} · ${geometry}\n线段 ${entry.before.segments} → ${entry.after.segments}，过孔 ${entry.before.vias} → ${entry.after.vias}`));
+    }
+    content.append(element('p', '', report.routing.unchanged_copper ? '未选中网络的铜箔核对一致。' : '未选中网络的铜箔存在差异。'));
+  }
+  if (report.passed === false) content.append(element('p', 'reference-warning', '网表核验未通过。'));
+}
+
 async function showDesignReport(design, key, title) {
   try {
     openArtifactShell(design, key);
@@ -350,6 +387,9 @@ async function showDesignReport(design, key, title) {
     const content = $('#artifact-content'); content.replaceChildren();
     if (key === 'validation') {
       content.append(element('p', '', report.passed ? '原理图核验通过。' : '原理图核验未通过，请展开原始报告查看原因。'));
+    } else if (key === 'comparison' && design.kind === 'kicad_revision') {
+      renderNetlistChanges(content, report);
+      title = '改线差异';
     } else if (key === 'comparison' || key === 'pcb_parity') {
       content.append(element('p', '', key === 'pcb_parity' ? (report.passed ? '实际 PCB 焊盘网络与原理图网表一致。' : 'PCB 焊盘网络与原理图网表不一致。') : (report.passed ? '网表与本次设计连接表一致。' : '网表与本次设计连接表不一致。')));
       for (const finding of report.findings || []) content.append(element('p', 'reference-warning', `${finding.rule} · ${finding.net || finding.ref || ''} ${JSON.stringify(finding)}`));
@@ -437,12 +477,18 @@ function designCard(design) {
     (['preview','bundle'].includes(key) ? actions : secondary).append(link);
   }
   const summaryKey = keys.has('pcb_validation') ? 'pcb_validation' : 'validation';
+  if (design.kind === 'kicad_revision' && keys.has('comparison')) {
+    const diff = element('button', '', '改线差异');
+    diff.onclick = () => openDesignFile(design, 'comparison');
+    actions.append(diff);
+  }
   if (keys.has(summaryKey)) {
     const summary = element('button', '', '核验结果'); summary.onclick = () => showDesignReport(design, summaryKey, '核验结果'); actions.append(summary);
   }
   for (const [key, label] of [['pcb_validation', 'PCB 核验'], ['drc', 'DRC 报告'], ['pcb_parity', '焊盘核验'], ['requirements', '需求核验'], ['comparison', '网表核验'], ['erc', 'ERC 报告'], ['repairs', '修复记录'], ['firmware', '初始化配置']]) {
     if (!keys.has(key)) continue;
     if (key === summaryKey) continue;
+    if (key === 'comparison' && design.kind === 'kicad_revision') continue;
     const button = element('button', '', label); button.onclick = () => showDesignReport(design, key, label); secondary.append(button);
   }
   card.append(actions);

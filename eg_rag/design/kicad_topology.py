@@ -3,6 +3,7 @@
 import json
 import xml.etree.ElementTree as ET
 from collections import Counter
+from decimal import Decimal
 
 from .kicad_document import Group, VIA_FIELDS, checked_text, parse, property_atom
 
@@ -87,16 +88,19 @@ def board_route_audit(before, after, routes):
         net_ids = {node.atom(1): node.atom(2) for node in board.groups('net') if node.atom(2)}
         untouched = Counter()
         selected = {net: {'segments': 0, 'vias': 0, 'layers': set(), 'via_dimensions': set()} for net in routes}
+        geometry = {net: Counter() for net in routes}
 
         def net_name(item):
             field = item.groups('net')
             key = field[0].atom(1) if field else None
             return net_ids.get(key, key)
 
-        def structure(item, *, omit_net=False):
+        def structure(item, *, omit_net=False, numeric=False):
             if not isinstance(item, Group):
+                if numeric and item.value.lstrip('+-').replace('.', '', 1).isdigit():
+                    return Decimal(item.value)
                 return item.value
-            return tuple(structure(part) for part in item.parts
+            return tuple(structure(part, numeric=numeric) for part in item.parts
                          if not (omit_net and isinstance(part, Group) and part.atom(0) == 'net'))
 
         for kind in ('segment', 'arc', 'via'):
@@ -106,6 +110,10 @@ def board_route_audit(before, after, routes):
                     untouched[(name, structure(item, omit_net=True))] += 1
                     continue
                 entry = selected[name]
+                endpoints = tuple(sorted(structure(field, numeric=True)[1:] for tag in ('start', 'end') for field in item.groups(tag)))
+                features = tuple(structure(field, numeric=True) for tag in ('at','mid','width','size','drill','layer','layers')
+                                 for field in item.groups(tag))
+                geometry[name][kind, endpoints, features] += 1
                 if kind == 'via':
                     entry['vias'] += 1
                     size = item.groups('size')
@@ -127,12 +135,13 @@ def board_route_audit(before, after, routes):
                 name = net_name(pad)
                 if name and name not in routes:
                     untouched[('pad', ref.value if ref else '', name, structure(pad, omit_net=True))] += 1
-        return untouched, selected
+        return untouched, selected, geometry
 
-    protected_before, selected_before = summarize(before)
-    protected_after, selected_after = summarize(after)
+    protected_before, selected_before, geometry_before = summarize(before)
+    protected_after, selected_after, geometry_after = summarize(after)
     differences = {
-        net: {'before': selected_before[net], 'after': selected_after[net]}
+        net: {'before': selected_before[net], 'after': selected_after[net],
+              'geometry_changed': geometry_before[net] != geometry_after[net]}
         for net in routes
     }
     across_layers = True

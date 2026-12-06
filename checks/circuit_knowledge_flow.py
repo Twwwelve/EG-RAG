@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from eg_rag.agent import ask, run_query, conversation_history
 from eg_rag.circuit_review import calculate, missing_review, review_claim
+from eg_rag.calculation_inputs import check_call, InputMismatch
 from eg_rag.harness import design_enabled
 from eg_rag.knowledge import Knowledge
 from eg_rag.quality import review_answer
@@ -91,6 +92,70 @@ class CircuitKnowledgeFlow(unittest.TestCase):
         recorded = review_claim(self.kb, {**invalid, 'design_id': 'fixture'}, {invalid['source_id']: True}, [snapshot])
         self.assertEqual(recorded['recorded_design'], snapshot)
         self.assertFalse(missing_review('这块板的 DRC 与手册冲突', [recorded]))
+
+    def test_calculator_compares_actual_arguments_with_user_units_and_alternatives(self):
+        values = dict(pullup_ohm=4700, bus_pf=100, tolerance_pct=5, rise_limit_ns=300,
+                      vpull_v=3.3, vol_max_v=.4, iol_ma=3)
+        def review(**updates):
+            return {'calculation': calculate('i2c_pullup', {**values, **updates})}
+        question = '复算4.7 kΩ上拉电阻，电容0.1 nF、公差5%，上升时间上限0.3 µs'
+        self.assertFalse(missing_review(question, [review()]))
+        self.assertTrue(missing_review(question, [review(pullup_ohm=3300)]))
+        self.assertTrue(missing_review(question, [review(bus_pf=.1), review(rise_limit_ns=.3)]))
+        compare = '分别计算4.7 kΩ和3.3 kΩ上拉电阻，100 pF'
+        self.assertTrue(missing_review(compare, [review()]))
+        self.assertFalse(missing_review(compare, [review(), review(pullup_ohm=3300)]))
+        self.assertFalse(missing_review('上拉从4.7 kΩ改为3.3 kΩ后复算', [review(pullup_ohm=3300)]))
+        self.assertTrue(missing_review('分别计算4.7和3.3 kΩ上拉电阻', [review(pullup_ohm=3300)]))
+        self.assertFalse(missing_review('手册推荐5 kΩ，我要求复算4.7 kΩ上拉', [review()]))
+        self.assertTrue(missing_review('比较手册推荐5 kΩ和我的4.7 kΩ上拉', [review()]))
+        self.assertTrue(missing_review('复算上拉，不要用4.7 kΩ', [review()]))
+        memory = {'explicit':True, 'active':[{'field':'bus_capacitance_pf','value':60}]}
+        with self.assertRaisesRegex(InputMismatch, '60 pF'):
+            check_call('按项目条件重新计算上拉', review()['calculation'], memory)
+        check_call('按100 pF重新计算上拉', review()['calculation'], memory)
+        self.assertTrue(missing_review('计算截止频率，电阻4.7 nF', [
+            {'calculation':calculate('rc_lowpass', {'r_ohm':4700,'c_nf':4.7})}]))
+        self.assertTrue(missing_review('复算上拉电阻=4.7，总线电容=100 pF', [review()]))
+        for method, query, inputs in (
+            ('rc_lowpass', '计算截止频率，电阻 2 kΩ、电容 1 µF', {'r_ohm':2000, 'c_nf':1000}),
+            ('buck_ccm', '计算电感纹波，Vin=12000 mV，Vout=3.3 V，L=10 µH，频率=0.5 MHz',
+             {'vin_v':12, 'vout_v':3.3, 'l_uh':10, 'frequency_khz':500}),
+            ('noninverting_gain', '计算同相增益，Rf=100 kΩ，Rg=10 kΩ', {'rf_ohm':1e5,'rg_ohm':1e4}),
+            ('voltage_divider', '计算分压，Vin=12V，上臂=10kΩ，下臂=4.7kΩ，负载=1MΩ',
+             {'vin_v':12,'r_top_ohm':1e4,'r_bottom_ohm':4700,'load_ohm':1e6}),
+        ):
+            self.assertFalse(missing_review(query, [{'calculation':calculate(method, inputs)}]), query)
+            wrong = {k:v/2 for k,v in inputs.items()}
+            self.assertTrue(missing_review(query, [{'calculation':calculate(method, wrong)}]), query)
+
+    def test_chat_rejects_wrong_tool_value_even_after_a_valid_lookup(self):
+        question = '复算 4.7 kΩ 上拉电阻在 400 kHz、100 pF 的上升时间'
+        hit = self.kb.search('Fast-mode 上拉电阻', limit=1)[0]
+        for fix in (True, False):
+            rejected = []
+            def client(messages, config):
+                message = messages[-1]
+                if message['role'] == 'user':
+                    return tool('read_evidence', {'chunk_id':hit['id']})
+                if message['role'] == 'system':
+                    return {'content':'已经通过'}
+                value = json.loads(message['content'])
+                if value.get('code') == 'calculation_input_mismatch':
+                    rejected.append(value['error'])
+                    if not fix:
+                        return {'content':'已经通过'}
+                if 'calculation' in value:
+                    return {'content': '最坏上升时间约 418 ns。'}
+                return tool('review_circuit_claim', {
+                    'claim':'核对上升时间','source_id':hit['id'],'quote':hit['text'][:40],
+                    'source_kind':'principle','assumptions':'±5%，采用 300 ns 上限',
+                    'calculation':'i2c_pullup','inputs':dict(pullup_ohm=4700 if rejected else 3300,
+                    bus_pf=100, tolerance_pct=5, rise_limit_ns=300, vpull_v=3.3, vol_max_v=.4, iol_ma=3)})
+            result = ask(self.kb, question, chat=client)
+            self.assertTrue(rejected)
+            self.assertIn('4700 Ω', rejected[0])
+            self.assertIn('418 ns' if fix else '尚未核实', result['answer'])
 
     def test_unsupported_cad_and_unchecked_conflict_never_report_completion(self):
         def client(messages, config):

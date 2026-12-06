@@ -182,7 +182,9 @@ class Knowledge:
         return search(self, query, limit, part, path, page, strategy)
 
     def lexical_search(self, query, limit=5, part="", path=None, page=None):
+        from .engineering_retrieval import constraints, row_eligible
         self.validate_search(query, limit, part, path, page)
+        filters = constraints(query, part)
         terms = list(dict.fromkeys(tokens(query)))[:80]
         if not terms:
             return []
@@ -200,8 +202,7 @@ class Knowledge:
             """, (expression, path, path, page, page))
             results = []
             for row in rows:
-                # A supplied part is an exact lexical constraint, so LM358 cannot match LM358B.
-                if part and part.lower() not in tokens(row["title"] + " " + row["text"]):
+                if not row_eligible(row, filters):
                     continue
                 results.append(self.evidence(db, row))
                 if len(results) == limit:

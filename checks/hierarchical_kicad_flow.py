@@ -184,6 +184,9 @@ class HierarchicalKiCadFlow(unittest.TestCase):
             board.write_text('(kicad_pcb (via (at 20 30) (drill 0.3) (net "/C")))')
             changed.write_text('(kicad_pcb (via (at 20 31) (drill 0.3) (net "/C")))')
             self.assertFalse(board_route_audit(board, changed, {'/A': {}})['passed'])
+            self.assertTrue(board_route_audit(board, changed, {'/C': {}})['selected']['/C']['geometry_changed'])
+            changed.write_text('(kicad_pcb (via (uuid "new") (at 20.0 30) (drill 0.30) (net "/C")))')
+            self.assertFalse(board_route_audit(board, changed, {'/C': {}})['selected']['/C']['geometry_changed'])
         with self.assertRaisesRegex(ValueError, '钻孔'):
             routing_options({'layer': 'F.Cu', 'width_mm': .2, 'via_diameter_mm': .6, 'via_drill_mm': .6})
 
@@ -259,6 +262,9 @@ class HierarchicalKiCadFlow(unittest.TestCase):
             self.assertTrue(unchanged)
             self.assertEqual(tracks(routed_board, '/C'), unchanged)
             self.assertTrue(second['route_audit']['unchanged_copper'])
+            report = json.loads(store.file(second['revision'], 'comparison')[0].read_text(encoding='utf-8'))
+            self.assertEqual(report['changed_pins'], delta)
+            self.assertTrue(report['routing']['selected']['/Signals/B']['geometry_changed'])
             if cross:
                 vias = tracks(original_board, '/C', 'via')
                 self.assertTrue(vias)

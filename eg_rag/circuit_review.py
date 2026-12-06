@@ -3,6 +3,7 @@ import copy
 import json
 import math
 import re
+from .calculation_inputs import FIELDS, InputMismatch, check_call, matches, requested_values
 
 
 INPUTS = {
@@ -15,22 +16,33 @@ INPUTS = {
 }
 
 
+def requested_methods(question):
+    patterns = {'i2c_pullup': r'上拉|pull.?up', 'rc_lowpass': r'截止频率|cutoff|RC低通',
+                'noninverting_gain': r'同相.{0,8}(?:增益|放大)|non.?inverting',
+                'voltage_divider': r'分压|divider', 'buck_ccm': r'电感纹波|纹波电流|电感.{0,8}峰峰'}
+    if not re.search(r'\d\s*(?:[kMmunpµμ]?[ΩFVAHs]|欧|倍)|复算|核算|计算', question, re.I):
+        return []
+    return [method for method, pattern in patterns.items() if re.search(pattern, question, re.I)]
+
+
 def missing_review(question, reviews):
-    """Report missing verification methods without declaring a claim true."""
+    """Require a complete matching calculator run for every requested alternative."""
     if not reviews:
         return '对应版本的资料原文与适用条件'
-    formulas = {
-        'i2c_pullup': r'上拉|pull.?up',
-        'rc_lowpass': r'截止频率|cutoff',
-        'noninverting_gain': r'同相.{0,6}增益',
-        'voltage_divider': r'分压|divider',
-        'buck_ccm': r'电感纹波|电感.{0,8}峰峰',
-    }
-    quantitative = re.search(r'\d\s*(?:[kmunpµμ]?Ω|欧|[knpµμ]?F\b|[kM]?Hz|[nµμm]?s\b|倍)|复算|计算', question, re.I)
-    for method, pattern in formulas.items():
-        if quantitative and re.search(pattern, question, re.I) and not any(
-                r.get('calculation', {}).get('method') == method for r in reviews):
+    for method in requested_methods(question):
+        runs = [r['calculation'].get('inputs', {}) for r in reviews if r.get('calculation', {}).get('method') == method]
+        if not runs:
             return '复算所需的输入、单位和结果（' + ', '.join(INPUTS[method]) + '）'
+        try:
+            required = requested_values(question, INPUTS[method])
+        except InputMismatch as exc:
+            return str(exc)
+        valid = [run for run in runs if all(any(matches(run.get(f), v) for v in values)
+                                            for f, values in required.items())]
+        for field, values in required.items():
+            for value in sorted(values):
+                if not any(matches(run.get(field), value) for run in valid):
+                    return f'使用 {field} = {value:g} {FIELDS[field][1]} 并符合本轮其他条件的复算记录'
     if re.search(r'这(?:次|个|块|张).{0,12}(?:网表|ERC|DRC)|(?:ERC|DRC|网表).{0,8}(?:已?通过|零错误|0错误)', question, re.I):
         if not any(r.get('recorded_design') for r in reviews):
             return '本会话对应的实际设计检查记录'
@@ -178,7 +190,7 @@ def compare_numeric(calculation, claim):
             'allowed_error': allowance, 'tolerance_basis': 'absolute calculated value'}
 
 
-def review_claim(knowledge, arguments, evidence, designs):
+def review_claim(knowledge, arguments, evidence, designs, question='', memory=None):
     schema = ENGINEERING_REVIEW_TOOL['function']['parameters']
     if (not isinstance(arguments, dict) or set(arguments) - schema['properties'].keys() or
             any(not isinstance(arguments.get(k), str) or not arguments[k].strip() for k in schema['required'])):
@@ -196,6 +208,8 @@ def review_claim(knowledge, arguments, evidence, designs):
     if 'calculation' in arguments or 'inputs' in arguments:
         try:
             report['calculation'] = calculate(arguments.get('calculation'), arguments.get('inputs'))
+            if question:
+                check_call(question, report['calculation'], memory)
         except (ZeroDivisionError, OverflowError):
             raise ValueError('输入超出计算范围。') from None
     if 'requirements' in arguments:

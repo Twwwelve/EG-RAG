@@ -12,7 +12,8 @@ from langgraph.graph import END, START, StateGraph
 from .tools import KICAD_PROJECT_NAMES, execute_tool
 from .memory.conditions import Conditions, FIELDS
 from .harness import DISPUTE, cad_target, design_enabled, needs_candidate_search, requested_cad, request_context, reconcile_citations, tool_failed, needs_engineering_context
-from .circuit_review import missing_review
+from .circuit_review import missing_review, requested_methods
+from .calculation_inputs import InputMismatch
 
 
 class ConditionMismatch(ValueError):
@@ -103,7 +104,9 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 'active_design': memory['design'] if memory.get('explicit') and not (memory.get('ambiguous') or memory.get('conditional'))
                 else state.get('active_design'),
                 "usage": [], "designs": [], "reviews": [],
-                "review_required": bool(DISPUTE.search(question) and needs_engineering_context(state)), "review_retried": False,
+                "review_required": bool(DISPUTE.search(question) and needs_engineering_context(state)
+                                        or re.search(r'复算|核算|计算', question) and requested_methods(question)
+                                        and re.search(r'\d', question)), "review_retried": False,
                 "model_calls": 0, "citation_repairs": 0, "failed_tool_attempts": {}, 'local_tool_retried':False,
                 'condition_retried': False, 'condition_errors': {}, "answer": "", "status": "running"}
 
@@ -148,7 +151,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         elif not cad and requested_cad(state['question']):
             context += '\n当前可实际生成的 CAD 目标是单颗 TMP117 WSON-6 DRV。无法确定目标时先询问具体器件和所需产物。'
         if state.get('review_required'):
-            context += '\n存在待核查争议。先检索并逐项调用 review_circuit_claim。引用数值争议时按已知条件复算，标明仍缺的输入。'
+            context += '\n先检索并逐项调用 review_circuit_claim。按用户指定的数值和单位复算，比较方案时分别调用，标明仍缺的输入。'
         if re.search(r'你.*(模型|功能|是谁|能做)|what model|what can you do', state.get('question',''), re.I) and not needs_engineering_context(state):
             context += '\n本轮是通用身份/功能介绍：直接给配置模型名，概括通用功能，不展开器件型号、封装和参数。'
         if engineering and memory.get('ambiguous'):
@@ -285,8 +288,11 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 elif name == 'review_circuit_claim':
                     history_designs = [d for t in state.get('turns', []) for d in t.get('designs', [])]
                     result = execute_tool(knowledge, name, arguments,
-                                          context={'evidence': evidence, 'designs': history_designs + designs})
+                                          context={'evidence': evidence, 'designs': history_designs + designs,
+                                                   'question': state['question'], 'condition_memory': state.get('condition_memory')})
                     reviews.append(result)
+                    if result.get('calculation'):
+                        condition_errors.pop('review_circuit_claim', None)
                 else:
                     result=execute_tool(knowledge,name,arguments)
                 if name == "search_knowledge":
@@ -297,6 +303,10 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                     evidence[result["id"]] = result
             except (ValueError, TypeError, KeyError, OSError) as exc:
                 result = {"error": str(exc)}
+                if isinstance(exc, InputMismatch):
+                    condition_errors[name] = str(exc)
+                    review_required = True
+                    result['code'] = 'calculation_input_mismatch'
                 if isinstance(exc, ConditionMismatch):
                     result['code'] = 'condition_mismatch'
                     condition_errors[name] = str(exc)
@@ -335,11 +345,13 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         current = max((i for i, m in enumerate(state['messages']) if m.get('role') == 'user'), default=-1)
         condition_error = next(iter(state.get('condition_errors', {}).values()), None)
         if condition_error:
+            calculation_error = 'review_circuit_claim' in state.get('condition_errors', {})
             if not state.get('condition_retried') and state['model_calls'] < knowledge.config.get('max_model_calls', 6):
                 return {'messages': [*state['messages'][:-1], {'role': 'system', 'content':
-                        '原理图或 PCB 工具尚未执行。请按已确认条件修正调用，或说明需要用户确认的条件。'}],
+                        ('请按本轮数值和单位修正核算。' + condition_error if calculation_error else
+                         '原理图或 PCB 工具尚未执行。请按已确认条件修正调用，或说明需要用户确认的条件。')}],
                         'condition_retried': True, 'status': 'needs_revision'}
-            answer = '生成未完成。' + condition_error
+            answer = ('计算尚未核实。' if calculation_error else '生成未完成。') + condition_error
             return {'messages': [*state['messages'][:-1], {'role': 'assistant', 'content': answer}], 'status': 'validated'}
         if knowledge.config.get('provider')=='local':
             latest=next((m for m in reversed(state['messages'][current+1:-1]) if m.get('role')=='tool'),None)
