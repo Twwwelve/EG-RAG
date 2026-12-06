@@ -58,7 +58,7 @@ function renderTaskDetail(task) {
     if (turn.review?.next_action) details.append(element('p','',turn.review.next_action));
     for (const design of turn.result?.designs || []) {
       const button = element('button','secondary-button','预览生成文件');
-      button.onclick = () => { $('#task-detail-dialog').close(); openDesignFile(design, design.kind === 'tmp117_pcb' ? 'pcb_top' : 'preview'); };
+      button.onclick = () => { $('#task-detail-dialog').close(); openDesignFile(design, ['tmp117_pcb', 'topology_pcb'].includes(design.kind) ? 'pcb_top' : 'preview'); };
       details.append(button);
     }
     container.append(details);

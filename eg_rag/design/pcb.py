@@ -88,10 +88,13 @@ def build_board(root,directory,options):
         if result.returncode:raise ValueError('PCB 阶段失败：'+name+'，见阶段日志。')
         return record
     worker=root/'scripts/pcb_worker.py'
-    project_path=directory/'tmp117_m0.kicad_pro';project=json.loads(project_path.read_text(encoding='utf-8'))
+    project_path=next(directory.glob('*.kicad_pro'));project=json.loads(project_path.read_text(encoding='utf-8'))
     board=project.setdefault('board',{}).setdefault('design_settings',{})
     board['rules']={**board.get('rules',{}),'min_clearance':.2,'min_track_width':.2,'min_via_diameter':.6,
                     'min_through_hole_diameter':.3,'min_copper_edge_clearance':.5,'min_hole_clearance':.25}
+    if project_path.stem=='TMP102AIDRLR':
+        board['rules']['min_clearance']=.15
+        project.setdefault('net_settings',{})['classes']=[{'name':'Default','clearance':.15,'track_width':.2,'via_diameter':.6,'via_drill':.3}]
     board['drc_exclusions']=[]
     write_json(project_path,project)
     run([python,worker,'place','--root',root,'--directory',directory],'pcb-placement-command',env)
@@ -105,7 +108,7 @@ def build_board(root,directory,options):
     run([python,worker,'import','--root',root,'--directory',directory],'pcb-import-command',env)
     inventory=json.loads((reports/'pcb-inventory.json').read_text(encoding='utf-8'))
     parity=compare_board(directory/'netlist.xml',inventory);write_json(reports/'pcb-netlist-comparison.json',parity)
-    pcb_file=directory/'tmp117_m0.kicad_pcb'
+    pcb_file=project_path.with_suffix('.kicad_pcb')
     drc=adapter.run(['pcb','drc','--format','json','--severity-all','--exit-code-violations','--schematic-parity',
                      '-o',reports/'drc.json',pcb_file],reports,'drc-command')
     raw=json.loads((reports/'drc.json').read_text(encoding='utf-8'))

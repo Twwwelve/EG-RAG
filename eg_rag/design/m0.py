@@ -92,7 +92,8 @@ def generate(spec,kicad,out):
     for name,endpoints in spec['nets'].items():
         for endpoint in endpoints:
             ref,pin=endpoint.split('.');c=components[ref];px,py=pin_position(c,pin)
-            if ref=='U1':side={'1':'left','2':'down','3':'right','4':'left','5':'up','6':'left'}[pin]
+            if ref=='U1' and 'pin_sides' in spec:side=spec['pin_sides'][pin]
+            elif ref=='U1':side={'1':'left','2':'down','3':'right','4':'left','5':'up','6':'left'}[pin]
             elif ref=='J1':side='left'
             else:side='up' if pin=='1' else 'down'
             dx,dy={'left':(-7.62,0),'right':(7.62,0),'up':(0,-7.62),'down':(0,7.62)}[side]

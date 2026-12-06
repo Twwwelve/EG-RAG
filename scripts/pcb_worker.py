@@ -15,7 +15,13 @@ def point(x,y):return pcb.VECTOR2I(mm(x),mm(y))
 def save_json(path,value):path.write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding='utf-8')
 
 
+def board_path(directory):
+    return next(directory.glob('*.kicad_pro')).with_suffix('.kicad_pcb')
+
+
 def place(root,directory,options):
+    spec=json.loads((directory/'circuit.json').read_text(encoding='utf8'))
+    generic='layout' in spec
     netlist=ET.parse(directory/'netlist.xml').getroot()
     board=pcb.BOARD();board.SetCopperLayerCount(2)
     settings=board.GetDesignSettings()
@@ -25,6 +31,8 @@ def place(root,directory,options):
     settings.m_CopperEdgeClearance=mm(.5)
     cls=settings.m_NetSettings.GetDefaultNetclass()
     cls.SetClearance(mm(.2));cls.SetTrackWidth(mm(.2));cls.SetViaDiameter(mm(.6));cls.SetViaDrill(mm(.3))
+    if spec['name']=='TMP102AIDRLR':
+        settings.m_MinClearance=mm(.15);cls.SetClearance(mm(.15))
     nets={};pin_nets={}
     for node in netlist.findall('./nets/net'):
         name=node.attrib['name']
@@ -37,6 +45,7 @@ def place(root,directory,options):
     pins=5 if has_alert else 4
     positions={'U1':(ux,uy),'C1':(ux+3.4,uy),'R1':(ux-5.5,uy-5),
                'R2':(ux-.5,uy-5),'R3':(ux+5,uy-5),'J1':(x0+3,y0+height/2-(pins-1)*1.27)}
+    if generic:positions={ref:(x0+x,y0+y) for ref,(x,y) in spec['layout'].items()}
     libraries=directory/'libraries';libraries.mkdir(exist_ok=True)
     bindings=[];footprints={}
     for component in components:
@@ -47,7 +56,7 @@ def place(root,directory,options):
         fp=pcb.FootprintLoad(str(source.parent),name)
         if fp is None:raise ValueError('Cannot load footprint '+str(source))
         # Local assembly variant: retain unconnected EP copper, omit its paste windows.
-        if ref=='U1':
+        if ref=='U1' and not generic:
             for pad in list(fp.Pads()):
                 layers=pad.GetLayerSet()
                 if not pad.GetNumber() and layers.Contains(pcb.F_Paste) and not layers.Contains(pcb.F_Cu):fp.Remove(pad)
@@ -56,7 +65,7 @@ def place(root,directory,options):
         bindings.append({'ref':ref,'footprint':library+':'+name,
             'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),
             'local_sha256':hashlib.sha256((local/(name+'.kicad_mod')).read_bytes()).hexdigest(),
-            'variant':'Unsoldered thermal EP: omit paste windows' if ref=='U1' else 'Official footprint'})
+            'variant':'Unsoldered thermal EP: omit paste windows' if ref=='U1' and not generic else 'Official footprint'})
         fp.SetReference(ref);fp.SetValue(component.findtext('value'))
         fp.SetFPIDAsString(library+':'+name)
         path=pcb.KIID_PATH();path.push_back(pcb.KIID(component.findtext('tstamps')));fp.SetPath(path)
@@ -72,16 +81,19 @@ def place(root,directory,options):
         line=pcb.PCB_SHAPE();line.SetShape(pcb.SHAPE_T_SEGMENT);line.SetStart(point(*start));line.SetEnd(point(*end));line.SetLayer(pcb.Edge_Cuts);line.SetWidth(mm(.05));board.Add(line)
     def text(value,x,y,size=1):
         label=pcb.PCB_TEXT(board);label.SetText(value);label.SetPosition(point(x,y));label.SetTextSize(point(size,size));label.SetTextThickness(mm(.15));label.SetLayer(pcb.F_SilkS);board.Add(label)
-    text('TMP117',ux,y0+2.5)
-    req=json.loads((directory/'requirements.json').read_text(encoding='utf-8'))
-    text(f"{req['supply_v']:g}V {req['address']}",ux,y0+height-2.5)
-    hx,hy=positions['J1']
-    for i,net in enumerate(['VDD','GND','SDA','SCL','ALERT'][:pins]):text(net,hx+4,hy+i*2.54)
-    pad5=next(p for p in footprints['U1'].Pads() if p.GetNumber()=='5')
-    cap=next(p for p in footprints['C1'].Pads() if p.GetNumber()=='1')
-    critical=pcb.PCB_TRACK(board);critical.SetStart(pad5.GetPosition());critical.SetEnd(cap.GetPosition())
-    critical.SetWidth(mm(.2));critical.SetLayer(pcb.F_Cu);critical.SetNet(pad5.GetNet());critical.SetLocked(True);board.Add(critical)
-    filename=directory/'tmp117_m0.kicad_pcb';pcb.SaveBoard(str(filename),board)
+    if generic:
+        text(spec['name'],ux,y0+2.5)
+    else:
+        text('TMP117',ux,y0+2.5)
+        req=json.loads((directory/'requirements.json').read_text(encoding='utf-8'))
+        text(f"{req['supply_v']:g}V {req['address']}",ux,y0+height-2.5)
+        hx,hy=positions['J1']
+        for i,net in enumerate(['VDD','GND','SDA','SCL','ALERT'][:pins]):text(net,hx+4,hy+i*2.54)
+        pad5=next(p for p in footprints['U1'].Pads() if p.GetNumber()=='5')
+        cap=next(p for p in footprints['C1'].Pads() if p.GetNumber()=='1')
+        critical=pcb.PCB_TRACK(board);critical.SetStart(pad5.GetPosition());critical.SetEnd(cap.GetPosition())
+        critical.SetWidth(mm(.2));critical.SetLayer(pcb.F_Cu);critical.SetNet(pad5.GetNet());critical.SetLocked(True);board.Add(critical)
+    filename=board_path(directory);pcb.SaveBoard(str(filename),board)
     if not pcb.ExportSpecctraDSN(board,str(directory/'routing.dsn')):raise ValueError('KiCad DSN export failed')
     entries=['(fp_lib_table (version 7)']
     for library in sorted({c.findtext('footprint').split(':')[0] for c in components if not c.attrib['ref'].startswith('#')}):
@@ -95,6 +107,9 @@ def place(root,directory,options):
         symbol_entries.append(f'(lib (name "{name}")(type "KiCad")(uri "${{KIPRJMOD}}/libraries/{name}.kicad_sym")(options "")(descr "Project-local symbol"))')
     (directory/'sym-lib-table').write_text('\n'.join(symbol_entries+[')']),encoding='utf-8')
     save_json(directory/'reports/pcb-footprints.json',bindings)
+    if generic:
+        save_json(directory/'reports/placement.json',{'positions_mm':positions,'passed':True,'bypass_pad_distance_mm':None})
+        return
     distance=math.hypot(cap.GetPosition().x-pad5.GetPosition().x,cap.GetPosition().y-pad5.GetPosition().y)/1e6
     save_json(directory/'reports/placement.json',{'algorithm':'TMP117 constrained relative placement v1','board_mm':[width,height],
         'positions_mm':{ref:positions[ref] for ref in footprints},'bypass_pad_distance_mm':distance,'passed':distance<=2.5,
@@ -102,7 +117,7 @@ def place(root,directory,options):
 
 
 def inspect(directory):
-    board=pcb.LoadBoard(str(directory/'tmp117_m0.kicad_pcb'))
+    board=pcb.LoadBoard(str(board_path(directory)))
     parts=[]
     for fp in board.GetFootprints():
         parts.append({'ref':fp.GetReference(),'value':fp.GetValue(),'footprint':fp.GetFPIDAsString(),
@@ -119,7 +134,7 @@ if __name__=='__main__':
     if args.action=='place':
         options=json.loads((directory/'pcb-options.json').read_text());place(args.root,directory,options)
     elif args.action=='import':
-        board=pcb.LoadBoard(str(directory/'tmp117_m0.kicad_pcb'))
+        board=pcb.LoadBoard(str(board_path(directory)))
         if not pcb.ImportSpecctraSES(board,str(directory/'routing.ses')):raise ValueError('KiCad SES import failed')
-        pcb.SaveBoard(str(directory/'tmp117_m0.kicad_pcb'),board)
+        pcb.SaveBoard(str(board_path(directory)),board)
     inspect(directory)

@@ -149,7 +149,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                         '沿用未变更的设计条件，必要时按新条件重新计算上拉。已有 PCB 且本轮要求重新生成工程时，使用 PCB 生成工具。\n'
                         + json.dumps(prior_data, ensure_ascii=False))
         elif not cad and requested_cad(state['question']):
-            context += '\n当前可实际生成的 CAD 目标是单颗 TMP117 WSON-6 DRV。无法确定目标时先询问具体器件和所需产物。'
+            context += '\n可用 build_topology_project 生成指定范围内的同相放大器、3.3V LDO、I²C 温度外设。无法确定目标时先询问具体器件和所需产物。'
         if state.get('review_required'):
             context += '\n先检索并逐项调用 review_circuit_claim。按用户指定的数值和单位复算，比较方案时分别调用，标明仍缺的输入。'
         if re.search(r'你.*(模型|功能|是谁|能做)|what model|what can you do', state.get('question',''), re.I) and not needs_engineering_context(state):
@@ -276,6 +276,15 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                         result = {**result, 'condition_snapshot': {'design': memory['design'], 'versions': condition_versions}}
                     if result.get('design_id'):designs.append(result)
                     evidence.update({item['id']:item for item in result.get('evidence',[])})
+                elif name == 'build_topology_project':
+                    if not requested_cad(state['question']):
+                        raise ValueError('请明确要求生成 KiCad 工程、原理图或 PCB。')
+                    if review_required and missing_review(state['question'], reviews):
+                        raise ValueError('请先核查有争议的设计条件。')
+                    ran_design=True
+                    result=execute_tool(knowledge,name,arguments,context={'session_id':state.get('session_id')})
+                    designs.append(result)
+                    evidence.update({item['id']:item for item in result['evidence']})
                 elif name in KICAD_PROJECT_NAMES:
                     if not kicad_project_turn(state):
                         raise ValueError('本轮需要先明确要操作的 KiCad 工程。')

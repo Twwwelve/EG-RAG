@@ -101,13 +101,20 @@ MANUFACTURER_SEARCH = {"type": "function", "function": {
     "parameters": {"type": "object", "properties": {"query": {"type": "string"},
         "part": {"type": "string"}}, "required": ["query"], "additionalProperties": False}}}
 
-TOOLS = KNOWLEDGE_TOOLS + [REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH] + PROJECT_TOOLS + KICAD_PROJECT_TOOLS + DESIGN_TOOLS
+TOPOLOGY_TOOL = {"type":"function","function":{
+    "name":"build_topology_project",
+    "description":"按明确生成需求创建并核验 KiCad 工程。amplifier 为低频同相放大器，需 gain,input_min_v,input_max_v；ldo 需 output_v,load_ma；i2c_temperature 为固定地址 0x48 温度外设，需 speed_khz,bus_pf。均需 supply_v。不可替换用户指定的其他器件或功能。",
+    "parameters":{"type":"object","properties":{"family":{"type":"string","enum":["amplifier","ldo","i2c_temperature"]},
+        **{key:{"type":"number"} for key in ("supply_v","gain","input_min_v","input_max_v","output_v","load_ma","speed_khz","bus_pf")}},
+        "required":["family","supply_v"],"additionalProperties":False}}}
+
+TOOLS = KNOWLEDGE_TOOLS + [REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH, TOPOLOGY_TOOL] + PROJECT_TOOLS + KICAD_PROJECT_TOOLS + DESIGN_TOOLS
 
 
 def tools_for_turn(config):
     selected = list(KNOWLEDGE_TOOLS)
     if config.get('_engineering'):
-        selected.extend([REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH])
+        selected.extend([REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH, TOPOLOGY_TOOL])
     if config.get('project_directory'):
         selected.extend(PROJECT_TOOLS)
         if config.get('_kicad_project'):
@@ -121,6 +128,9 @@ def execute_tool(knowledge, name, arguments, *, context=None):
     """Validate model-supplied arguments before invoking a local tool."""
     if not isinstance(arguments, dict):
         raise ValueError("工具参数必须是 JSON 对象。")
+    if name == 'build_topology_project':
+        from .design.chat import DesignArtifacts
+        return DesignArtifacts(knowledge).build_topology(arguments,(context or {}).get('session_id'))
     if name == 'search_manufacturer':
         from .integrations.manufacturer import discover
         if 'query' not in arguments or set(arguments) - {'query', 'part'}:

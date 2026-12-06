@@ -425,7 +425,7 @@ async function showDesignReport(design, key, title) {
 function designCard(design) {
   const card = element('section', 'design-card');
   const top = element('div', 'design-card-heading');
-  const isBoard = ['tmp117_pcb', 'kicad_revision'].includes(design.kind);
+  const isBoard = ['tmp117_pcb', 'topology_pcb', 'kicad_revision'].includes(design.kind);
   const review = design.conditions_need_review;
   const badge = review ? '条件已变更 · 待复核' : design.status === 'verified' ? (isBoard ? 'PCB 通过' : '核验通过') : '未通过';
   top.append(element('strong', '', design.title), element('span', `design-status ${!review && design.status === 'verified' ? 'verified' : 'failed'}`, badge));
@@ -440,7 +440,7 @@ function designCard(design) {
     card.append(element('p', 'design-board-checks', pcb.drc_exit_code == null ? 'DRC · 未完成' : `DRC · ${pcb.drc_errors} 错误 / ${pcb.drc_warnings} 警告 · 未连接 ${pcb.unconnected_count}`));
     if (pcb.board) card.append(element('p', 'design-parameters', `${pcb.board.width_mm} × ${pcb.board.height_mm} mm · ${pcb.board.layers} 层 · ${pcb.tracks} 段走线 / ${pcb.vias} 过孔`));
   }
-  if (design.requirements) {
+  if (design.requirements?.address) {
     const r = design.requirements;
     card.append(element('p', 'design-parameters', `0x${r.address.slice(2).toUpperCase()} · ALERT ${r.alert_mode} · 上拉 ${r.pullup_ohms} Ω${checks.repairs_applied ? ` · 已修复 ${checks.repairs_applied} 次` : ''}`));
   }
@@ -1171,7 +1171,7 @@ $('#panel-references-tab').onclick = () => showReferences(state.evidence);
 $('#panel-files-tab').onclick = () => {
   const design = state.artifact?.design || [...state.messages].reverse().flatMap(message => [...(message.designs || [])].reverse())[0];
   if (design) openDesignFile(design, state.artifact?.key || (design.kind === 'kicad_revision' ? 'schematic' :
-    design.kind === 'tmp117_pcb' ? 'pcb_top' : 'preview'));
+    ['tmp117_pcb', 'topology_pcb'].includes(design.kind) ? 'pcb_top' : 'preview'));
   else { setPanelMode('files'); $('#artifact-title').textContent = '生成文件'; $('#artifact-files').replaceChildren(); $('#artifact-toolbar').replaceChildren(); $('#artifact-content').replaceChildren(element('p','task-muted','本会话尚未生成文件')); }
 };
 
