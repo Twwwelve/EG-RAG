@@ -7,8 +7,9 @@ function currentTask() { return state.tasks.find(task => task.session_id === sta
 
 function renderTaskProgress() {
   const panel = $('#task-progress'), task = currentTask(); panel.replaceChildren();
-  panel.classList.toggle('hidden', !task);
-  if (!task) return;
+  const visible = Boolean(state.sessionId && task && !['completed', 'cancelled'].includes(task.status));
+  panel.classList.toggle('hidden', !visible);
+  if (!visible) return;
   const main = element('div', 'task-progress-heading');
   main.append(element('strong', '', `◎ ${TASK_STATUS[task.status] || task.status}`), element('span', '', `第 ${task.iteration || 0} 轮`));
   const detail = element('button', '', '进度与反馈'); detail.onclick = () => openTaskDetail(task.task_id); main.append(detail); panel.append(main);

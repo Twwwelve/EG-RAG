@@ -654,6 +654,7 @@ async function selectSession(id, title, keepPreview = false) {
   if (switching) {
     rememberDraft();
     state.sessionId = id;
+    updateComposer();
     state.messages = [];
     state.artifact = null;
     $('.workspace').classList.add('references-hidden');
