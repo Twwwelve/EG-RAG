@@ -93,6 +93,34 @@ class CircuitKnowledgeFlow(unittest.TestCase):
         self.assertEqual(recorded['recorded_design'], snapshot)
         self.assertFalse(missing_review('这块板的 DRC 与手册冲突', [recorded]))
 
+    def test_result_field_repair_and_reserved_final_turn(self):
+        self.kb.config['max_model_calls'] = 4
+        request = {}
+        flags = []
+
+        def client(messages, config):
+            flags.append(config['_final_answer'])
+            if len(flags) == 1:
+                return tool('search_knowledge', {'query': 'RC 低通 截止频率', 'limit': 1})
+            result = json.loads(messages[-1]['content'])
+            if len(flags) == 2:
+                hit = result[0]
+                request.update(claim='4.98 kHz', source_id=hit['id'], quote=hit['text'], source_kind='principle',
+                               assumptions='理想源和高阻负载', calculation='rc_lowpass', inputs={'r_ohm':8200,'c_nf':3.9},
+                               numeric_claim={'field':'fc','reference':4.98,'unit':'kHz','tolerance_pct':1})
+                return tool('review_circuit_claim', request)
+            if len(flags) == 3:
+                self.assertIn('cutoff_hz (Hz)', result['error'])
+                request['numeric_claim'].update(field='cutoff_hz', reference=4980, unit='Hz')
+                return tool('review_circuit_claim', request)
+            self.assertEqual(result['calculation']['result_units']['cutoff_hz'], 'Hz')
+            self.assertEqual(result['comparison']['action'], 'accept')
+            return {'content': '截止频率为 4.98 kHz。'}
+
+        run = run_query(self.kb, '请核算 RC 截止频率，R=8.2 kΩ，C=3.9 nF。', chat=client)
+        self.assertEqual(flags, [False, False, False, True])
+        self.assertIn('4.98 kHz', run['answer'])
+
     def test_calculator_compares_actual_arguments_with_user_units_and_alternatives(self):
         values = dict(pullup_ohm=4700, bus_pf=100, tolerance_pct=5, rise_limit_ns=300,
                       vpull_v=3.3, vol_max_v=.4, iol_ma=3)

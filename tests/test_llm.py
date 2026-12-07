@@ -26,6 +26,15 @@ class DeepSeekTests(unittest.TestCase):
         self.config = json.loads((ROOT / "config.example.json").read_text(encoding="utf-8"))
 
     @patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}, clear=True)
+    def test_reserved_answer_turn_sends_no_tool_schema(self):
+        with patch("eg_rag.integrations.llm.urllib.request.urlopen") as opened:
+            opened.return_value = response({"role":"assistant", "content":"4.98 kHz"})
+            transport([], {**self.config, "_final_answer":True}, tool_schemas=[{"type":"function"}])
+            payload = json.loads(opened.call_args.args[0].data)
+            self.assertNotIn("tools", payload)
+            self.assertNotIn("tool_choice", payload)
+
+    @patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}, clear=True)
     def test_default_deepseek_request(self):
         with patch("eg_rag.integrations.llm.urllib.request.urlopen") as opened:
             opened.return_value = response({"role": "assistant", "content": "test reply"})

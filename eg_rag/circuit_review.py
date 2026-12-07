@@ -15,6 +15,16 @@ INPUTS = {
                    'vpull_v', 'vol_max_v', 'iol_ma'),
 }
 
+# Boolean results describe a verdict and cannot be compared to a numeric reference.
+OUTPUTS = {
+    'rc_lowpass': {'cutoff_hz': 'Hz', 'time_constant_s': 's'},
+    'noninverting_gain': {'gain_v_per_v': 'V/V'},
+    'voltage_divider': {'loaded_v': 'V'},
+    'buck_ccm': {'duty': 'V/V', 'ripple_pp_a': 'A'},
+    'i2c_pullup': {'worst_rise_ns': 'ns', 'worst_sink_ma': 'mA', 'max_bus_pf': 'pF', 'within_limits': 'boolean'},
+}
+RESULT_UNITS = {key: unit for fields in OUTPUTS.values() for key, unit in fields.items() if unit != 'boolean'}
+
 
 def requested_methods(question):
     patterns = {'i2c_pullup': r'上拉|pull.?up', 'rc_lowpass': r'截止频率|cutoff|RC低通',
@@ -91,7 +101,7 @@ def calculate(kind, values):
         scope = '单电源无源等效上拉、集中总线电容和给定阻值公差；输入电容应取设计上界。'
     if any(not math.isfinite(v) for v in result.values()):
         raise ValueError('输入超出计算范围。')
-    return {'method': kind, 'inputs': values, 'result': result, 'scope': scope}
+    return {'method': kind, 'inputs': values, 'result': result, 'result_units': dict(OUTPUTS[kind]), 'scope': scope}
 
 
 REVIEW_TOOL = {'type': 'function', 'function': {
@@ -110,18 +120,19 @@ REVIEW_TOOL = {'type': 'function', 'function': {
 
 # Keep the original schema stable for frozen V2/V3 training conversations.
 ENGINEERING_REVIEW_TOOL = copy.deepcopy(REVIEW_TOOL)
+properties = ENGINEERING_REVIEW_TOOL['function']['parameters']['properties']
+properties['calculation']['description'] = '计算参数填 inputs。每种公式返回的结果字段和单位：' + json.dumps(OUTPUTS, ensure_ascii=False)
+for key, spec in properties['inputs']['properties'].items():
+    spec['description'] = '单位 ' + FIELDS[key][1]
 ENGINEERING_REVIEW_TOOL['function']['parameters']['properties'].update({
     'requirements': {'type': 'object', 'description': '按证据中的候选JSON逐项初筛；所有约束键必填，未知填null。单位见字段名。',
                      'additionalProperties': {'type': ['number', 'null']}},
-    'numeric_claim': {'type': 'object', 'description': '复算后比较参考数值；field和unit必须匹配计算结果。',
-        'properties': {'field': {'type': 'string'}, 'reference': {'type': 'number'},
+    'numeric_claim': {'type': 'object', 'description': '仅当问题给出待比较的参考值时填写。直接求值省略整个 numeric_claim。field 和 unit 按所选公式的返回字段，先换算参考值。',
+        'properties': {'field': {'type': 'string', 'enum': list(RESULT_UNITS)}, 'reference': {'type': 'number'},
                        'unit': {'type': 'string'}, 'tolerance_pct': {'type': 'number', 'minimum': 0, 'maximum': 100}},
         'required': ['field', 'reference', 'unit', 'tolerance_pct'], 'additionalProperties': False}
 })
 
-RESULT_UNITS = {'worst_rise_ns': 'ns', 'worst_sink_ma': 'mA', 'max_bus_pf': 'pF',
-                'cutoff_hz': 'Hz', 'time_constant_s': 's', 'loaded_v': 'V',
-                'gain_v_per_v': 'V/V', 'duty': 'V/V', 'ripple_pp_a': 'A'}
 
 
 def select_candidates(quote, requirements):
@@ -175,7 +186,8 @@ def compare_numeric(calculation, claim):
         raise ValueError('数值核查须提供字段、参考值、匹配单位和0至100%的容差。')
     field = claim['field']
     if not isinstance(field, str) or field not in calculation['result'] or field not in RESULT_UNITS or claim['unit'] != RESULT_UNITS[field]:
-        raise ValueError('核查字段或单位不匹配，须先换算为计算结果单位。')
+        valid = ', '.join(f'{k} ({RESULT_UNITS[k]})' for k in calculation['result'] if k in RESULT_UNITS)
+        raise ValueError('核查字段或单位不匹配。本公式可比较：' + valid + '。请换算参考值后重试；仅求值时省略 numeric_claim。')
     actual = calculation['result'][field]
     delta = abs(claim['reference'] - actual)
     allowance = abs(actual) * claim['tolerance_pct'] / 100

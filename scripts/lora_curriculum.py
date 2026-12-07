@@ -10,12 +10,21 @@ from tempfile import TemporaryDirectory
 import lora_engineering_data as v3
 import lora_trajectories as legacy
 from lora_trajectories import ROOT, answer, digest, read_rows, write_rows
-from eg_rag.circuit_review import ENGINEERING_REVIEW_TOOL, INPUTS
+from eg_rag.circuit_review import INPUTS
 from eg_rag.tools import execute_tool
 from eg_rag.knowledge import Knowledge
 
 DATA = ROOT / 'lora-data/v4'
-TOOLS = legacy.TOOLS[:2] + [ENGINEERING_REVIEW_TOOL]
+# This archive replays the wire format used to produce its frozen examples.
+TOOLS = copy.deepcopy(legacy.TOOLS)
+TOOLS[2]['function']['parameters']['properties'].update({
+    'requirements': {'type': 'object', 'description': '按证据中的候选JSON逐项初筛；所有约束键必填，未知填null。单位见字段名。',
+                     'additionalProperties': {'type': ['number', 'null']}},
+    'numeric_claim': {'type': 'object', 'description': '复算后比较参考数值；field和unit必须匹配计算结果。',
+                      'properties': {'field': {'type': 'string'}, 'reference': {'type': 'number'},
+                                     'unit': {'type': 'string'}, 'tolerance_pct': {'type': 'number', 'minimum': 0, 'maximum': 100}},
+                      'required': ['field', 'reference', 'unit', 'tolerance_pct'], 'additionalProperties': False}
+})
 SYSTEM = legacy.SYSTEM + (
     '先判断用户需要资料、计算还是实际执行。只读任务可inspect，不因缺少CAD而拒绝读取。'
     '选型调用review_circuit_claim，requirements按候选JSON所有字段逐项提供，未知null；'

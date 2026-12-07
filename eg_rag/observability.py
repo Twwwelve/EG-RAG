@@ -34,7 +34,7 @@ def circuit_trace(events):
     turns = [{"round": 0, "steps": []}]
     for event in events:
         if event["kind"] == "model_started":
-            turns.append({"round": len(turns), "steps": []})
+            turns.append({"round": len(turns), "steps": [], "final_answer": bool(event.get("final_answer"))})
         if event["kind"] == "model_response":
             turns[-1]["model"] = event.get("metrics", {}).get("model")
         if event["kind"] != "tool_result":
@@ -53,7 +53,7 @@ def circuit_trace(events):
             step.update(method=calc.get("method", args.get("calculation")), accepted=bool(calc),
                         inputs=[{"field": k, "value": v, "unit": FIELDS[k][1] if k in FIELDS else None}
                                 for k, v in values.items()] if isinstance(values, dict) else [],
-                        result=calc.get("result"), source_id=args.get("source_id"))
+                        result=calc.get("result"), result_units=calc.get("result_units", {}), source_id=args.get("source_id"))
             for key in ("requirements", "numeric_claim"):
                 if isinstance(args.get(key), dict):
                     step[key] = args[key]

@@ -83,7 +83,7 @@ async function exercise() {
     check(settingsProvider('other','https://example.com/v1',{})==='openai_compatible','generic API protocol');
     check(settingsProvider('local','http://localhost:8767/v1',{})==='local','local protocol');
     button('model-provider').value='local';button('model-provider').dispatchEvent(new Event('change'));
-    check(button('api-model').value==='eg-qwen-lora-v4','local model referenced');
+    check(button('api-model').value==='qwen2.5-1.5b-instruct','local model referenced');
     check(button('model-key-field').hidden,'local key hidden');
     check(settingsPayload().profile_id==='local','local config retained');
     button('model-provider').value='other';button('model-provider').dispatchEvent(new Event('change'));
@@ -146,7 +146,7 @@ async function run() {
       const payload = url.pathname === '/api/bootstrap' ? {
         workspace:{id:'default',name:'演示',directory:''}, workspaces:[],session_management:true,settings:{provider:'deepseek',api_base:'https://api.deepseek.com',model:'demo',active_model_profile:'default',
           model_categories:{other:{profile_id:'default',provider:'deepseek',api_base:'https://api.deepseek.com',model:'demo',has_api_key:true},
-            local:{profile_id:'local',provider:'local',api_base:'http://127.0.0.1:8767/v1',model:'eg-qwen-lora-v4'}}},tasks:[],active_jobs:[],
+            local:{profile_id:'local',provider:'local',api_base:'http://127.0.0.1:8767/v1',model:'qwen2.5-1.5b-instruct'}}},tasks:[],active_jobs:[],
         sessions:[{session_id:'first',title:'历史'}],knowledge:{vault:'notes',documents:3,chunks:6}
       } : {messages:[],status:'completed'};
       res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(payload));

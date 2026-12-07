@@ -6,13 +6,14 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 from eg_rag.quality import OnlineReviewer,local_specialist
+from scripts.register_local_qwen import retire_adapter
 from eg_rag.knowledge import Knowledge
 from eg_rag.agent import run_query
 
 
 class LocalRuntimeFlow(unittest.TestCase):
     def test_specialist_does_not_judge_itself_or_disable_deepseek(self):
-        config={'provider':'local','model':'eg-qwen-lora-v4'}
+        config={'provider':'local','model':'qwen2.5-1.5b-instruct'}
         self.assertTrue(local_specialist(config))
         self.assertFalse(local_specialist({'provider':'deepseek','model':'deepseek-flash'}))
         reviewer=object.__new__(OnlineReviewer)
@@ -50,6 +51,27 @@ class LocalRuntimeFlow(unittest.TestCase):
             self.assertEqual(count,3)
             next_turn=run_query(kb,'你好',session_id=result['session_id'],chat=lambda m,c:{'content':'你好'})
             self.assertEqual(next_turn['answer'],'你好')
+
+
+class LocalProfileMigration(unittest.TestCase):
+    def test_retire_only_matching_local_service(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'fixture.json'
+            remote = {'model': 'other', 'provider': 'deepseek', 'api_key': 'fixture'}
+            old = {'model': 'eg-qwen-lora-v4', 'provider': 'local'}
+            for active, current in [('default', remote), ('old', old)]:
+                with self.subTest(active=active):
+                    path.write_text(json.dumps({**current, 'active_model_profile': active,
+                        'model_profiles': {'default': remote, 'old': old}, 'model_type_profiles': {'local': 'old'}}),
+                        encoding='utf-8')
+                    self.assertEqual(retire_adapter(path, 8767)['removed_profiles'], 1)
+                    raw = json.loads(path.read_text(encoding='utf-8'))
+                    base = raw['model_type_profiles']['local']
+                    self.assertEqual(raw['model_profiles']['default'], remote)
+                    self.assertEqual(raw['model_profiles'][base]['model'], 'qwen2.5-1.5b-instruct')
+                    self.assertEqual(raw['active_model_profile'], 'default' if active == 'default' else base)
+                    self.assertNotIn('old', raw['model_profiles'])
+                    self.assertEqual(retire_adapter(path, 8767)['removed_profiles'], 0)
 
 
 if __name__=='__main__':unittest.main()

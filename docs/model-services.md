@@ -1,6 +1,6 @@
 # 切换模型服务
 
-本机Qwen＋LoRA服务现已启动并登记，启动命令、实际验证结果与模型局限见[本地服务](local-qwen-service.md)。真实工程问答验证未全部通过，不把接口接通当成准确率保证。
+本地模型入口使用 Qwen2.5-1.5B-Instruct 底座。[启动与连接说明](local-qwen-service.md)
 
 重启Agent后进入设置，仅选择“其他模型”或“本地模型”。其他模型填写API地址、模型名称和密钥；本地模型引用已登记的本机服务，自动填入其地址与模型名称，不显示API密钥。点击保存后下一次请求使用所选类型的配置。界面不再显示“已保存的服务”“另存为新服务”和“工具调用”。切换不会重新建知识库、会话或项目；运行中的请求不在中途换模型。
 
@@ -8,7 +8,7 @@
 
 服务类型：DeepSeek保留其thinking与reasoning_effort；兼容API使用Chat Completions标准字段；本地服务允许无密钥，去掉DeepSeek推理字段及tool_choice。基础地址需保留服务要求的`/v1`，程序追加`/chat/completions`。远程需HTTPS，本机HTTP只允许localhost/127.0.0.1/::1。
 
-例如本地Ollama兼容入口为`http://localhost:11434/v1`，填已启动服务中实际存在的模型名。是否支持工具需同时取决于服务和模型，参见[官方兼容说明](https://github.com/ollama/ollama/blob/main/docs/api/openai-compatibility.mdx)。设置界面只连接HTTP服务；本次微调权重可由项目的[本地服务启动脚本](local-qwen-service.md)离线加载，其他模型由对应推理服务加载。不会自动下载模型。
+例如本地 Ollama 兼容入口为 `http://localhost:11434/v1`，填入推理服务返回的模型名。工具能力取决于服务和模型。[官方兼容说明](https://github.com/ollama/ollama/blob/main/docs/api/openai-compatibility.mdx)
 
 完整知识库检索与设计工具链要求模型支持标准function tool_calls和tool结果回放。不支持工具的模型可选“仅对话”，无法主动执行检索或CAD。Anthropic/Gemini原生协议、仅支持Responses的接口未接入；需提供兼容Chat Completions的网关，不能只改一个原生API地址。
 

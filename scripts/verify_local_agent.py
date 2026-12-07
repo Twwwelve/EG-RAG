@@ -21,7 +21,7 @@ def main():
     for question in ['请在知识库检索“0.8473”，回读命中的 I2C 上拉电阻原文，简要说明上升时间与阻值、电容之间的公式，并引用来源。不要生成电路。',
                      '继续刚才的 I2C 上拉公式：电阻增大时，上升时间怎样变化？请用一句话，必要时再回读。']:
         bootstrap=request('/api/bootstrap')
-        if bootstrap['settings']['provider']!='local' or bootstrap['settings']['effective_model']!='eg-qwen-lora-v4':
+        if bootstrap['settings']['provider']!='local' or bootstrap['settings']['effective_model']!='qwen2.5-1.5b-instruct':
             raise RuntimeError('Select local Qwen before validation; no external request allowed')
         job=request('/api/messages',{'question':question,'session_id':session})
         for _ in range(180):

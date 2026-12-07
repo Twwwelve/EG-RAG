@@ -54,7 +54,10 @@ def compact(result):
         return result
     keys = ('id','path','text','document_hash','claim','source_id','quote','source_kind',
             'assumptions','calculation','error')
-    return {k: result[k] for k in keys if k in result}
+    old = {k: result[k] for k in keys if k in result}
+    if isinstance(old.get('calculation'), dict):
+        old['calculation'] = {k:v for k,v in old['calculation'].items() if k != 'result_units'}
+    return old
 
 
 class ToolSession:

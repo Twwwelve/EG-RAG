@@ -117,6 +117,16 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if state["model_calls"] >= maximum:
             if state.get('review_required') and missing_review(state['question'], state.get('reviews', [])):
                 return {'messages': [*state['messages'], {'role': 'assistant', 'content': '争议仍待核实。'}]}
+            receipts = [r for r in state.get('reviews', []) if r.get('calculation')]
+            if receipts:
+                lines = []
+                for review in receipts:
+                    calc = review['calculation']
+                    results = '，'.join(f"{k} = {v} {calc.get('result_units', {}).get(k, '')}".strip()
+                                       for k, v in calc['result'].items())
+                    lines.append(f"{calc['method']}：{results} [{review['source_id']}]")
+                return {'messages': [*state['messages'], {'role': 'assistant', 'content':
+                    '已取得以下计算回执。\n' + '\n'.join(dict.fromkeys(lines))}]}
             if knowledge.config.get('goal_mode') is True:
                 return {'messages': [*state['messages'], {'role':'assistant','content':'本轮达到调用上限，当前工具结果已保存；任务将核验进展并在下一轮继续。'}]}
             raise ValueError("达到模型调用轮次上限，可提高 max_model_calls 后恢复会话。")
@@ -164,6 +174,9 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             context += ('\n当前设计条件（JSON 数据）：直接把这些条件用于本轮任务，旧对话或旧产物的值可能过期。'
                         '本轮假设仅用于当前讨论。回复聚焦用户的问题和结果，无需说明后台记忆的记录过程。\n' +
                         json.dumps({'design': memory['design'], 'conditions': conditions}, ensure_ascii=False))
+        final_answer = state["model_calls"] == maximum - 1 and engineering and maximum > 1
+        if final_answer:
+            context += '\n本轮为最终答复。依据已有工具回执的结果、单位及来源直接回答；缺失的检查写明未核实。'
         messages = [{"role": "system", "content": selected_prompt}, {"role": "system", "content": context}, *state["messages"][1:]]
         if state.get('candidates'):
             # Project search data into the current user turn, below system instructions.
@@ -177,10 +190,10 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                                                forgotten_after=memory.get('forgotten_after'))
         emit('context_prepared', **projection)
         started = time.monotonic()
-        emit('model_started')
+        emit('model_started', final_answer=final_answer)
         try:
             message = chat(messages, {**knowledge.config, '_engineering': engineering, '_cad_enabled': cad,
-                                      '_kicad_project': imported, '_budget_context': True})
+                                      '_kicad_project': imported, '_budget_context': True, '_final_answer': final_answer})
         except Exception:
             emit("model_error", metrics={"latency_ms": round((time.monotonic() - started) * 1000, 2)})
             raise
@@ -192,6 +205,10 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if message["role"] != "assistant":
             raise ValueError("模型答复的角色必须为 assistant。")
         calls = message.get("tool_calls") or []
+        if calls and final_answer:
+            emit("model_response", content=None, tool_calls=calls, metrics=metrics)
+            return {"messages": [*state["messages"], {"role":"system", "content":"答复轮返回了工具请求，未执行。"}],
+                    "model_calls": state["model_calls"] + 1, "usage": [*state.get("usage", []), metrics]}
         if not isinstance(calls, list):
             raise ValueError("模型返回的 tool_calls 必须是列表。")
         ids = set()
@@ -394,6 +411,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 'evidence': evidence, 'citation_repairs': state.get('citation_repairs', 0)+1, 'status': 'needs_revision'}
 
     def route(state):
+        if state["messages"][-1].get("role") == "system":
+            return "model"
         return "tools" if state["messages"][-1].get("tool_calls") else "validate"
 
     builder = StateGraph(ConversationState)

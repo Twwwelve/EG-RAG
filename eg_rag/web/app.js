@@ -863,7 +863,7 @@ function fillSettingsType(kind) {
   state.dialogModelType=kind;
   $('#model-provider').value=kind;
   $('#api-base').value=draft.api_base||(kind==='local'?'http://127.0.0.1:8767/v1':'');
-  $('#api-model').value=draft.model||(kind==='local'?'eg-qwen-lora-v4':'');
+  $('#api-model').value=draft.model||(kind==='local'?'qwen2.5-1.5b-instruct':'');
   $('#api-key').value=draft.api_key||'';
   $('#api-key').placeholder=draft.has_api_key?'已配置密钥，留空保留':'填写 API Key';
   $('#model-key-field').hidden=kind==='local';

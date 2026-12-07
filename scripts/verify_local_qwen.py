@@ -22,7 +22,7 @@ def main():
         (folder/'notes/LOCALCHECK123.md').write_text('# LOCALCHECK123\n虚构测试器件，仅用于服务验证：供电3.3 V，七位地址0x2A。不得用于工程设计。',encoding='utf-8')
         config=folder/'fixture.json'
         config.write_text(json.dumps(dict(vault='notes',database='runtime/index.db',provider='local',
-            api_base='http://127.0.0.1:8767/v1',model='eg-qwen-lora-v4',api_key='',online_review_enabled=False)),encoding='utf-8')
+            api_base='http://127.0.0.1:8767/v1',model='qwen2.5-1.5b-instruct',api_key='',online_review_enabled=False)),encoding='utf-8')
         kb=Knowledge(config);kb.index()
         questions=['请调用知识库搜索并回读 LOCALCHECK123 的笔记，告诉我校验供电和七位地址。这是测试夹具，不是实际器件。',
                    '继续刚才的同一测试器件：它的七位地址是什么？请保留上轮上下文，必要时回读。']

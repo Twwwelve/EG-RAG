@@ -18,7 +18,7 @@ from eg_rag.tools import KNOWLEDGE_TOOLS, REVIEW_TOOL
 
 def transport(provider):
     if provider == "local":
-        return {"api_base": "http://127.0.0.1:8767/v1", "model": "eg-qwen-lora-v4",
+        return {"api_base": "http://127.0.0.1:8767/v1", "model": "qwen2.5-1.5b-instruct",
                 "provider": "local", "api_key_env": ""}
     settings = Configuration(ROOT / "config.json").read()
     profiles = settings.get("model_profiles") or {"default": settings}

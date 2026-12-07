@@ -5,7 +5,7 @@ $taskListener=Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction S
 if ($taskListener) {
     try {$taskHealth=Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 3}
     catch {throw "端口 $Port 已占用或模型仍在初始化，请等待后检查 /health。"}
-    if ($taskHealth.model -ne 'eg-qwen-lora-v4' -or -not $taskHealth.ready) {throw '端口不是预期本地模型服务。'}
+    if ($taskHealth.model -ne 'qwen2.5-1.5b-instruct' -or -not $taskHealth.ready) {throw '端口不是预期本地模型服务。'}
     @{already_running=$true;port=$Port} | ConvertTo-Json
     return
 }

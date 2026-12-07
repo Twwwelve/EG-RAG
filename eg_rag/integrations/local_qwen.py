@@ -1,4 +1,4 @@
-"""Loopback-only Chat Completions service for the existing offline Qwen LoRA."""
+"""Loopback-only Chat Completions service for the offline Qwen instruct base."""
 import argparse
 import json
 import os
@@ -9,7 +9,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import uuid4
 
-MODEL_NAME='eg-qwen-lora-v4'
+MODEL_NAME='qwen2.5-1.5b-instruct'
 
 
 class VisibleText:
@@ -47,7 +47,7 @@ class VisibleText:
 
 
 def project_history(messages, *, include_history=True):
-    """Match the adapter's single-user tool trajectories without erasing history."""
+    """Project earlier turns into the current request while retaining tool messages."""
     current=max((i for i,m in enumerate(messages) if m.get('role')=='user'),default=-1)
     if current<0 or not any(m.get('role')=='user' for m in messages[:current]):return messages
     history=[{'role':m['role'],'content':m['content']} for m in messages[:current]
@@ -82,13 +82,14 @@ def completion_message(raw):
 
 
 class QwenEngine:
-    def __init__(self,model,adapter):
+    def __init__(self,model):
         os.environ['HF_HUB_OFFLINE']='1'
         os.environ['HF_HUB_DISABLE_IMPLICIT_TOKEN']='1'
         os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF','garbage_collection_threshold:0.75')
         import torch
         from transformers import AutoTokenizer,AutoModelForCausalLM,BitsAndBytesConfig
-        from peft import PeftModel
+        if (model/'adapter_config.json').exists():
+            raise ValueError('A base model directory is required.')
         if not torch.cuda.is_available():raise RuntimeError('Existing Conda CUDA is required')
         torch.cuda.set_per_process_memory_fraction(.9,0)
         torch.set_num_threads(min(8,os.cpu_count() or 1))
@@ -97,7 +98,7 @@ class QwenEngine:
         dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
         quant=BitsAndBytesConfig(load_in_4bit=True,bnb_4bit_quant_type='nf4',bnb_4bit_use_double_quant=True,bnb_4bit_compute_dtype=dtype)
         base=AutoModelForCausalLM.from_pretrained(model,local_files_only=True,device_map={'':0},torch_dtype=dtype,quantization_config=quant)
-        self.model=PeftModel.from_pretrained(base,adapter,local_files_only=True).eval()
+        self.model=base.eval()
         self.lock=threading.Lock()
         self.queue=threading.BoundedSemaphore(4)
 
@@ -241,14 +242,13 @@ def main():
     root=Path(__file__).resolve().parents[2]
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--model',type=Path,default=root/'runtime/qwen15b')
-    parser.add_argument('--adapter',type=Path,default=root/'runtime/lora-v4-offline/expanded')
     parser.add_argument('--port',type=int,default=8767)
     args=parser.parse_args()
-    if not args.model.is_dir() or not (args.adapter/'adapter_model.safetensors').is_file():parser.error('Existing local weights missing')
+    if not args.model.is_dir():parser.error('Existing base weights missing')
     with ThreadingHTTPServer(('127.0.0.1',args.port),LocalHandler) as server:
         server.daemon_threads=True
-        server.engine=QwenEngine(args.model,args.adapter)
-        print(f'Local Qwen LoRA ready: http://127.0.0.1:{args.port}/v1',flush=True)
+        server.engine=QwenEngine(args.model)
+        print(f'Local Qwen base ready: http://127.0.0.1:{args.port}/v1',flush=True)
         server.serve_forever()
 
 

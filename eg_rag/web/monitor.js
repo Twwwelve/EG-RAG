@@ -55,7 +55,7 @@
       const panel=element('details','case-hits');
       const lookups=turn.steps.filter(s=>s.name==='search_knowledge').length;
       const reads=turn.steps.filter(s=>s.name==='read_evidence').length;
-      const title=turn.round ? `模型第 ${turn.round} 轮` : '编排预检';
+      const title=turn.round ? `模型第 ${turn.round} 轮${turn.final_answer?' · 最终答复':''}` : '编排预检';
       panel.append(element('summary','',[title,turn.model,`检索 ${lookups} 次`,`回读 ${reads} 次`].filter(Boolean).join(' · ')));
       for(const step of turn.steps) {
         if(step.name==='review_circuit_claim') {
@@ -64,7 +64,13 @@
           if(step.inputs.length) panel.append(element('p','',`${step.accepted?'工具确认的输入':'提交的输入'} · ${step.inputs.map(i=>`${i.field} = ${i.value} ${i.unit||''}`).join('，')}`));
           if(step.requirements) panel.append(element('p','',`器件筛选条件 · ${JSON.stringify(step.requirements)}`));
           if(step.numeric_claim) panel.append(element('p','',`比较目标 · ${JSON.stringify(step.numeric_claim)}`));
-          if(step.result) panel.append(element('pre','quality-answer',JSON.stringify(step.result,null,2)));
+          if(step.result) {
+            const fields=Object.entries(step.result).map(([field,value])=>{
+              const unit=step.result_units?.[field];
+              return [field,'=',value,unit==='boolean'?'':unit].filter(v=>v!==undefined && v!=='').join(' ');
+            });
+            panel.append(element('pre','quality-answer',fields.join('\n')));
+          }
         } else {
           panel.append(element('strong','',step.query||step.chunk_id||step.name));
           if(step.part) panel.append(element('p','',`型号条件 · ${step.part}`));
