@@ -119,6 +119,8 @@ class Monitor:
                 "empty_retrievals": sum(e.get("name") == "search_knowledge" and e.get("result") == [] for e in tools),
                 "citations": len(citations), "valid_citations": len(citations & available)}
         data['circuit_trace'] = circuit_trace(events)
+        data['support_checks'] = [{k: e[k] for k in ('passed', 'findings', 'error')} for e in events
+                                  if e['kind'] == 'claim_support']
         if run.get("benchmark_case"):
             data["benchmark_case"] = run["benchmark_case"]
             data["benchmark_model"] = next((m["model"] for m in models if m.get("model")), None)
@@ -216,6 +218,6 @@ class Monitor:
             if run.get("benchmark_case"):
                 run["quality"] = assess(run)
         # Full answer/evidence is loaded on demand, keeping live polling small.
-        compact = [{k:v for k,v in r.items() if k not in {'answer','evidence','tools','history','model_spans','designs','circuit_reviews','circuit_trace'}} for r in listed[:100]]
+        compact = [{k:v for k,v in r.items() if k not in {'answer','evidence','tools','history','model_spans','designs','circuit_reviews','circuit_trace','support_checks'}} for r in listed[:100]]
         return {"summary": summary, "runs": compact, "evaluations": evaluations,
                 "alerts":alerts[:100],"trends":trends,"policy":POLICY}

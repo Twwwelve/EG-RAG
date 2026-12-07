@@ -7,6 +7,7 @@ from pathlib import Path
 from eg_rag.agent import run_query
 from eg_rag.answer_checks import candidate_receipt, citation_gap
 from eg_rag.circuit_review import calculate
+from eg_rag.claim_support import check_verdict, support_request
 from eg_rag.knowledge import Knowledge
 
 
@@ -72,6 +73,9 @@ class AnswerDeliveryFlow(unittest.TestCase):
         hit = self.kb.search('SN74LVC1G17', limit=1)[0]
         draft = '施密特输入具有迟滞。[' + hit['id'] + ']'
         def read(messages, config):
+            if config.get('_claim_support'):
+                return {'content': json.dumps({'checks':[{'block':1, 'verdict':'supported',
+                        'quotes':[{'id':hit['id'], 'quote':'迟滞有助于抑制阈值附近的抖动'}]}]})}
             if messages[-1]['role'] != 'tool':
                 return call('read_evidence', chunk_id=hit['id'])
             return {'content': draft}
@@ -82,3 +86,68 @@ class AnswerDeliveryFlow(unittest.TestCase):
         self.assertEqual(run_query(self.kb, q, chat=read, **args)['answer'], draft)
         for invalid in ['[' + hit['id'][:8] + ']', '[证据ID:12345]', '[fake123]', '[原文](missing.pdf)']:
             self.assertTrue(citation_gap(draft + invalid, {hit['id']:hit}), invalid)
+
+    def test_schmitt_overclaim_repaired_before_delivery(self):
+        hit = self.kb.search('SN74LVC1G17', limit=1)[0]
+        citation = ' [' + hit['id'] + ']'
+        bad = 'SN74LVC1G17 会把慢边沿整形成一次干净的翻转，按键不会重复计数。' + citation
+        good = '迟滞有助于抑制阈值附近的抖动。机械开关消抖还要确定时间常数和事件间隔。' + citation
+        def client(messages, config):
+            if config.get('_claim_support'):
+                request = json.loads(messages[-1]['content'])
+                self.assertEqual(set(request['sources']), {hit['id']})
+                self.assertTrue(config['_verify_before_display'])
+                if request['blocks'][0]['text'] == bad:
+                    row = {'verdict':'missing_condition', 'reason':'迟滞不能保证机械按键只翻转一次。'}
+                else:
+                    row = {'verdict':'supported', 'quotes':[{'id':hit['id'],'quote':'机械开关消抖还要确定时间常数和事件间隔'}]}
+                return {'content':json.dumps({'checks':[{'block':1, **row}]})}
+            if messages[-1]['role'] == 'user':
+                return call('read_evidence', chunk_id=hit['id'])
+            return {'content':bad if messages[-1]['role']=='tool' else good}
+        run = run_query(self.kb, '查资料，SN74LVC1G17 怎么处理机械按键？', chat=client)
+        self.assertEqual(run['answer'], good)
+        events = json.loads(Path(run['trace_path']).read_text(encoding='utf8'))['events']
+        self.assertEqual([e['passed'] for e in events if e['kind']=='claim_support'], [False, True])
+        self.assertEqual(len(run['usage']), 5)
+        self.kb.config['max_model_calls'] = 3
+        run = run_query(self.kb, '查资料，SN74LVC1G17 怎么处理机械按键？', chat=client)
+        self.assertIn('未能确认', run['answer'])
+        self.assertIn('本轮查到的原文', run['answer'])
+        self.assertNotIn('按键不会重复计数', run['answer'])
+
+    def test_semantic_verdict_must_cover_each_block_and_quote_its_own_source(self):
+        a, b = 'a'*24, 'b'*24
+        request = support_request('条件？', f'第一项 [{a}]\n\n第二项 [{b}]',
+                                  {a:{'text':'原文一'}, b:{'text':'原文二'}}, [])
+        def row(n, key, quote):
+            return {'block':n,'verdict':'supported','quotes':[{'id':key, 'quote':quote}]}
+        first = row(1,a,'原文一')
+        numbered = {'block':2,'verdict':'supported','quotes':[{'id':b,'line':1}]}
+        self.assertEqual(check_verdict(json.dumps({'checks':[first, numbered]}), request), [])
+        numbered['quotes'][0]['line'] = 2
+        for rows in ([first], [first,row(2,a,'原文一')], [first,row(2,b,'不存在')], [first,first]):
+            with self.assertRaises(ValueError):
+                check_verdict(json.dumps({'checks':rows}),request)
+        with self.assertRaises(ValueError):
+            check_verdict(json.dumps({'checks':[first, numbered]}), request)
+
+    def test_truncated_review_retries_same_draft_within_turn_budget(self):
+        hit = self.kb.search('SN74LVC1G17', limit=1)[0]
+        draft = '迟滞有助于抑制阈值附近的抖动。 [' + hit['id'] + ']'
+        judgments = []
+        def client(messages, config):
+            if config.get('_claim_support'):
+                judgments.append(messages)
+                if len(judgments) == 1:
+                    return {'content':'', '_metrics':{'finish_reason':'length'}}
+                return {'content':json.dumps({'checks':[{'block':1, 'verdict':'supported',
+                        'quotes':[{'id':hit['id'],'quote':'迟滞有助于抑制阈值附近的抖动'}]}]})}
+            if messages[-1]['role'] == 'user':
+                return call('read_evidence', chunk_id=hit['id'])
+            return {'content':draft}
+        self.kb.config['max_model_calls'] = 4
+        run = run_query(self.kb, '查资料，SN74LVC1G17 的迟滞有何作用？', chat=client)
+        self.assertEqual(run['answer'], draft)
+        self.assertEqual(len(run['usage']), 4)
+        self.assertEqual(judgments[0], judgments[1])

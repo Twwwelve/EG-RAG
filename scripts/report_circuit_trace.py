@@ -32,6 +32,7 @@ def read_batch(folder, cases, monitor):
                         "latency_s": round(data["latency_ms"] / 1000, 3), "usage": data["usage"],
                         "reported_calls": data["reported_calls"], "attempted_calls": sum(t["round"] > 0 for t in trace),
                         "tool_calls": data["tool_calls"], "tool_failures": data["tool_failures"],
+                        "support_checks": [e for e in log['events'] if e['kind']=='claim_support'],
                         "answer": data["answer"], "error": data.get("error")})
     return reports
 
@@ -69,6 +70,14 @@ def main():
                         if step.get("error"):
                             lines += ["  - " + step["error"]]
                         lines += [""]
+            for check in row["support_checks"]:
+                lines += ["### 交付前原文核验", "", check['draft'], "",
+                          "通过" if check['passed'] else "暂缓交付", ""]
+                for finding in check['findings']:
+                    lines += [f"- 第 {finding['block']} 段 · {finding['verdict']} · {finding['reason']}"]
+                if check['error']:
+                    lines += [check['error']]
+                lines += [""]
             lines += ["### 最终交付", "", row["answer"] or row["error"] or "无回答", ""]
         (folder / "report.md").write_text("\n".join(lines), encoding="utf-8")
         print(json.dumps({"batch": folder.name, "target_hits": sum(r["target_hit"] for r in rows),

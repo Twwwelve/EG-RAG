@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from eg_rag.agent import run_query
+from eg_rag.claim_support import check_verdict, review_messages, support_request
 from eg_rag.configuration import Configuration, effective_model
 from eg_rag.integrations.llm import api_chat
 from eg_rag.knowledge import Knowledge
@@ -46,8 +47,11 @@ def main():
     names = {tool["function"]["name"] for tool in tools}
 
     def chat(messages, config):
-        reply = api_chat(messages, {**config, **remote, "api_base_env": "", "model_env": ""},
-                         tool_schemas=tools, max_tokens=2048, temperature=0)
+        transport_config = {**config, **remote, "api_base_env": "", "model_env": ""}
+        if config.get('_claim_support'):
+            transport_config['reasoning_effort'] = 'low'
+        reply = api_chat(messages, transport_config,
+                         tool_schemas=tools, max_tokens=4096 if config.get('_claim_support') else 2048, temperature=0)
         if any(call.get("function", {}).get("name") not in names for call in reply.get("tool_calls") or []):
             raise ValueError("模型请求了本批次范围之外的工具。")
         return reply
@@ -69,6 +73,28 @@ def main():
         with (folder / "cases.jsonl").open("a", encoding="utf-8") as dest:
             dest.write(json.dumps(row) + "\n")
         print(row, flush=True)
+        if 'overclaim' in case:
+            # Keep controlled drafts separate from answers actually written by the Agent.
+            completed = next((e for e in reversed(log['events']) if e['kind']=='completed'), {})
+            hit = next((h for h in completed.get('evidence', []) if h['path']==case['source']), None)
+            for label in ('overclaim', 'bounded'):
+                control = {'case':case['id'], 'draft_type':label, 'status':'no_source'}
+                if hit:
+                    draft = case[label] + ' [' + hit['id'] + ']'
+                    request = support_request(case['question'], draft, {hit['id']:hit}, [])
+                    try:
+                        reply = chat(review_messages(request),
+                                     {'_claim_support':True,'_final_answer':True})
+                        control['metrics'] = reply.get('_metrics', {})
+                        if control['metrics'].get('finish_reason') == 'length' or reply.get('tool_calls'):
+                            raise ValueError('Incomplete review')
+                        findings = check_verdict(reply.get('content'), request)
+                        control.update(status='rejected' if findings else 'accepted', findings=findings, source=hit['id'])
+                    except (ValueError, OSError, KeyError, TypeError) as exc:
+                        control.update(status='inconclusive', error=type(exc).__name__)
+                with (folder / 'support-controls.jsonl').open('a', encoding='utf-8') as dest:
+                    dest.write(json.dumps(control, ensure_ascii=False)+'\n')
+                print(case['id'], label, control['status'], flush=True)
 
 
 if __name__ == "__main__":

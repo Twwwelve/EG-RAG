@@ -17,6 +17,8 @@ PARAMETER = re.compile(r'阻值|电阻|电容|电感|参数|上拉|取值|反馈
 def asks_for_candidate(question):
     # A request to check a handbook recommendation is a baseline calculation.
     text = re.sub(r'(?:手册|资料|厂商)(?:中|的)?(?:建议|推荐)(?:值)?|(?:建议|推荐)值', '', question)
+    # "如何选择器件和电阻" requests selection criteria; a numeric offer is still checked on delivery.
+    text = re.sub(r'(?:如何|怎样|怎么)选择', '', text)
     return bool(PARAMETER.search(text) and ADVICE.search(text))
 
 

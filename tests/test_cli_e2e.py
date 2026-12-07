@@ -35,9 +35,14 @@ class CliEndToEndTests(unittest.TestCase):
                     message = {"role": "assistant", "content": None, "tool_calls": [{
                         "id": "read1", "type": "function", "function": {
                             "name": "read_evidence", "arguments": json.dumps({"chunk_id": evidence["id"]})}}]}
-                else:
+                elif len(requests) == 3:
                     evidence = json.loads(payload["messages"][-1]["content"])
                     message = {"role": "assistant", "content": f'模拟答复：资料列出的去耦电容为 0.1 µF [{evidence["id"]}]'}
+                else:
+                    review = json.loads(payload["messages"][-1]["content"])
+                    identifier = review["blocks"][0]["ids"][0]
+                    message = {"role":"assistant", "content":json.dumps({"checks":[{"block":1, "verdict":"supported",
+                               "quotes":[{"id":identifier, "quote":"去耦电容 0.1 µF"}]}]})}
                 body = json.dumps({"choices": [{"message": message}]}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -69,7 +74,8 @@ class CliEndToEndTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     output = json.loads(result.stdout)
                     self.assertIn("0.1 µF", output["answer"])
-                    self.assertEqual(len(requests), 3)
+                    self.assertEqual(len(requests), 4)
+                    self.assertNotIn('tools', requests[-1])
                     trace = json.loads(Path(output["trace_path"]).read_text(encoding="utf-8"))
                     self.assertEqual(trace["status"], "completed")
                     self.assertEqual(len([event for event in trace["events"] if event["kind"] == "tool_result"]), 2)

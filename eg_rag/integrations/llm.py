@@ -71,6 +71,9 @@ def _read_stream(response, on_delta):
 
 
 def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_tokens=None, temperature=None, on_delta=None):
+    if config.get('_claim_support'):
+        allow_tools = False
+        max_tokens = min(max_tokens or 4096, 4096)
     if config.get('_verify_before_display'):
         on_delta = None
     from ..configuration import effective_model
@@ -95,6 +98,8 @@ def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_token
     if config.get('_json_output') and not allow_tools:
         payload['response_format'] = {'type': 'json_object'}
         payload['max_tokens'] = 10000
+    if config.get('_claim_support') and config.get('provider') == 'deepseek':
+        payload['response_format'] = {'type':'json_object'}
     if allow_tools and not config.get('_final_answer') and config.get('supports_tools','enabled')!='disabled':
         payload.update(tools=tools_for_turn(config) if tool_schemas is None else tool_schemas, tool_choice="auto")
         if config.get('provider')=='local':payload.pop('tool_choice',None)

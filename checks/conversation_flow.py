@@ -70,9 +70,14 @@ class ConversationFlow(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "未完成"):
             run_query(self.kb, "不能覆盖旧任务", session_id="resume-board", chat=interrupted)
         def recovered(messages, config):
+            if config.get('_claim_support'):
+                source = json.loads(messages[-1]['content'])['blocks'][0]['ids'][0]
+                return {'content':json.dumps({'checks':[{'block':1, 'verdict':'supported',
+                       'quotes':[{'id':source, 'quote':'0.1'}]}]})}
             self.assertEqual(messages[-1]["role"], "tool")
             self.assertIn("0.1", messages[-1]["content"])
-            return {"content": "使用 0.1 µF。"}
+            source = json.loads(messages[-1]['content'])[0]['id']
+            return {"content": f"笔记列出 0.1 µF。[{source}]"}
         with patch.object(self.kb, "search", side_effect=AssertionError("已完成节点不应重跑")):
             resume_query(self.kb, "resume-board", chat=recovered)
         users = [m for m in conversation_history(self.kb, "resume-board")["messages"] if m["role"] == "user"]

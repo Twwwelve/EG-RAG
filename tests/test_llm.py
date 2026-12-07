@@ -70,18 +70,20 @@ class DeepSeekTests(unittest.TestCase):
     @patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}, clear=True)
     def test_tool_turn_preserves_provider_metadata(self):
         self.config["thinking"] = "enabled"
-        hit = {"id": "test-evidence", "text": "0.1 µF", "path": "TMP117.md"}
+        hit = {"id": "a"*24, "text": "0.1 µF", "path": "TMP117.md"}
         knowledge = SimpleNamespace(config=self.config, search=lambda *args, **kwargs: [hit])
         first = {"role": "assistant", "content": None, "reasoning_content": "mock metadata",
                  "tool_calls": [{"id": "call1", "type": "function", "function": {
                      "name": "search_knowledge", "arguments": '{"query":"TMP117"}'}}]}
         with patch("eg_rag.integrations.llm.urllib.request.urlopen") as opened:
-            opened.side_effect = [response(first), response({"role": "assistant", "content": "0.1 µF [test-evidence]"})]
+            verdict = {"checks":[{"block":1, "verdict":"supported", "quotes":[{"id":hit["id"], "line":1}]}]}
+            opened.side_effect = [response(first), response({"role": "assistant", "content": f'0.1 µF [{hit["id"]}]'}),
+                                  response({"role":"assistant", "content":json.dumps(verdict)})]
             result = ask(knowledge, "TMP117 电容？")
             second_request = json.loads(opened.call_args_list[1].args[0].data)
             self.assertEqual(second_request["messages"][-2]["reasoning_content"], "mock metadata")
             self.assertEqual(second_request["messages"][-1]["tool_call_id"], "call1")
-            self.assertIn("test-evidence", result["answer"])
+            self.assertIn(hit['id'], result["answer"])
 
     @patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}, clear=True)
     def test_auth_error_is_readable(self):

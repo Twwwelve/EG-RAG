@@ -64,6 +64,10 @@ class KnowledgeTests(unittest.TestCase):
         def fake_chat(messages, config):
             nonlocal count
             count += 1
+            if config.get('_claim_support'):
+                data = json.loads(messages[-1]['content'])
+                return {'content':json.dumps({'checks':[{'block':1,'verdict':'supported',
+                       'quotes':[{'id':data['blocks'][0]['ids'][0], 'quote':'0.1 µF'}]}]})}
             if count == 1:
                 return {"role": "assistant", "content": None, "tool_calls": [{
                     "id": "call_1", "type": "function", "function": {
@@ -72,7 +76,7 @@ class KnowledgeTests(unittest.TestCase):
             self.assertEqual(messages[-1]["role"], "tool")
             return {"role": "assistant", "content": f'0.1 µF [{result[0]["id"]}]'}
         answer = ask(self.knowledge, "TMP117 电容", chat=fake_chat)
-        self.assertEqual(count, 2)
+        self.assertEqual(count, 3)
         self.assertIn("0.1 µF", answer["answer"])
         self.assertTrue(answer["evidence"])
 
