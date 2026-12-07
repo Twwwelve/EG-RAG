@@ -76,7 +76,7 @@ class DeepSeekTests(unittest.TestCase):
                  "tool_calls": [{"id": "call1", "type": "function", "function": {
                      "name": "search_knowledge", "arguments": '{"query":"TMP117"}'}}]}
         with patch("eg_rag.integrations.llm.urllib.request.urlopen") as opened:
-            verdict = {"checks":[{"block":1, "verdict":"supported", "quotes":[{"id":hit["id"], "line":1}]}]}
+            verdict = {"checks":[{"block":1, "verdict":"supported", "span":"0.1 µF", "quotes":[{"id":hit["id"], "line":1}]}]}
             opened.side_effect = [response(first), response({"role": "assistant", "content": f'0.1 µF [{hit["id"]}]'}),
                                   response({"role":"assistant", "content":json.dumps(verdict)})]
             result = ask(knowledge, "TMP117 电容？")

@@ -26,6 +26,8 @@
 
 ## 复核入口
 
+后续版本改为逐项保留有依据的结论。三道新题的普通聊天与混合草稿结果见[关键结论核验实测](mixed-claim-delivery.md)。
+
 - [新题与成对判据](../checks/device_support_cases.json) · [历史反例与限定对照](../checks/schmitt_support_case.json)
 - [离线交付链路回归](../checks/answer_delivery_flow.py)覆盖错误草稿改写、预算耗尽、摘录与段落错配、审查截断时重试同一草稿。
 - 本机逐轮记录位于 `runtime/circuit-traces/<批次名>/report.md`，同引用对照的实际响应状态和用量在相邻的 `support-controls.jsonl`。真实运行数据只保存在本机。

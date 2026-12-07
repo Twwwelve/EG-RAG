@@ -12,11 +12,12 @@ AMOUNT = re.compile(r'\d\s*(?:[mkMnuµμp千兆]?(?:Ω|欧|ohms?\b|Hz|[FVAHs](?!
 ELECTRICAL_AMOUNT = re.compile(r'\d\s*[mkMnuµμp千兆]?(?:Ω|欧|ohms?\b|[FVH](?![a-z]))', re.I)
 TAG = re.compile(r'\[([^\[\]\n]+)\](?:\(([^)\n]+)\))?')
 PARAMETER = re.compile(r'阻值|电阻|电容|电感|参数|上拉|取值|反馈|resistor|capacit|induct', re.I)
+RATING = re.compile(r'推荐(?:的)?(?:(?:工作|操作|运行)(?:条件|范围|电压|电源)|(?:供电|电源)(?:电压)?范围)|recommended operating (?:conditions?|range|voltage)', re.I)
 
 
 def asks_for_candidate(question):
     # A request to check a handbook recommendation is a baseline calculation.
-    text = re.sub(r'(?:手册|资料|厂商)(?:中|的)?(?:建议|推荐)(?:值)?|(?:建议|推荐)值', '', question)
+    text = re.sub(r'(?:手册|资料|厂商)(?:中|的)?(?:建议|推荐)(?:值)?|(?:建议|推荐)值', '', RATING.sub('',question))
     # "如何选择器件和电阻" requests selection criteria; a numeric offer is still checked on delivery.
     text = re.sub(r'(?:如何|怎样|怎么)选择', '', text)
     return bool(PARAMETER.search(text) and ADVICE.search(text))
@@ -26,7 +27,7 @@ def offers_candidate(answer):
     for clause in re.split(r'[。；;！？]', answer):
         if not AMOUNT.search(clause):
             continue
-        if ADVICE.search(clause) or re.search(
+        if ADVICE.search(RATING.sub('',clause)) or re.search(
             r'(?:电阻|电容|电感|上拉|阻值|\b[RC]\d*)\s*(?:宜|应|可)?(?:取|设为|至少|至多|[<>≤≥])', clause, re.I
         ):
             return True

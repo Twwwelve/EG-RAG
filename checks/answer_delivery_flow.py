@@ -2,12 +2,13 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from eg_rag.agent import run_query
-from eg_rag.answer_checks import candidate_receipt, citation_gap
+from eg_rag.answer_checks import asks_for_candidate, candidate_receipt, citation_gap, offers_candidate
 from eg_rag.circuit_review import calculate
-from eg_rag.claim_support import check_verdict, support_request
+from eg_rag.claim_support import assess_claims, check_verdict, support_request
 from eg_rag.knowledge import Knowledge
 
 
@@ -69,12 +70,18 @@ class AnswerDeliveryFlow(unittest.TestCase):
         self.assertNotIn('4.7', answer)
         self.assertIn('尚未核实', answer)
 
+    def test_manufacturer_rating_and_new_design_value_are_distinct(self):
+        self.assertFalse(asks_for_candidate('电容容差未知，请查推荐工作电源电压范围。'))
+        self.assertFalse(offers_candidate('推荐工作电源电压范围为 4.5 V 至 16 V。'))
+        self.assertTrue(offers_candidate('推荐工作范围内，建议把定时电阻换成 4.7 kΩ。'))
+        self.assertTrue(offers_candidate('推荐供电 5 V。'))
+
     def test_old_valid_id_requires_fresh_read_even_in_same_session(self):
         hit = self.kb.search('SN74LVC1G17', limit=1)[0]
-        draft = '施密特输入具有迟滞。[' + hit['id'] + ']'
+        draft = '施密特输入具有迟滞。 [' + hit['id'] + ']'
         def read(messages, config):
             if config.get('_claim_support'):
-                return {'content': json.dumps({'checks':[{'block':1, 'verdict':'supported',
+                return {'content': json.dumps({'checks':[{'block':1, 'verdict':'supported', 'span':'施密特输入具有迟滞。',
                         'quotes':[{'id':hit['id'], 'quote':'迟滞有助于抑制阈值附近的抖动'}]}]})}
             if messages[-1]['role'] != 'tool':
                 return call('read_evidence', chunk_id=hit['id'])
@@ -87,50 +94,93 @@ class AnswerDeliveryFlow(unittest.TestCase):
         for invalid in ['[' + hit['id'][:8] + ']', '[证据ID:12345]', '[fake123]', '[原文](missing.pdf)']:
             self.assertTrue(citation_gap(draft + invalid, {hit['id']:hit}), invalid)
 
-    def test_schmitt_overclaim_repaired_before_delivery(self):
+    def test_partial_support_and_circuit_gap_share_one_draft(self):
         hit = self.kb.search('SN74LVC1G17', limit=1)[0]
         citation = ' [' + hit['id'] + ']'
         bad = 'SN74LVC1G17 会把慢边沿整形成一次干净的翻转，按键不会重复计数。' + citation
-        good = '迟滞有助于抑制阈值附近的抖动。机械开关消抖还要确定时间常数和事件间隔。' + citation
         def client(messages, config):
             if config.get('_claim_support'):
                 request = json.loads(messages[-1]['content'])
                 self.assertEqual(set(request['sources']), {hit['id']})
                 self.assertTrue(config['_verify_before_display'])
                 if request['blocks'][0]['text'] == bad:
-                    row = {'verdict':'missing_condition', 'reason':'迟滞不能保证机械按键只翻转一次。'}
+                    checks = [{'block':1,'verdict':'conditional','quotes':[{'id':hit['id'],'quote':'迟滞有助于抑制阈值附近的抖动'}]},
+                              {'block':1,'verdict':'gap','need':'circuit','target':'是否只触发一次','missing':'按键事件间隔'}]
                 else:
-                    row = {'verdict':'supported', 'quotes':[{'id':hit['id'],'quote':'机械开关消抖还要确定时间常数和事件间隔'}]}
-                return {'content':json.dumps({'checks':[{'block':1, **row}]})}
+                    self.fail('无需为单条无依据推论重写整份回答')
+                return {'content':json.dumps({'checks':checks})}
             if messages[-1]['role'] == 'user':
                 return call('read_evidence', chunk_id=hit['id'])
-            return {'content':bad if messages[-1]['role']=='tool' else good}
+            return {'content':bad}
         run = run_query(self.kb, '查资料，SN74LVC1G17 怎么处理机械按键？', chat=client)
-        self.assertEqual(run['answer'], good)
+        self.assertIn('迟滞有助于抑制阈值附近的抖动',run['answer'])
+        self.assertIn('请补充：按键事件间隔',run['answer'])
         events = json.loads(Path(run['trace_path']).read_text(encoding='utf8'))['events']
-        self.assertEqual([e['passed'] for e in events if e['kind']=='claim_support'], [False, True])
-        self.assertEqual(len(run['usage']), 5)
-        self.kb.config['max_model_calls'] = 3
-        run = run_query(self.kb, '查资料，SN74LVC1G17 怎么处理机械按键？', chat=client)
-        self.assertIn('未能确认', run['answer'])
-        self.assertIn('本轮查到的原文', run['answer'])
+        self.assertEqual(len([e for e in events if e['kind']=='claim_support']),1)
+        self.assertEqual(len(run['usage']),3)
         self.assertNotIn('按键不会重复计数', run['answer'])
 
-    def test_semantic_verdict_must_cover_each_block_and_quote_its_own_source(self):
+    def test_defective_receipt_can_only_remove_the_affected_claim(self):
         a, b = 'a'*24, 'b'*24
         request = support_request('条件？', f'第一项 [{a}]\n\n第二项 [{b}]',
                                   {a:{'text':'原文一'}, b:{'text':'原文二'}}, [])
         def row(n, key, quote):
-            return {'block':n,'verdict':'supported','quotes':[{'id':key, 'quote':quote}]}
+            return {'block':n,'verdict':'supported','span':('第一项' if n==1 else '第二项'),'quotes':[{'id':key, 'quote':quote}]}
         first = row(1,a,'原文一')
-        numbered = {'block':2,'verdict':'supported','quotes':[{'id':b,'line':1}]}
+        quoted = assess_claims(json.dumps({'checks':[first]}), request, quote_only=True)
+        self.assertEqual(quoted['kept'][0]['text'], '原文一 ['+a+']')
+        numbered = {'block':2,'verdict':'supported','span':'第二项','quotes':[{'id':b,'line':1}]}
         self.assertEqual(check_verdict(json.dumps({'checks':[first, numbered]}), request), [])
+        for ordinal in (2, '2'):
+            numbered['quotes'][0]['id'] = ordinal
+            self.assertEqual(check_verdict(json.dumps({'checks':[first, numbered]}), request), [])
         numbered['quotes'][0]['line'] = 2
-        for rows in ([first], [first,row(2,a,'原文一')], [first,row(2,b,'不存在')], [first,first]):
+        for rows in ([first,row(2,a,'原文一')], [first,row(2,b,'不存在')]):
+            partial = assess_claims(json.dumps({'checks':rows}),request)
+            self.assertEqual(len(partial['kept']),1)
+            self.assertEqual(len(partial['rejected']),1)
             with self.assertRaises(ValueError):
                 check_verdict(json.dumps({'checks':rows}),request)
         with self.assertRaises(ValueError):
             check_verdict(json.dumps({'checks':[first, numbered]}), request)
+
+    def test_spec_lookup_preserves_accepted_claim_and_actual_circuit_question(self):
+        hit = self.kb.search('NE555',limit=1)[0]
+        claim = '单稳态主要由定时电阻和电容决定脉宽'
+        raw = {'id':'e'*24,'text':'Fixture: operating voltage at 25 C is 5 V.','title':'NE555 manual'}
+        def chat(messages, config):
+            if not config.get('_claim_support'):
+                if messages[-1]['role']=='user':
+                    return call('read_evidence',chunk_id=hit['id'])
+                return {'content':claim+'，所以不会有误差。 [bad-ref]'}
+            data = json.loads(messages[-1]['content'])
+            if data.get('manual'):
+                rows = [{'block':1,'verdict':'conditional','quotes':[{'id':raw['id'],'line':1}]}]
+            else:
+                rows = [
+                    {'block':1,'verdict':'supported','span':claim,'quotes':[{'id':hit['id'],'quote':claim}]},
+                    {'block':1,'verdict':'gap','target':'推荐供电','missing':'供电范围','need':'spec','part':'NE555',
+                     'query':'operating voltage'},
+                    {'block':1,'verdict':'gap','target':'实板误差','missing':['电阻容差','电容容差'],'need':'circuit'}]
+            return {'content':json.dumps({'checks':rows})}
+        for outcome in ('success','failure','offline'):
+            question = '请查 NE555 资料，说明脉宽、推荐供电范围和本板误差。'
+            if outcome=='offline':
+                question += '只用本地笔记。'
+            with self.subTest(outcome=outcome), patch.object(self.kb,'read_url') as fetch:
+                fetch.return_value = {'evidence':[raw]}
+                if outcome=='failure':
+                    fetch.side_effect = ValueError('模拟原文不可用')
+                run = run_query(self.kb, question, chat=chat)
+                self.assertIn(claim,run['answer'])
+                self.assertIn('请补充：电阻容差、电容容差',run['answer'])
+                self.assertNotIn('不会有误差',run['answer'])
+                self.assertNotIn('bad-ref',run['answer'])
+                if outcome=='offline':
+                    fetch.assert_not_called()
+                else:
+                    fetch.assert_called_once()
+                self.assertIn(raw['id'] if outcome=='success' else '尚未核实',run['answer'])
 
     def test_truncated_review_retries_same_draft_within_turn_budget(self):
         hit = self.kb.search('SN74LVC1G17', limit=1)[0]
@@ -141,7 +191,7 @@ class AnswerDeliveryFlow(unittest.TestCase):
                 judgments.append(messages)
                 if len(judgments) == 1:
                     return {'content':'', '_metrics':{'finish_reason':'length'}}
-                return {'content':json.dumps({'checks':[{'block':1, 'verdict':'supported',
+                return {'content':json.dumps({'checks':[{'block':1, 'verdict':'supported','span':'迟滞有助于抑制阈值附近的抖动。',
                         'quotes':[{'id':hit['id'],'quote':'迟滞有助于抑制阈值附近的抖动'}]}]})}
             if messages[-1]['role'] == 'user':
                 return call('read_evidence', chunk_id=hit['id'])
@@ -150,4 +200,5 @@ class AnswerDeliveryFlow(unittest.TestCase):
         run = run_query(self.kb, '查资料，SN74LVC1G17 的迟滞有何作用？', chat=client)
         self.assertEqual(run['answer'], draft)
         self.assertEqual(len(run['usage']), 4)
-        self.assertEqual(judgments[0], judgments[1])
+        self.assertEqual(judgments[0][1], judgments[1][1])
+        self.assertNotEqual(judgments[0][0], judgments[1][0])

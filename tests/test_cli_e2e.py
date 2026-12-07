@@ -41,7 +41,7 @@ class CliEndToEndTests(unittest.TestCase):
                 else:
                     review = json.loads(payload["messages"][-1]["content"])
                     identifier = review["blocks"][0]["ids"][0]
-                    message = {"role":"assistant", "content":json.dumps({"checks":[{"block":1, "verdict":"supported",
+                    message = {"role":"assistant", "content":json.dumps({"checks":[{"block":1, "verdict":"supported", "span":"资料列出的去耦电容为 0.1 µF",
                                "quotes":[{"id":identifier, "quote":"去耦电容 0.1 µF"}]}]})}
                 body = json.dumps({"choices": [{"message": message}]}).encode()
                 self.send_response(200)

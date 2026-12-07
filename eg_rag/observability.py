@@ -119,7 +119,7 @@ class Monitor:
                 "empty_retrievals": sum(e.get("name") == "search_knowledge" and e.get("result") == [] for e in tools),
                 "citations": len(citations), "valid_citations": len(citations & available)}
         data['circuit_trace'] = circuit_trace(events)
-        data['support_checks'] = [{k: e[k] for k in ('passed', 'findings', 'error')} for e in events
+        data['support_checks'] = [{k: e[k] for k in ('passed','findings','error','stage','retained') if k in e} for e in events
                                   if e['kind'] == 'claim_support']
         if run.get("benchmark_case"):
             data["benchmark_case"] = run["benchmark_case"]

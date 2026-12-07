@@ -66,7 +66,7 @@ class KnowledgeTests(unittest.TestCase):
             count += 1
             if config.get('_claim_support'):
                 data = json.loads(messages[-1]['content'])
-                return {'content':json.dumps({'checks':[{'block':1,'verdict':'supported',
+                return {'content':json.dumps({'checks':[{'block':1,'verdict':'supported','span':'0.1 µF',
                        'quotes':[{'id':data['blocks'][0]['ids'][0], 'quote':'0.1 µF'}]}]})}
             if count == 1:
                 return {"role": "assistant", "content": None, "tool_calls": [{

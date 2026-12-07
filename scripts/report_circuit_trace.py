@@ -71,10 +71,14 @@ def main():
                             lines += ["  - " + step["error"]]
                         lines += [""]
             for check in row["support_checks"]:
-                lines += ["### 交付前原文核验", "", check['draft'], "",
-                          "通过" if check['passed'] else "暂缓交付", ""]
+                outcome = "通过" if check['passed'] else "发现待核实项"
+                if 'retained' in check:
+                    outcome = f"本阶段保留 {len(check['retained'])} 条结论"
+                lines += ["### 交付前原文核验", "", check['draft'], "", outcome, ""]
                 for finding in check['findings']:
-                    lines += [f"- 第 {finding['block']} 段 · {finding['verdict']} · {finding['reason']}"]
+                    label = finding.get('verdict') or finding.get('need')
+                    detail = finding.get('reason') or finding.get('missing') or finding.get('text', '')
+                    lines += [f"- {label} · {detail}"]
                 if check['error']:
                     lines += [check['error']]
                 lines += [""]

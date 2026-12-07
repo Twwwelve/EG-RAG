@@ -33,6 +33,7 @@ def main():
     parser.add_argument("provider", choices=["deepseek"])
     parser.add_argument("--cases", type=Path, default=ROOT/"checks/circuit_trace_cases.json")
     parser.add_argument("--live", action="store_true", required=True)
+    parser.add_argument("--natural-only", action="store_true", help="只运行用户问题，跳过预设草稿对照。")
     args = parser.parse_args()
     remote = transport()
     folder = ROOT / "runtime/circuit-traces" / (args.provider + "-" + uuid4().hex[:10])
@@ -73,7 +74,37 @@ def main():
         with (folder / "cases.jsonl").open("a", encoding="utf-8") as dest:
             dest.write(json.dumps(row) + "\n")
         print(row, flush=True)
-        if 'overclaim' in case:
+        if 'mixed' in case and not args.natural_only:
+            initial = next((e for e in reversed(log['events']) if e['kind']=='completed'), {})
+            hit = next((h for h in initial.get('evidence',[]) if h['path']==case['source']), None)
+            if not hit:
+                hit = next((h for h in knowledge.search(case['question'],limit=12) if h['path']==case['source']), None)
+            outcome = {'case':case['id'],'status':'no_source'}
+            if hit:
+                # Supply the deliberately mixed draft; all semantic decisions and further reads run normally.
+                def mixed_chat(messages, config):
+                    if config.get('_claim_support'):
+                        return chat(messages, config)
+                    if messages[-1]['role']=='user':
+                        return {'tool_calls':[{'id':'read','function':{'name':'read_evidence',
+                                'arguments':json.dumps({'chunk_id':hit['id']})}}]}
+                    return {'content':case['mixed']+' ['+hit['id']+']'}
+                mixed = run_query(knowledge, case['question'], chat=mixed_chat)
+                trace = json.loads(Path(mixed['trace_path']).read_text(encoding='utf8'))
+                monitor.record_run({**trace, 'benchmark_case':case['id']+'-mixed'})
+                checks = [e for e in trace['events'] if e['kind']=='claim_support']
+                gaps = [g for e in checks for g in e['findings'] if g.get('need')]
+                accepted = '\n'.join(c['text'] for e in checks for c in e.get('retained',[])
+                                     if c['text'] in mixed['answer'])
+                outcome.update(status='completed',run_id=mixed['run_id'],answer=mixed['answer'],
+                               retained=all(w in accepted for w in case['retain']),
+                               removed=all(w not in mixed['answer'] for w in case['exclude']),
+                               classified=any(g['need']==case['need'] for g in gaps),
+                               manual_tools=[e['name'] for e in trace['events'] if e['kind']=='tool_result' and e.get('purpose')=='manual_lookup'])
+            with (folder/'mixed.jsonl').open('a',encoding='utf8') as dest:
+                dest.write(json.dumps(outcome,ensure_ascii=False)+'\n')
+            print(case['id'], {k:v for k,v in outcome.items() if k!='answer'}, flush=True)
+        if 'overclaim' in case and not args.natural_only:
             # Keep controlled drafts separate from answers actually written by the Agent.
             completed = next((e for e in reversed(log['events']) if e['kind']=='completed'), {})
             hit = next((h for h in completed.get('evidence', []) if h['path']==case['source']), None)

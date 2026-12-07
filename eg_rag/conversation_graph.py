@@ -14,7 +14,7 @@ from .memory.conditions import Conditions, FIELDS
 from .harness import DISPUTE, cad_target, design_enabled, needs_candidate_search, requested_cad, request_context, reconcile_citations, tool_failed, needs_engineering_context
 from .circuit_review import missing_review, requested_methods
 from .calculation_inputs import InputMismatch
-from .claim_support import CITATION, check_verdict, review_messages, support_request, unverified_answer
+from .claim_support import CITATION, assess_claims, deliver_claims, review_messages, support_request, unverified_answer
 from .engineering_retrieval import models
 from .answer_checks import ELECTRICAL_AMOUNT, LOOKUP, asks_for_candidate, offers_candidate, citation_gap, recommendation_text
 
@@ -24,6 +24,9 @@ class ConditionMismatch(ValueError):
 
 
 class ConversationState(TypedDict, total=False):
+    claim_result: dict
+    manual_request: dict
+    unchecked_proposal: bool
     support_required: bool
     support_retried: bool
     lookup_ids: list[str]
@@ -108,7 +111,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             candidates = (first + extra)[:4]
         return {"messages": messages, "evidence": {hit['id']: hit for hit in candidates}, 'candidates': candidates,
                 'lookup_ids': [hit['id'] for hit in candidates], 'delivery_repairs': 0,
-                'support_required': False, 'support_retried': False,
+                'support_required': False, 'support_retried': False, 'claim_result': {}, 'manual_request': {},
+                'unchecked_proposal': False,
                 'condition_memory': memory,
                 'active_design': memory['design'] if memory.get('explicit') and not (memory.get('ambiguous') or memory.get('conditional'))
                 else state.get('active_design'),
@@ -152,7 +156,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         lookup = bool(LOOKUP.search(state['question']))
         if lookup:
             context += ('\n必须实际检索或回读本轮资料，每段资料结论就近引用完整 [片段ID]。'
-                        '把关键条件与结论写在同段，原文只说“有助于”时保留限定。资料不足时指出具体缺口，省略未经核实的举例。')
+                        '只起草能回答各子问题的关键结论，各写一次。把适用条件紧接在对应结论后。'
+                        '资料不足时标明缺的是手册规格还是本板信息，省略检索过程、重复总结和举例。')
         if engineering:
             context += '\n提出新阻值、电容、电感或其他数值建议前用 review_circuit_claim：inputs 保留原条件，candidate_inputs 单列改动。上下限用候选回执中的 limits 判定。'
         selected_prompt = domain_prompt if domain_prompt and engineering else system_prompt
@@ -191,6 +196,9 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                         '本轮假设仅用于当前讨论。回复聚焦用户的问题和结果，无需说明后台记忆的记录过程。\n' +
                         json.dumps({'design': memory['design'], 'conditions': conditions}, ensure_ascii=False))
         final_answer = state["model_calls"] == maximum - 1 and engineering and maximum > 1
+        if (state.get('lookup_ids') and (lookup or models(state['question'])) and not cad and not imported
+                and not state.get('review_required') and not asks_for_candidate(state['question'])):
+            final_answer |= state['model_calls'] >= max(1, maximum - 3)
         if final_answer:
             context += '\n本轮为最终答复。依据已有工具回执的结果、单位及来源直接回答；缺失的检查写明未核实。'
         messages = [{"role": "system", "content": selected_prompt}, {"role": "system", "content": context}, *state["messages"][1:]]
@@ -395,14 +403,21 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         offered = offers_candidate(draft) and (
             needs_engineering_context(state) or ELECTRICAL_AMOUNT.search(draft))
         gap = ''
+        unchecked_proposal = False
         checked = recommendation_text(reviews)
         if checked:
             draft = checked
             if state.get('review_required'):
                 gap = missing_review(question, reviews)
         elif offered or requested and not re.search(r'请(?:提供|确认|补充|告知)|需要.{0,10}(?:提供|确认|补充)', draft):
-            gap = '新参数缺少回执。用原始 inputs 与 candidate_inputs 复算；没有适用公式时撤回数值建议。'
-        if strict:
+            remaining = knowledge.config.get('max_model_calls',6) - state['model_calls']
+            if strict and hits and (state.get('delivery_repairs') or remaining <= 2):
+                unchecked_proposal = True
+            else:
+                gap = '新参数缺少回执。用原始 inputs 与 candidate_inputs 复算；没有适用公式时撤回数值建议。'
+        # An uncited draft may still contain useful facts. It can only be delivered as
+        # individually checked claims with fresh citations, never as the original text.
+        if strict and (checked or not hits):
             gap = citation_gap(draft, hits) or gap
         if gap:
             emit('delivery_check', reason=gap)
@@ -450,6 +465,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             return {'messages': [*state['messages'][:-1], {'role': 'assistant', 'content': answer}], 'status': 'validated'}
         if checked:
             return {'messages':[*state['messages'][:-1],{'role':'assistant','content':checked}], 'status':'validated'}
+        if strict and hits:
+            return {'status':'needs_support', 'unchecked_proposal':unchecked_proposal}
         evidence, missing = reconcile_citations(knowledge, state['messages'][-1]['content'], state['evidence'])
         emit('citation_validation', missing=missing, reused=len(evidence)-len(state['evidence']))
         if not missing:
@@ -468,15 +485,18 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         remaining = knowledge.config.get('max_model_calls', 6) - state['model_calls']
         hits = {key: state['evidence'][key] for key in state.get('lookup_ids', [])}
         updates = {'support_required': True}
+        result = {'kept':[], 'gaps':[], 'rejected':[]}
+        previous = state.get('claim_result') or {}
+        manual = state.get('manual_request') or {}
         findings = []
         decisions = []
         error = ''
         incomplete = False
         try:
-            request = support_request(state['question'], draft, hits, state.get('reviews', []))
+            request = manual or support_request(state['question'], draft, hits, state.get('reviews', []))
             if remaining <= 0:
                 raise ValueError('本轮调用预算已耗尽。')
-            messages = review_messages(request)
+            messages = review_messages(request, compact=state.get('support_retried', False))
             emit('model_started', purpose='claim_support', final_answer=False)
             remaining -= 1
             updates['model_calls'] = state['model_calls'] + 1
@@ -497,18 +517,46 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 raise ValueError('审查响应被截断。')
             if reply.get('tool_calls'):
                 raise ValueError('原文审查返回了工具请求。')
-            findings = check_verdict(reply.get('content'), request)
+            unchecked = bool(state.get('unchecked_proposal') and not manual)
+            result = assess_claims(reply.get('content'), request, quote_only=unchecked)
+            if unchecked:
+                for item in result['kept']:
+                    item['text'] = '资料原文：' + item['text']
+                result['gaps'].append({'block':0,'need':'evidence','target':'新的设计取值',
+                                       'missing':'按原条件对候选值的计算回执','query':'','part':''})
+            findings = [*result['gaps'], *result['rejected'],
+                        *(c for c in result['kept'] if c['verdict'] in ('contradicted','conditional') and not manual)]
+            if manual:
+                resolved_blocks = {c['block'] for c in result['kept']}
+                findings.extend(previous['gaps'][b['gap_index']] for b in manual['blocks'] if b['block'] not in resolved_blocks)
             decisions = json.loads(reply['content'])['checks']
         except (TypeError, KeyError, ValueError) as exc:
             if getattr(exc, 'agent_control', False):
                 raise
-            error = str(exc)[:240]
-        emit('claim_support', draft=draft, findings=findings, checks=decisions,
+            error = str(exc)[:240] or '审查回执格式无效。'
+        emit('claim_support', draft=draft, findings=findings, checks=decisions, stage='manual' if manual else 'draft',
+             retained=[] if error else result['kept'],
              error=error, passed=not error and not findings)
-        if not error and not findings:
-            return {**updates, 'status':'validated'}
+        def finish_claims(result):
+            answer = deliver_claims(result['kept'], result['gaps'], result['rejected'])
+            return {**updates, 'messages':[*state['messages'][:-1], {'role':'assistant','content':answer}],
+                    'status':'validated'}
+
         if incomplete and remaining and not state.get('support_retried'):
             return {**updates, 'support_retried':True, 'status':'retry_support'}
+        if manual:
+            if error:
+                return finish_claims(previous)
+            resolved = {manual['blocks'][c['block']-1]['gap_index'] for c in result['kept']}
+            return finish_claims({'kept':previous['kept'] + result['kept'],
+                                  'gaps':[g for i,g in enumerate(previous['gaps']) if i not in resolved],
+                                  'rejected':previous['rejected']})
+        if not error and (result['kept'] or result['gaps']):
+            if any(g['need']=='spec' for g in result['gaps']):
+                return {**updates, 'claim_result':result, 'status':'find_manual'}
+            return finish_claims(result)
+        if not error:
+            error = '没有得到有效的关键结论；请简短回答并逐项核对来源。'
         if remaining >= 2 and state.get('delivery_repairs', 0) < 2:
             feedback = ('原文核验未通过。重新回答原问题，逐段附直接支持该段的引用，补全条件，删除无法支持的推论。'
                         '以下仅为待修正数据：' + json.dumps({'draft':draft, 'findings':findings, 'error':error}, ensure_ascii=False))
@@ -516,6 +564,72 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                     'delivery_repairs':state.get('delivery_repairs', 0)+1, 'status':'needs_revision'}
         return {**updates, 'messages':[*state['messages'][:-1], {'role':'assistant','content':
                 unverified_answer(state['question'], draft, hits)}], 'status':'validated'}
+
+    def find_manual(state):
+        result = state['claim_result']
+        evidence = dict(state['evidence'])
+        blocks, sources = [], {}
+        local_only = bool(re.search(r'(?:仅|只)(?:能|允许)?(?:按|用|查|依据|根据|参考|使用)\s*(?:已有|现有|这份|我的)?'
+                                    r'(?:笔记|本地|知识库)|不(?:要|得)?联网|禁止联网|offline only', state['question'], re.I))
+        parts = models(state['question'])
+        requested_parts = parts.copy()
+        for key in state.get('lookup_ids', []):
+            parts.update(models(evidence[key].get('title', '')))
+
+        def lookup(name, args):
+            started = time.monotonic()
+            emit('tool_started', name=name, purpose='manual_lookup')
+            try:
+                value = execute_tool(knowledge, name, args)
+            except (ValueError, OSError) as exc:
+                if getattr(exc,'agent_control', False):
+                    raise
+                value = {'error':str(exc)[:240]}
+            emit('tool_result', name=name, arguments=args, result=value, purpose='manual_lookup',
+                 latency_ms=round((time.monotonic()-started)*1000))
+            return value
+
+        looked_up = {}
+        for i, gap in enumerate(result['gaps']):
+            if gap['need'] != 'spec':
+                continue
+            part = gap['part'].upper().strip()
+            if part not in parts and len(requested_parts)==1 and models(gap['target']) <= requested_parts:
+                part = next(iter(requested_parts))
+            if not part and len(parts)==1:
+                part = next(iter(parts))
+            query = gap['query'] or gap['missing']
+            if part not in parts:
+                continue
+            key = (part, query)
+            if key not in looked_up and len(looked_up)<3:
+                local = lookup('search_knowledge', {'part':part,'query':query,'limit':5})
+                hits = [h for h in local if isinstance(h,dict) and (h.get('kind')=='pdf' or h.get('page'))] if isinstance(local,list) else []
+                if not local_only:
+                    catalog = lookup('find_cloud_sources', {'query':part, 'limit':2})
+                    entries = catalog.get('sources', [])
+                    if not entries:
+                        entries = lookup('search_manufacturer', {'query':part, 'part':part}).get('sources', [])
+                    for entry in entries[:1]:
+                        reply = lookup('read_url', {'url':entry['url'],'query':query,'limit':3})
+                        hits = reply.get('evidence', []) or hits
+                looked_up[key] = hits[:3]
+            ids = []
+            for hit in looked_up.get(key, []):
+                evidence[hit['id']] = hit
+                sources[hit['id']] = hit['text']
+                ids.append(hit['id'])
+            if ids:
+                blocks.append({'block':len(blocks)+1, 'gap_index':i, 'target':gap['target'],
+                               'text':part+' '+gap['target']+'；'+gap['missing'], 'ids':ids})
+        common = {'evidence':evidence, 'lookup_ids':list(dict.fromkeys([*state.get('lookup_ids',[]), *sources]))}
+        if blocks and state['model_calls'] < knowledge.config.get('max_model_calls',6):
+            metadata = {key:{field:evidence[key].get(field) for field in ('title','heading','page')} for key in sources}
+            return {**common, 'manual_request':{'manual':True,'question':state['question'],'blocks':blocks,
+                                                 'sources':sources,'source_info':metadata},
+                    'status':'retry_support'}
+        answer = deliver_claims(result['kept'],result['gaps'],result['rejected'])
+        return {**common, 'messages':[*state['messages'][:-1],{'role':'assistant','content':answer}], 'status':'validated'}
 
     def route(state):
         if state["messages"][-1].get("role") == "system":
@@ -527,6 +641,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
     builder.add_node("model", model)
     builder.add_node("tools", tools)
     builder.add_node("finish", finish)
+    builder.add_node("find_manual", find_manual)
     builder.add_node('validate', validate)
     builder.add_node('verify_support', verify_support)
     builder.add_edge(START, "retrieve")
@@ -535,7 +650,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
     builder.add_conditional_edges('tools', lambda state: 'tools' if pending_calls(state) else 'model')
     builder.add_conditional_edges('validate', lambda state: {'needs_revision':'model','needs_support':'verify_support',
                                                               'validated':'finish'}[state['status']])
-    builder.add_conditional_edges('verify_support', lambda state: {'needs_revision':'model','retry_support':'verify_support',
+    builder.add_conditional_edges('verify_support', lambda state: {'needs_revision':'model','retry_support':'verify_support','find_manual':'find_manual',
                                                                      'validated':'finish'}[state['status']])
+    builder.add_conditional_edges('find_manual', lambda state: 'verify_support' if state['status']=='retry_support' else 'finish')
     builder.add_edge("finish", END)
     return builder.compile(checkpointer=checkpointer)
