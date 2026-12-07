@@ -1,4 +1,4 @@
-"""Rebuild monitor details and export paired live results without calling a model."""
+"""Rebuild monitor details and export live results without calling a model."""
 import argparse
 import json
 import sys
@@ -39,8 +39,9 @@ def read_batch(folder, cases, monitor):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("batches", type=Path, nargs="+", help="本次实测生成的目录")
+    parser.add_argument("--cases", type=Path, default=ROOT/"checks/circuit_trace_cases.json")
     args = parser.parse_args()
-    cases = json.loads((ROOT / "checks/circuit_trace_cases.json").read_text(encoding="utf-8"))
+    cases = json.loads(args.cases.read_text(encoding="utf-8"))
     monitor = Monitor(ROOT / "runtime/observability.sqlite3")
     root = (ROOT / "runtime/circuit-traces").resolve()
     for folder in args.batches:

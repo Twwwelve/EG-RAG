@@ -153,10 +153,7 @@ class WebFlow(unittest.TestCase):
                 self.assertIn(b'monitor-button', request('/'))
                 self.assertIn(b'/api/monitor', request('/monitor.js'))
                 self.assertEqual(json.loads(request('/api/monitor'))['summary']['runs'], 0)
-                server.service.monitor.save_evaluation({'id':'model-pair','created_at':'2026-12-02',
-                                                       'scope':'model_comparison','models':{}})
                 monitored=json.loads(request('/api/monitor'))
-                self.assertEqual(monitored['model_comparisons'][0]['id'],'model-pair')
                 self.assertEqual(monitored['summary']['runs'],0)
                 run_query(server.service.knowledge('default'),'fixture cleanup',session_id='delete-via-http',chat=lambda m,c:{'content':'fixture reply'})
                 managed=json.loads(request('/api/sessions/manage',{'action':'delete','session_id':'delete-via-http','confirmed':True}))

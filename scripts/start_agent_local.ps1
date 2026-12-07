@@ -8,7 +8,7 @@ if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyCon
     @{already_running=$true;url="http://127.0.0.1:$Port"} | ConvertTo-Json
     return
 }
-$taskLogs=Join-Path $taskRoot 'runtime\local-qwen'
+$taskLogs=Join-Path $taskRoot 'runtime\web-logs'
 New-Item -ItemType Directory -Force -Path $taskLogs | Out-Null
 $taskStamp=Get-Date -Format 'yyyyMMdd-HHmmss'
 $taskPython=Join-Path $taskRoot '.venv\Scripts\python.exe'

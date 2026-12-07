@@ -125,18 +125,3 @@ class ProjectAuditFlow(unittest.TestCase):
                     with self.assertRaises(SystemExit) as result:
                         module.main()
                     self.assertEqual(result.exception.code,0)
-
-    def test_lora_invalid_budgets_fail_before_loading_model(self):
-        import sys
-        with patch.object(sys,'path',[str(ROOT/'scripts'),*sys.path]):
-            spec = importlib.util.spec_from_file_location('audit_lora_local',ROOT/'scripts/lora_local.py')
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-        for options in (['train','--max-steps','0'], ['train','--max-length','0'],
-                        ['evaluate','--new-tokens','0'], ['evaluate','--new-tokens','512']):
-            arguments = ['lora_local',*options,'--model',str(self.root),'--out',str(self.root/'new-output')]
-            with patch('sys.argv',arguments), patch.object(module,'run') as run, patch('sys.stderr',io.StringIO()):
-                with self.assertRaises(SystemExit) as result:
-                    module.main()
-                self.assertEqual(result.exception.code,2)
-                run.assert_not_called()

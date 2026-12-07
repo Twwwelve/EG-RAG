@@ -8,7 +8,6 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from eg_rag.agent import conversation_history, run_query
-from eg_rag.integrations.local_qwen import project_history
 from eg_rag.knowledge import Knowledge
 from eg_rag.memory.conditions import Conditions, explicit_conditions
 from eg_rag.memory.conversations import Conversations
@@ -38,7 +37,7 @@ class DesignConditionsFlow(TestCase):
 
         def receives_conditions(messages, config):
             self.assertEqual(config['model'], 'local-fixture')
-            prefix = project_history(messages)[1]['content']
+            prefix = messages[1]['content']
             for field in ('input_v', 'output_v', 'load_ma', '采集板'):
                 self.assertIn(field, prefix)
             self.assertIn('"值": 300', prefix)

@@ -28,7 +28,7 @@ class ModelSwitchFlow(unittest.TestCase):
             settings=Configuration(path)
             kb=Knowledge(path);kb.index()
             run_query(kb,'hello',session_id='same',chat=lambda m,c:{'content':'first response'})
-            switched=settings.save(dict(new_profile_name='Local',provider='local',api_base='http://127.0.0.1:9999/v1',model='qwen',api_key=''))
+            switched=settings.save(dict(new_profile_name='Local',provider='local',api_base='http://127.0.0.1:9999/v1',model='local-fixture',api_key=''))
             local_id=switched['active_model_profile']
             self.assertNotIn('fixture-secret',json.dumps(switched))
             self.assertEqual(switched['model_categories']['other']['model'],'first')
@@ -51,7 +51,7 @@ class ModelSwitchFlow(unittest.TestCase):
             settings.save({'profile_id':'default'})
             self.assertEqual(effective_model(settings.read())['api_key'],'fixture-secret')
             settings.save({'profile_id':local_id})
-            self.assertEqual(effective_model(settings.read())['model'],'qwen')
+            self.assertEqual(effective_model(settings.read())['model'],'local-fixture')
 
     def test_transport_local_key_optional_and_reasoning_filtered(self):
         captured=[]

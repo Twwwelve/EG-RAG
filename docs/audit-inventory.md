@@ -12,7 +12,6 @@
 | [checks/design_chat_flow.py](../checks/design_chat_flow.py) | 154 | AST 语法通过 |
 | [checks/engineering_flow.py](../checks/engineering_flow.py) | 41 | AST 语法通过 |
 | [checks/harness_flow.py](../checks/harness_flow.py) | 124 | AST 语法通过 |
-| [checks/lora_data_flow.py](../checks/lora_data_flow.py) | 115 | AST 语法通过 |
 | [checks/m0_flow.py](../checks/m0_flow.py) | 91 | AST 语法通过 |
 | [checks/observability_flow.py](../checks/observability_flow.py) | 108 | AST 语法通过 |
 | [checks/obsidian_flow.py](../checks/obsidian_flow.py) | 20 | AST 语法通过 |
@@ -76,9 +75,6 @@
 | [scripts/build_tmp117_m0.py](../scripts/build_tmp117_m0.py) | 21 | AST 语法通过 |
 | [scripts/clean-cache.ps1](../scripts/clean-cache.ps1) | 23 | PowerShell 解析通过 |
 | [scripts/design_tmp117.py](../scripts/design_tmp117.py) | 17 | AST 语法通过 |
-| [scripts/lora_data.py](../scripts/lora_data.py) | 181 | AST 语法通过 |
-| [scripts/lora_diagnose.py](../scripts/lora_diagnose.py) | 50 | AST 语法通过 |
-| [scripts/lora_local.py](../scripts/lora_local.py) | 145 | AST 语法通过 |
 | [scripts/pcb_worker.py](../scripts/pcb_worker.py) | 125 | AST 语法通过 |
 | [scripts/prepare_retrieval_models.py](../scripts/prepare_retrieval_models.py) | 74 | AST 语法通过 |
 | [scripts/validate_agent_harness.py](../scripts/validate_agent_harness.py) | 64 | AST 语法通过 |

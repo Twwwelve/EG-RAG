@@ -37,7 +37,7 @@ class CliEndToEndTests(unittest.TestCase):
                             "name": "read_evidence", "arguments": json.dumps({"chunk_id": evidence["id"]})}}]}
                 else:
                     evidence = json.loads(payload["messages"][-1]["content"])
-                    message = {"role": "assistant", "content": f'模拟答复：建议 0.1 µF [{evidence["id"]}]'}
+                    message = {"role": "assistant", "content": f'模拟答复：资料列出的去耦电容为 0.1 µF [{evidence["id"]}]'}
                 body = json.dumps({"choices": [{"message": message}]}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")

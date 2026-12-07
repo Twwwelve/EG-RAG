@@ -79,8 +79,7 @@ class AgentHandler(BaseHTTPRequestHandler):
                 workspace = service.workspaces.get(workspace_id)
                 self.send(service.tasks.store.get(path.rsplit('/',1)[1], workspace['id']))
             elif path == "/api/monitor":
-                self.send({**service.monitor.dashboard(include_evaluations=False),
-                           'model_comparisons':service.monitor.model_comparisons()})
+                self.send(service.monitor.dashboard(include_evaluations=False))
             elif path.startswith('/api/monitor/runs/'):
                 self.send(service.monitor.run(path.rsplit('/', 1)[1]))
             elif path == "/api/evaluation/cases":

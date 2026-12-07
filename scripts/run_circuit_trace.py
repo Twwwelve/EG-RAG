@@ -16,10 +16,7 @@ from eg_rag.observability import Monitor
 from eg_rag.tools import KNOWLEDGE_TOOLS, REVIEW_TOOL
 
 
-def transport(provider):
-    if provider == "local":
-        return {"api_base": "http://127.0.0.1:8767/v1", "model": "qwen2.5-1.5b-instruct",
-                "provider": "local", "api_key_env": ""}
+def transport():
     settings = Configuration(ROOT / "config.json").read()
     profiles = settings.get("model_profiles") or {"default": settings}
     for key, profile in profiles.items():
@@ -32,10 +29,11 @@ def transport(provider):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("provider", choices=["local", "deepseek"])
+    parser.add_argument("provider", choices=["deepseek"])
+    parser.add_argument("--cases", type=Path, default=ROOT/"checks/circuit_trace_cases.json")
     parser.add_argument("--live", action="store_true", required=True)
     args = parser.parse_args()
-    remote = transport(args.provider)
+    remote = transport()
     folder = ROOT / "runtime/circuit-traces" / (args.provider + "-" + uuid4().hex[:10])
     folder.mkdir(parents=True)
     fixture = folder / "settings.json"
@@ -54,7 +52,7 @@ def main():
             raise ValueError("模型请求了本批次范围之外的工具。")
         return reply
 
-    cases = json.loads((ROOT / "checks/circuit_trace_cases.json").read_text(encoding="utf-8"))
+    cases = json.loads(args.cases.read_text(encoding="utf-8"))
     monitor = Monitor(ROOT / "runtime/observability.sqlite3")
     print(folder, flush=True)
     for case in cases:

@@ -28,7 +28,7 @@
 | `eg_rag/design/imported_project.py` | 路径与库文件范围、修订锁、输入哈希、重复调用、过期基线、报告缺失及失败修订发布 |
 | `eg_rag/design/kicad_topology.py`、`scripts/kicad_local_route.py` | 端点与元件网表对照、指定网络限定、PCB 焊盘网更新、候选布线及 DRC |
 | `eg_rag/tools.py`、`eg_rag/conversation_graph.py` | 工具参数、跨会话工程名、工具失败回传、结果与产物一致，普通文件写入无法绕过 KiCad 修订 |
-| `eg_rag/integrations/llm.py`、`eg_rag/integrations/local_qwen.py`、`eg_rag/api`、`eg_rag/web/app.js` | 模型增量、工具标记跨片段、浏览器 SSE、工作区隔离、完成与失败对话历史 |
+| `eg_rag/integrations/llm.py`、`eg_rag/api`、`eg_rag/web/app.js` | 模型增量、工具标记跨片段、浏览器 SSE、工作区隔离、完成与失败对话历史 |
 
 校验使用本机 KiCad CLI 和工程原有规则。ERC、DRC、未连接和原理图对板一致性进入验收。报告保留 KiCad 的忽略项。检查结果适用于本次规则与文件版本。
 

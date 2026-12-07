@@ -136,10 +136,10 @@ EG-RAG/
 | 日常使用 | [Agent 使用说明](docs/using-agent.md) · [会话与配置](docs/agent-usage.md) · [网页界面](docs/web-interface.md) |
 | 任务与监控 | [任务模式](docs/task-mode.md) · [Harness](docs/agent-harness.md) · [质量监控](docs/online-quality.md) |
 | 知识与资料 | [云端资料](docs/cloud-sources.md) · [检索升级](docs/retrieval-upgrade.md) |
+| 设计建议核验 | [候选参数复算、本轮引用与 DeepSeek 实测](docs/verified-design-advice.md) |
 | 电路设计 | [固定样例](docs/m0-tmp117.md) · [参数设计](docs/tmp117-design.md) · [PCB](docs/tmp117-pcb.md) |
 | 开发维护 | [缓存、验证与 GitHub 同步](docs/maintenance.md) |
 | 项目审查 | [问题清单与修复结果](docs/project-audit.md) · [逐文件范围](docs/audit-inventory.md) |
-| LoRA 试验 | [首批样本与基线](docs/lora-local.md) · [V2闭环对照](docs/lora-trajectories.md) · [V3公式与约束训练](docs/lora-engineering-v3.md) · [V4覆盖与确定性核查](docs/lora-curriculum-v4.md) · [API与本地模型对照](docs/model-comparison.md) |
 
 ## 开发验证
 

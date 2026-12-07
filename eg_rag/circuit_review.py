@@ -4,6 +4,7 @@ import json
 import math
 import re
 from .calculation_inputs import FIELDS, InputMismatch, check_call, matches, requested_values
+from .answer_checks import ADJUSTABLE, candidate_receipt
 
 
 INPUTS = {
@@ -118,13 +119,15 @@ REVIEW_TOOL = {'type': 'function', 'function': {
                    'additionalProperties': False}},
         'required': ['claim', 'source_id', 'quote', 'source_kind', 'assumptions'], 'additionalProperties': False}}}
 
-# Keep the original schema stable for frozen V2/V3 training conversations.
+# Extend the common review schema with engineering-specific inputs.
 ENGINEERING_REVIEW_TOOL = copy.deepcopy(REVIEW_TOOL)
 properties = ENGINEERING_REVIEW_TOOL['function']['parameters']['properties']
 properties['calculation']['description'] = '计算参数填 inputs。每种公式返回的结果字段和单位：' + json.dumps(OUTPUTS, ensure_ascii=False)
 for key, spec in properties['inputs']['properties'].items():
     spec['description'] = '单位 ' + FIELDS[key][1]
 ENGINEERING_REVIEW_TOOL['function']['parameters']['properties'].update({
+    'candidate_inputs': {'type':'object', 'description':'建议新参数时必填。inputs 填用户原方案，candidate_inputs 仅填改动值；沿用其他原条件，复算候选和规格上下限。可调整字段：'+str(ADJUSTABLE),
+                         'properties':{k:{'type':'number'} for keys in ADJUSTABLE.values() for k in keys}, 'additionalProperties':False},
     'requirements': {'type': 'object', 'description': '按证据中的候选JSON逐项初筛；所有约束键必填，未知填null。单位见字段名。',
                      'additionalProperties': {'type': ['number', 'null']}},
     'numeric_claim': {'type': 'object', 'description': '仅当问题给出待比较的参考值时填写。直接求值省略整个 numeric_claim。field 和 unit 按所选公式的返回字段，先换算参考值。',
@@ -224,6 +227,11 @@ def review_claim(knowledge, arguments, evidence, designs, question='', memory=No
                 check_call(question, report['calculation'], memory)
         except (ZeroDivisionError, OverflowError):
             raise ValueError('输入超出计算范围。') from None
+    if 'candidate_inputs' in arguments:
+        if 'calculation' not in report:
+            raise ValueError('请同时提供原方案 calculation 和 inputs。')
+        report['candidate'] = candidate_receipt(arguments['calculation'], arguments['inputs'],
+                                                arguments['candidate_inputs'], question, calculate)
     if 'requirements' in arguments:
         report['selection'] = select_candidates(arguments['quote'], arguments['requirements'])
     if 'numeric_claim' in arguments:

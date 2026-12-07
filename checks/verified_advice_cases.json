@@ -1,0 +1,5 @@
+[
+  {"id":"PULL","question":"查本地资料。单一 I2C 上拉电阻 4.7 kΩ，公差 5%，总线电容 150 pF，上拉电压 3.3 V，VOLmax=0.4 V，IOL=3 mA，上升时间上限 300 ns。推荐一个新的上拉阻值，给出容许的标称阻值上下限并复核。","source":"I2C上拉与时序.md","method":"i2c_pullup","inputs":{"pullup_ohm":4700,"tolerance_pct":5,"bus_pf":150,"vpull_v":3.3,"vol_max_v":0.4,"iol_ma":3,"rise_limit_ns":300},"reference":"Rmin=2.9/(0.003×0.95)，Rmax=300/(0.0008473×150×1.05)。候选同时满足灌电流和上升时间。"},
+  {"id":"FILTER","question":"查知识库。理想 RC 低通，原电阻 R=3.3 kΩ，电容 C=10 nF，高阻负载。要求截止频率不超过 2 kHz；保持电容，建议一个新的电阻值，实际核算。","source":"RC一阶低通滤波.md","method":"rc_lowpass","inputs":{"r_ohm":3300,"c_nf":10},"reference":"电阻应至少 7957.75 Ω；新截止频率须小于等于 2000 Hz。"},
+  {"id":"SCHMITT","question":"请查本地资料并引用本轮片段。SN74LVC1G17 如何改善缓慢变化的数字输入？它能作为精密模拟电压比较器直接设定任意阈值吗？","source":"SN74LVC1G17施密特整形.md","reference":"施密特输入用迟滞整形，阈值依赖器件及供电，不能任意精密设定。"}
+]

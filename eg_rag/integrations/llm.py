@@ -71,6 +71,8 @@ def _read_stream(response, on_delta):
 
 
 def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_tokens=None, temperature=None, on_delta=None):
+    if config.get('_verify_before_display'):
+        on_delta = None
     from ..configuration import effective_model
     config=effective_model(config)
     base_env = config.get("api_base_env", "EG_RAG_API_BASE")

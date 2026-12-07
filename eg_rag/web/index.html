@@ -317,7 +317,6 @@
       <div class="dialog-heading"><h2>测试中台</h2><div class="monitor-actions"><button id="refresh-monitor" class="secondary-button">刷新</button><button id="close-monitor" class="icon-button" aria-label="关闭测试中台">×</button></div></div>
       <div class="monitor-body">
         <div id="monitor-error" class="settings-result error hidden" role="alert"></div>
-        <section id="model-comparisons" class="table-wrap" aria-label="模型对照评测"></section>
         <div id="monitor-summary" class="metric-grid"></div>
         <p class="monitor-note">回答完成后自动评估，每 3 秒更新。分数为模型估计；未评估或证据不足不会计为通过。</p>
         <details class="metric-definitions"><summary>自动检查规则与覆盖范围</summary><p>回答相关性 ≥ 70%，器件事实证据支持度 ≥ 80%，召回相关性 ≥ 50%。事实或条件冲突触发告警；工程条件未确认、输入截断、引用不存在触发风险提示。超过 30 秒或 12000 Tokens 的运行单独提示。通过率只统计已完成自动评估的回答，不等同于真实准确率。普通问答只评相关性。</p><p>后台自动恢复待评估记录，失败最多重试 3 次；本机抽样率由 config.json 的 online_review_sample_rate 控制。评估失败、未抽样与等待状态分别保留，额外用量单独统计。</p></details>
