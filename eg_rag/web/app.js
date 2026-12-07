@@ -579,21 +579,13 @@ function renderSessions() {
 function openSessionCleanup(action='cleanup',id=state.sessionId,title='') {
   if(!state.sessionManagement) {toast('请重启 Agent 后使用会话清理。');return;}
   state.sessionCleanup={action,id,title,workspaceId:state.workspaceId,busy:false};
-  $('#session-clean-choice').hidden=action==='delete';
-  $('#session-clean-action').value=action==='clear'?'clear':'cleanup';
-  $('#session-clean-action').options[1].disabled=!state.sessionId;
-  $('#session-clean-error').textContent='';
-  describeSessionCleanup();$('#session-clean-dialog').showModal();
-}
-
-function describeSessionCleanup() {
-  const cleanup=state.sessionCleanup;
-  if(cleanup.action!=='delete') cleanup.action=$('#session-clean-action').value;
-  const action=cleanup.action;
-  $('#session-clean-title').textContent=action==='delete'?'删除会话':action==='clear'?'清空当前对话':'清理会话';
-  $('#confirm-session-clean').textContent=action==='delete'?'确认删除':action==='clear'?'确认清空':'确认清理';
-  $('#session-clean-description').textContent=(action==='delete'?`删除“${cleanup.title}”的消息和上下文。`:action==='clear'?'清空当前会话的消息和上下文，保留会话名称。':
-    '删除当前项目所有可清理的普通会话及其上下文，运行中和任务关联会话会跳过。')+'知识库、工程文件、任务与监控报告保留。此操作不可撤销。';
+  const deleting = action === 'delete';
+  $('#session-clean-error').textContent = '';
+  $('#session-clean-title').textContent = deleting ? '删除会话？' : '清空对话？';
+  $('#session-clean-description').textContent = deleting ? `确定删除“${title}”吗？此操作不可撤销。` :
+    '确定清空当前项目的普通历史对话吗？运行中和任务关联的对话会保留。此操作不可撤销。';
+  $('#confirm-session-clean').textContent = deleting ? '确认删除' : '确认清空';
+  $('#session-clean-dialog').showModal();
 }
 
 async function confirmSessionCleanup() {
@@ -962,7 +954,6 @@ $('#question').onkeydown = (event) => {
 $('#new-chat').onclick = newChat;
 $('#session-filter').oninput = renderSessions;
 $('#clean-sessions').onclick=()=>openSessionCleanup();
-$('#session-clean-action').onchange=describeSessionCleanup;
 $('#session-clean-form').onsubmit=event=>{event.preventDefault();confirmSessionCleanup();};
 $('#cancel-session-clean').onclick=()=>$('#session-clean-dialog').close();
 $('#session-clean-dialog').oncancel=event=>{if(state.sessionCleanup?.busy) event.preventDefault();};
