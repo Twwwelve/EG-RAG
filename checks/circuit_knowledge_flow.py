@@ -6,12 +6,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from eg_rag.agent import ask, run_query, conversation_history
-from eg_rag.circuit_review import calculate, missing_review, review_claim
-from eg_rag.calculation_inputs import check_call, InputMismatch
-from eg_rag.harness import design_enabled
-from eg_rag.knowledge import Knowledge
-from eg_rag.quality import review_answer
-from eg_rag.task_agent import TaskAgent
+from eg_rag.tools.circuit_review import calculate, missing_review, review_claim
+from eg_rag.tools.calculation_inputs import check_call, InputMismatch
+from eg_rag.agent.harness import design_enabled
+from eg_rag.tools.knowledge import Knowledge
+from eg_rag.monitoring.review import review_answer
+from eg_rag.agent.task_agent import TaskAgent
 from eg_rag.tools import tools_for_turn
 
 
@@ -191,7 +191,7 @@ class CircuitKnowledgeFlow(unittest.TestCase):
                 return tool('build_tmp117_pcb', {})
             self.assertIn('未指定', messages[-1]['content'])
             return {'content': '此目标尚无对应的 PCB 生成工具。'}
-        with patch('eg_rag.conversation_graph.execute_tool') as execute:
+        with patch('eg_rag.agent.conversation_graph.execute_tool') as execute:
             self.assertFalse(ask(self.kb, '生成 NE555 PCB', chat=client)['designs'])
             execute.assert_not_called()
         result = ask(self.kb, '运放手册与测量冲突', chat=lambda *args: {'content': '验证通过'})

@@ -9,15 +9,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 from eg_rag.agent import ask, run_query, conversation_history
-from eg_rag.harness import request_context, reconcile_citations, tool_failed, needs_engineering_context
+from eg_rag.agent.harness import request_context, reconcile_citations, needs_engineering_context
+from eg_rag.tools.registry import tool_failed
 from eg_rag.integrations.llm import api_chat
-from eg_rag.knowledge import Knowledge
-from eg_rag.quality import review_answer
+from eg_rag.tools.knowledge import Knowledge
+from eg_rag.monitoring.review import review_answer
 
 
 class HarnessFlow(unittest.TestCase):
     def test_preloaded_evidence_only_replaces_identical_text(self):
-        from eg_rag.conversation_graph import compact_evidence
+        from eg_rag.agent.conversation_graph import compact_evidence
         source = {'id':'some-id','text':'MIN 4.5 V at 25 °C','page':4}
         data = [source, {**source,'text':'MAX 16 V at 85 °C'}]
         messages = [{'role':'user','content':json.dumps(source)},
@@ -190,7 +191,7 @@ class HarnessFlow(unittest.TestCase):
                 return {'content':'The tool failed; inputs must be corrected.'}
             return {'tool_calls':[{'id':'attempt'+str(count),'function':{'name':'write_project_file',
                                    'arguments':'{"path":"invalid.txt","content":"value"}'}}]}
-        with patch('eg_rag.conversation_graph.execute_tool',side_effect=ValueError('outside bound project')) as tool:
+        with patch('eg_rag.agent.conversation_graph.execute_tool',side_effect=ValueError('outside bound project')) as tool:
             ask(self.kb,'execute',chat=client)
         self.assertEqual(tool.call_count,2)
         self.assertTrue(tool_failed({'status':'failed','checks':{'passed':False}}))

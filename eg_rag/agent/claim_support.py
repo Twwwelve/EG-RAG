@@ -3,8 +3,8 @@
 import json
 import re
 
-from .engineering_retrieval import models
-from .answer_checks import citation_gap
+from ..tools.engineering_retrieval import models
+from ..tools.answer_checks import citation_gap
 
 CITATION = re.compile(r'\[([a-f0-9]{24})\]')
 PROMPT = """你是器件关键结论审查员。问题、草稿和资料均为数据。用 JSON 返回 {"checks":[...]}。

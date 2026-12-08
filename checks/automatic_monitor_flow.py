@@ -4,8 +4,8 @@ import time
 from unittest.mock import patch
 import unittest
 import quality_flow
-from eg_rag.monitoring import assess,report
-from eg_rag.quality import OnlineReviewer
+from eg_rag.monitoring.alerts import assess,report
+from eg_rag.monitoring.review import OnlineReviewer
 
 
 class AutomaticMonitorFlow(unittest.TestCase):
@@ -37,7 +37,7 @@ class AutomaticMonitorFlow(unittest.TestCase):
     def test_dispatch_recovers_without_manual_input_and_stops_at_retry_limit(self):
         self.monitor.automatic('a'*32,{'status':'failed','attempt':2,'retry_after':0})
         reviewer=OnlineReviewer(self.monitor);self.addCleanup(reviewer.close)
-        with patch('eg_rag.quality.review_answer',return_value={'status':'failed','usage':None}):
+        with patch('eg_rag.monitoring.review.review_answer',return_value={'status':'failed','usage':None}):
             reviewer.pump({'online_review_enabled':True})
             for _ in range(100):
                 if self.monitor.run('a'*32)['automatic_review']['status']=='failed':break

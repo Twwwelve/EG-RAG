@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from eg_rag.configuration import Configuration,effective_model
-from eg_rag.knowledge import Knowledge
+from eg_rag.config.settings import Configuration,effective_model
+from eg_rag.tools.knowledge import Knowledge
 from eg_rag.integrations.llm import api_chat
 from eg_rag.agent import run_query,conversation_history
 

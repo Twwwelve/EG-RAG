@@ -68,7 +68,7 @@ DeepSeek 协议要求的 `reasoning_content` 随消息保存在检查点中以�
 
 ```python
 from eg_rag.agent import run_query, resume_query, conversation_history
-from eg_rag.knowledge import Knowledge
+from eg_rag.tools.knowledge import Knowledge
 
 knowledge = Knowledge("config.json")
 knowledge.index()

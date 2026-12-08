@@ -2,6 +2,12 @@
 
 2026-12-01 的源码范围、故障清单和验证结果见 [项目审查与修复](project-audit.md)。
 
+## 源码分层与迁移
+
+从输入沿调用链定位代码。命令行和 HTTP 在 `eg_rag/api/`，对话图、任务循环及答复验收在 `eg_rag/agent/`。工具注册与检索入口在 `eg_rag/tools/`，KiCad 工程操作在 `eg_rag/design/`。配置由 `eg_rag/config/settings.py` 读取，工作区绑定和会话、任务数据由 `eg_rag/memory/` 管理。运行指标和评测在 `eg_rag/monitoring/`。
+
+原先的 `eg_rag.agent` 和 `eg_rag.tools` Python 接口由同名包继续导出。`eg_rag.knowledge` 和 `eg_rag.task_agent` 转发到分层后的实现，供已有脚本导入。新代码使用对应的实现模块。默认配置仍从仓库根目录解析，相对数据路径仍以所用配置的目录为基准。旧对话沿用已有 SQLite 检查点和节点名，可以使用原有 `history` 和 `resume` 命令。
+
 ## 缓存清理
 
 先关闭正在运行的检查，再在项目根目录运行：

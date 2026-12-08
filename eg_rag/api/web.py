@@ -8,8 +8,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .service import AgentService
-from ..evaluation import RetrievalEvaluation
-from ..observability import Monitor
+from ..monitoring.retrieval import RetrievalEvaluation
+from ..monitoring.runs import Monitor
 
 
 ASSETS = Path(__file__).resolve().parents[1] / "web"

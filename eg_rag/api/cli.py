@@ -2,15 +2,14 @@ import argparse
 import json
 import sqlite3
 import sys
-from pathlib import Path
 from uuid import uuid4
 
 from .chat import chat_console
-from ..agent import conversation_history, resume_query, run_query
-from ..knowledge import Knowledge
+from ..agent.conversation import conversation_history, resume_query, run_query
+from ..tools.knowledge import Knowledge
 from ..memory.conversations import Conversations
-from ..configuration import Configuration
-from ..workspaces import Workspaces
+from ..config.settings import DEFAULT_CONFIG, Configuration
+from ..memory.workspaces import Workspaces
 
 
 def main():
@@ -19,7 +18,7 @@ def main():
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Obsidian 器件知识库检索与 API 问答")
-    parser.add_argument("--config", default=str(Path(__file__).resolve().parents[2] / "config.json"))
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--workspace", help="项目 ID，共享知识库并使用项目绑定的操作文件夹")
     commands = parser.add_subparsers(dest="command", required=True)
     web = commands.add_parser("web", help="启动可视化聊天界面")

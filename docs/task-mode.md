@@ -26,7 +26,7 @@
 
 ## 状态与恢复
 
-`eg_rag/task_agent.py` 负责目标循环、验收和反馈；`eg_rag/memory/tasks.py` 保存目标、规划、每轮结果与用户反馈到 `runtime/tasks.sqlite3`。LangGraph 对话和执行检查点继续由原来的 `memory/conversations.py` 管理。
+`eg_rag/agent/task_agent.py` 负责目标循环、验收和反馈；`eg_rag/memory/tasks.py` 保存目标、规划、每轮结果与用户反馈到 `runtime/tasks.sqlite3`。LangGraph 对话和执行检查点继续由原来的 `memory/conversations.py` 管理。
 
 工具结果逐个提交检查点，因此在同一批工具之间暂停后，继续时不会重复已经提交的工具。若对话已经完成、任务记录尚未保存就中断，恢复时会从对话检查点取回结果，避免重新生成。进程在外部工具内部崩溃时仍需检查该工具的副作用，不能保证跨进程崩溃时任意外部操作只执行一次。
 

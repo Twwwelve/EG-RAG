@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from eg_rag.knowledge import Knowledge
+from eg_rag.tools.knowledge import Knowledge
 from eg_rag.agent import run_query
 
 

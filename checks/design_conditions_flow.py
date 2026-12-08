@@ -8,7 +8,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from eg_rag.agent import conversation_history, run_query
-from eg_rag.knowledge import Knowledge
+from eg_rag.tools.knowledge import Knowledge
 from eg_rag.memory.conditions import Conditions, explicit_conditions
 from eg_rag.memory.conversations import Conversations
 
@@ -120,7 +120,7 @@ class DesignConditionsFlow(TestCase):
             inputs.append(messages)
             return next(model_outputs)
 
-        with patch('eg_rag.conversation_graph.execute_tool', return_value={'design_id': 'fixture'}) as tool:
+        with patch('eg_rag.agent.conversation_graph.execute_tool', return_value={'design_id': 'fixture'}) as tool:
             self.run_turn(kb, 'b', '设计「温度板」，生成 TMP117 原理图。', scripted)
         self.assertIn('supply_v', inputs[1][-1]['content'])
         tool.assert_called_once()

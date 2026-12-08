@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from eg_rag.quality import OnlineReviewer, review_answer
-from eg_rag.observability import Monitor
+from eg_rag.monitoring.review import OnlineReviewer, review_answer
+from eg_rag.monitoring.runs import Monitor
 from eg_rag.integrations.llm import api_chat
 
 
@@ -62,7 +62,7 @@ class QualityFlow(unittest.TestCase):
         reviewer=OnlineReviewer(self.monitor); self.addCleanup(reviewer.close)
         self.assertEqual(reviewer.submit('a'*32,{'online_review_sample_rate':0})['status'],'not_sampled')
         result=review_answer(self.monitor.run('a'*32),{},chat=lambda *a,**k:self.response())
-        with patch('eg_rag.quality.review_answer',return_value=result):
+        with patch('eg_rag.monitoring.review.review_answer',return_value=result):
             reviewer.submit('a'*32,{'online_review_enabled':True,'online_review_sample_rate':1})
             for _ in range(100):
                 if self.monitor.run('a'*32)['automatic_review']['status']=='completed':break
@@ -75,7 +75,7 @@ class QualityFlow(unittest.TestCase):
         reviewer = OnlineReviewer(self.monitor)
         self.addCleanup(reviewer.close)
         reply = review_answer(self.monitor.run('a'*32), {}, chat=lambda *a,**k:self.response())
-        with patch('eg_rag.quality.review_answer', return_value=reply):
+        with patch('eg_rag.monitoring.review.review_answer', return_value=reply):
             self.assertEqual(reviewer.submit('a'*32, {'online_review_enabled':True,
                                                        'online_review_sample_rate':0})['status'], 'queued')
             for _ in range(100):

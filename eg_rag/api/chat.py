@@ -2,7 +2,7 @@
 
 import sqlite3
 
-from ..agent import conversation_history, resume_query, run_query
+from ..agent.conversation import conversation_history, resume_query, run_query
 
 
 def chat_console(knowledge, session_id):

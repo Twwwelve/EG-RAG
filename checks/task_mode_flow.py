@@ -8,9 +8,9 @@ from unittest.mock import patch
 from pathlib import Path
 
 from eg_rag.agent import run_query
-from eg_rag.knowledge import Knowledge
+from eg_rag.tools.knowledge import Knowledge
 from eg_rag.memory.conversations import Conversations
-from eg_rag.task_agent import TaskAgent
+from eg_rag.agent.task_agent import TaskAgent
 
 
 class TaskModeFlow(unittest.TestCase):
@@ -63,7 +63,8 @@ class TaskModeFlow(unittest.TestCase):
         self.assertEqual(task['status'],'completed');self.assertEqual(len(task['rounds']),2)
         self.assertIn('Revise using feedback',self.prompts[1])
         self.assertEqual(task['usage']['total_tokens'],54)
-        self.assertEqual(TaskAgent.__module__,'eg_rag.task_agent')
+        from eg_rag.task_agent import TaskAgent as LegacyTaskAgent
+        self.assertIs(LegacyTaskAgent, TaskAgent)
         from eg_rag.memory.tasks import Tasks
         self.assertEqual(Tasks(self.agent.store.path).get(identifier)['status'],'completed')
         from eg_rag.agent import conversation_history
@@ -177,7 +178,7 @@ class TaskModeFlow(unittest.TestCase):
             if kind=='tool_result' and details.get('name')=='first':
                 self.agent.action(identifier,'default',{'action':'pause'})
         self.agent.record=record
-        with patch('eg_rag.conversation_graph.execute_tool',return_value={'saved':True}) as tool:
+        with patch('eg_rag.agent.conversation_graph.execute_tool',return_value={'saved':True}) as tool:
             identifier=self.agent.create('default',{'goal':'Execute both operations'})['task_id']
             task=self.wait(identifier);self.assertEqual(task['status'],'paused');self.wait_idle()
             self.assertEqual(tool.call_count,1)
@@ -192,7 +193,7 @@ class TaskModeFlow(unittest.TestCase):
             if not allow_tools:return original(messages,config,allow_tools=False)
             return {'tool_calls':[{'id':'step','function':{'name':'read_evidence','arguments':'{"chunk_id":"fixture"}'}}]}
         self.agent.chat=client
-        with patch('eg_rag.conversation_graph.execute_tool',return_value={'id':'fixture','text':'evidence'}):
+        with patch('eg_rag.agent.conversation_graph.execute_tool',return_value={'id':'fixture','text':'evidence'}):
             identifier=self.agent.create('default',{'goal':'Explain evidence','max_iterations':2})['task_id']
             task=self.wait(identifier)
             self.assertEqual(task['status'],'completed');self.assertEqual(len(task['rounds']),2)

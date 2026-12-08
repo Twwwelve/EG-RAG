@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from eg_rag.knowledge import Knowledge
+from eg_rag.tools.knowledge import Knowledge
 from eg_rag.agent import run_query
 
 

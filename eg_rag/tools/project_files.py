@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
-from .memory.conversations import session_lock
+from ..memory.conversations import session_lock
 
 
 MAX_TEXT_BYTES = 1024 * 1024

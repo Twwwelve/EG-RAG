@@ -10,7 +10,7 @@ LOCK = threading.RLock()
 
 @lru_cache(maxsize=4)
 def encoder(name, cache):
-    from .integrations.onnx_runtime import prepare
+    from ..integrations.onnx_runtime import prepare
     prepare()
     from fastembed import TextEmbedding
     local = Path(cache) / 'embedding-local'
@@ -19,7 +19,7 @@ def encoder(name, cache):
 
 @lru_cache(maxsize=2)
 def reranker(name, cache):
-    from .integrations.onnx_runtime import prepare
+    from ..integrations.onnx_runtime import prepare
     prepare()
     from fastembed.rerank.cross_encoder import TextCrossEncoder
     local = Path(cache) / 'reranker-local'

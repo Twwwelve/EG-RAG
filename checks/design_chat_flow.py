@@ -15,7 +15,7 @@ from eg_rag.design.chat import DesignArtifacts, ROOT
 from eg_rag.design.imported_project import ImportedProjects
 from eg_rag.design.kicad_document import Documents
 from eg_rag.integrations.kicad import digest
-from eg_rag.knowledge import Knowledge
+from eg_rag.tools.knowledge import Knowledge
 from eg_rag.tools import execute_tool
 
 
@@ -119,7 +119,7 @@ class DesignChatFlow(unittest.TestCase):
             count+=1
             if count==1:return {'tool_calls':[{'id':'once','type':'function','function':{'name':'build_tmp117_schematic','arguments':'{}'}}]}
             raise ValueError('simulated provider failure after CAD')
-        with patch('eg_rag.conversation_graph.execute_tool',return_value=design) as tool:
+        with patch('eg_rag.agent.conversation_graph.execute_tool',return_value=design) as tool:
             with self.assertRaises(ValueError):run_query(self.kb,'generate TMP117 schematic',session_id='recover-cad',chat=chat)
             self.assertEqual(tool.call_count,1)
             history=conversation_history(self.kb,'recover-cad')

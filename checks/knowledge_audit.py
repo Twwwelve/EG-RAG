@@ -7,9 +7,9 @@ import tempfile
 import time
 from pathlib import Path
 
-from eg_rag.engineering_retrieval import accept, constraints
-from eg_rag.knowledge import Knowledge
-from eg_rag.circuit_review import calculate, missing_review
+from eg_rag.tools.engineering_retrieval import accept, constraints
+from eg_rag.tools.knowledge import Knowledge
+from eg_rag.tools.circuit_review import calculate, missing_review
 
 
 PACK = Path(__file__).resolve().parents[1] / 'knowledge-pack'

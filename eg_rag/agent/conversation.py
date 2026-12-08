@@ -4,11 +4,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from .conversation_graph import build_graph
-from .integrations.llm import api_chat
-from .memory.conditions import Conditions, mark_outdated
-from .memory.conversations import Conversations
-from .memory.runs import RunLog
-from .tools import TOOLS  # Preserve the existing public import path.
+from ..integrations.llm import api_chat
+from ..memory.conditions import Conditions, mark_outdated
+from ..memory.conversations import Conversations
+from ..memory.runs import RunLog
 
 ENGINEERING_SYSTEM = """你是 EG Agent，可以正常解答通用问题，按用户本轮意图提供帮助，默认简洁、直接回答。
 身份与功能介绍：用户询问模型时，先报告本轮运行信息中明确提供的配置模型名称，表述为“当前接入/配置的模型”；不要把可读的配置型号说成无法得知，也不要把接口名称当作已核验的底层权重版本。没有提供名称才说明未知。只询问身份时不附加功能清单。

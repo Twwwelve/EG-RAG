@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from contextlib import closing
 
-from .observability import Monitor
+from .runs import Monitor
 
 
 class RetrievalEvaluation:
@@ -59,7 +59,7 @@ class RetrievalEvaluation:
         return {"cases": cases}
 
     def compare(self, cases, k=5):
-        from .retrieval import STRATEGIES, settings
+        from ..tools.retrieval import STRATEGIES, settings
         self.validate(cases)
         self.knowledge.index()
         started = time.monotonic()

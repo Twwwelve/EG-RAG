@@ -13,7 +13,7 @@ from eg_rag.design.imported_project import ImportedProjects
 from eg_rag.design.kicad_document import parse, sheet_tree
 from eg_rag.design.kicad_topology import board_route_audit, compare, routing_options
 from eg_rag.integrations.kicad import KiCad, digest
-from eg_rag.knowledge import Knowledge
+from eg_rag.tools.knowledge import Knowledge
 
 
 FOOTPRINT = 'PinHeader_1x01_P2.54mm_Vertical'

@@ -9,11 +9,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from eg_rag.agent import run_query
-from eg_rag.claim_support import check_verdict, review_messages, support_request
-from eg_rag.configuration import Configuration, effective_model
+from eg_rag.agent.claim_support import check_verdict, review_messages, support_request
+from eg_rag.config.settings import Configuration, effective_model
 from eg_rag.integrations.llm import api_chat
-from eg_rag.knowledge import Knowledge
-from eg_rag.observability import Monitor
+from eg_rag.tools.knowledge import Knowledge
+from eg_rag.monitoring.runs import Monitor
 from eg_rag.tools import KNOWLEDGE_TOOLS, REVIEW_TOOL
 
 

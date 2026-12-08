@@ -8,6 +8,10 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CONFIG = PROJECT_ROOT / "config.json"
+
+
 def effective_model(config):
     profiles=config.get('model_profiles',{})
     selected=config.get('active_model_profile')

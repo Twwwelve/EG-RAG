@@ -6,10 +6,10 @@ from unittest.mock import patch
 from pathlib import Path
 
 from eg_rag.agent import run_query
-from eg_rag.answer_checks import asks_for_candidate, candidate_receipt, citation_gap, offers_candidate
-from eg_rag.circuit_review import calculate
-from eg_rag.claim_support import assess_claims, check_verdict, support_request
-from eg_rag.knowledge import Knowledge
+from eg_rag.tools.answer_checks import asks_for_candidate, candidate_receipt, citation_gap, offers_candidate
+from eg_rag.tools.circuit_review import calculate
+from eg_rag.agent.claim_support import assess_claims, check_verdict, support_request
+from eg_rag.tools.knowledge import Knowledge
 
 
 def call(name, **args):

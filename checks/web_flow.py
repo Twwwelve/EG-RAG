@@ -14,8 +14,8 @@ from unittest.mock import patch
 
 from eg_rag.agent import conversation_history, run_query
 from eg_rag.api.web import AgentHTTPServer, AgentHandler
-from eg_rag.configuration import Configuration
-from eg_rag.knowledge import Knowledge
+from eg_rag.config.settings import Configuration
+from eg_rag.tools.knowledge import Knowledge
 from eg_rag.memory.conversations import Conversations
 
 
@@ -167,7 +167,7 @@ class WebFlow(unittest.TestCase):
                 self.assertEqual(evaluation['metrics']['recall'], 1)
                 bootstrap = json.loads(request("/api/bootstrap"))
                 self.assertNotIn("simulated-secret", json.dumps(bootstrap))
-                with patch("eg_rag.agent.api_chat", return_value={"role": "assistant", "content": "模拟答复"}):
+                with patch("eg_rag.agent.conversation.api_chat", return_value={"role": "assistant", "content": "模拟答复"}):
                     # run_query's default callback is bound at definition time, so patch its transport dependency.
                     with patch("eg_rag.integrations.llm.urllib.request.urlopen") as opened:
                         import io

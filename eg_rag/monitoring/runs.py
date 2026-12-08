@@ -7,7 +7,7 @@ import math
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from .harness import tool_failed
+from ..tools.registry import tool_failed
 
 
 def normalize_usage(raw):
@@ -30,7 +30,7 @@ def normalize_usage(raw):
 
 def circuit_trace(events):
     """Group observed lookups and calculation receipts by the issuing model call."""
-    from .calculation_inputs import FIELDS
+    from ..tools.calculation_inputs import FIELDS
     turns = [{"round": 0, "steps": []}]
     for event in events:
         if event["kind"] == "model_started":
@@ -163,7 +163,7 @@ class Monitor:
                 totals[key] = sum(values) if values else None
             result['stage_usage'][stage] = {**totals, 'calls':len(receipts),
                                             'reported':sum(r.get('total_tokens') is not None for r in receipts)}
-        from .monitoring import assess
+        from .alerts import assess
         result['quality']=assess(result)
         return result
 
@@ -226,7 +226,7 @@ class Monitor:
                        automatic_reviewed=len(automatic), automatic_faithfulness=sum(grounded) / len(grounded) if grounded else None,
                        automatic_relevance=sum(r['relevance'] for r in automatic) / len(automatic) if automatic else None,
                        review_tokens=sum(review_tokens) if review_tokens else None)
-        from .monitoring import assess, report, POLICY
+        from .alerts import assess, report, POLICY
         automatic_summary,alerts,trends=report(runs)
         summary.update(automatic_summary)
         # Full answer/evidence is loaded on demand, keeping live polling small.

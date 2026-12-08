@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 from eg_rag.design.chat import DesignArtifacts
-from eg_rag.knowledge import Knowledge
+from eg_rag.tools.knowledge import Knowledge
 from eg_rag.tools import execute_tool
 
 

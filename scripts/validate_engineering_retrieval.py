@@ -4,8 +4,8 @@ import time
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from eg_rag.knowledge import Knowledge
-from eg_rag.evaluation import RetrievalEvaluation
+from eg_rag.tools.knowledge import Knowledge
+from eg_rag.monitoring.retrieval import RetrievalEvaluation
 
 root=Path(__file__).resolve().parents[1]
 def main():

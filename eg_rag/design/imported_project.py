@@ -10,7 +10,7 @@ import zipfile
 
 from ..integrations.kicad import KiCad, digest
 from ..memory.conversations import session_lock
-from ..project_files import ProjectFiles
+from ..tools.project_files import ProjectFiles
 from .chat import BUILD_LOCK, FILES, ROOT, DesignArtifacts
 from .kicad_document import Documents, checked_text, component_ref, parse, sheet_tree
 from .kicad_topology import board_route_audit, compare, read_netlist, write_json

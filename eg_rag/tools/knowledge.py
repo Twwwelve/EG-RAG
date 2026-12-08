@@ -1,0 +1,341 @@
+"""Index source files and retrieve evidence with stable, content-based IDs."""
+
+import hashlib
+import json
+import re
+import sqlite3
+from pathlib import Path
+
+from ..config.settings import PROJECT_ROOT, Configuration, effective_model
+
+
+def tokens(text):
+    words = re.findall(r"[a-z0-9_]+|[\u3400-\u9fff]+", text.lower())
+    result = []
+    for word in words:
+        if re.fullmatch(r"[\u3400-\u9fff]+", word):
+            result.extend(word[i:i + 2] for i in range(max(1, len(word) - 1)))
+        else:
+            result.append(word)
+    return result
+
+
+class Knowledge:
+    def __init__(self, config_path, overrides=None):
+        settings = Configuration(config_path)
+        self.config = settings.read()
+        if overrides:
+            self.config.update(overrides)
+        self.config=effective_model(self.config)
+        self.config_directory = settings.path.parent
+        self.vault = (self.config_directory / self.config["vault"]).resolve()
+        self.database = (self.config_directory / self.config["database"]).resolve()
+        self.excluded = set(self.config.get("exclude_dirs", []))
+
+    def connect(self):
+        self.database.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(self.database, timeout=30)
+        db.row_factory = sqlite3.Row
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE IF NOT EXISTS documents (path TEXT PRIMARY KEY, hash TEXT);
+            CREATE TABLE IF NOT EXISTS remote_sources (path TEXT PRIMARY KEY, metadata TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS chunks (
+                id TEXT PRIMARY KEY, path TEXT, title TEXT, heading TEXT,
+                page INTEGER, line INTEGER, text TEXT
+            );
+            CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(
+                id UNINDEXED, path UNINDEXED, title, body
+            );
+        """)
+        previous = db.execute("SELECT value FROM settings WHERE key='vault'").fetchone()
+        if previous and previous[0] != str(self.vault):
+            db.close()
+            raise ValueError("数据库属于另一个 vault，请为新 vault 配置独立的 database 路径。")
+        db.execute("INSERT OR IGNORE INTO settings VALUES ('vault', ?)", (str(self.vault),))
+        db.commit()
+        return db
+
+    def install_circuit_notes(self):
+        """Copy public starter notes into Obsidian, preserving existing user edits."""
+        from shutil import copyfileobj
+        source = PROJECT_ROOT / 'knowledge-pack'
+        notes = sorted(source.glob('*.md'))
+        if not notes or not self.vault.is_dir():
+            raise ValueError('公共电路知识包或 Obsidian vault 不存在。')
+        folder = self.vault / '电路参考'
+        if not folder.resolve().is_relative_to(self.vault):
+            raise ValueError('电路参考目录超出 vault。')
+        folder.mkdir(exist_ok=True)
+        added, existing = [], []
+        for note in notes:
+            destination = folder / note.name
+            try:
+                with note.open('rb') as src, destination.open('xb') as dst:
+                    copyfileobj(src, dst)
+            except FileExistsError:
+                existing.append(note.name)
+            else:
+                added.append(note.name)
+        return {'added': added, 'existing': existing, 'index': self.index()}
+
+    def segments(self, path):
+        if path.suffix.lower() == ".pdf":
+            try:
+                import pymupdf
+            except ImportError as exc:
+                raise ValueError("发现 PDF。请先运行 python -m pip install -r requirements-pdf.txt") from exc
+            with pymupdf.open(path) as pdf:
+                for number, page in enumerate(pdf, 1):
+                    content = page.get_text(sort=True).strip()
+                    if not content:
+                        raise ValueError(f"PDF 第 {number} 页没有可提取文字，需要 OCR 或人工补录：{path.name}")
+                    yield f"PDF 第 {number} 页", number, 1, content
+            return
+        heading = path.stem
+        block = []
+        start = 1
+        for line_number, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
+            if re.match(r"^#{1,6}\s+", line):
+                if block:
+                    yield heading, None, start, "\n".join(block)
+                heading = line.lstrip("# ")
+                block = [line]
+                start = line_number
+            else:
+                block.append(line)
+        if block:
+            yield heading, None, start, "\n".join(block)
+
+    def chunks(self, path, digest):
+        relative = path.relative_to(self.vault).as_posix()
+        ordinal = 0
+        for heading, page, start, content in self.segments(path):
+            # Line-based windows retain source positions. Tables remain plain text.
+            lines = content.splitlines()
+            offset = 0
+            while offset < len(lines):
+                end = offset
+                length = 0
+                while end < len(lines) and (length < 1800 or end == offset):
+                    length += len(lines[end]) + 1
+                    end += 1
+                body = "\n".join(lines[offset:end]).strip()
+                if body:
+                    identity = f"{relative}\n{digest}\n{ordinal}"
+                    chunk_id = hashlib.sha256(identity.encode()).hexdigest()[:24]
+                    yield (chunk_id, relative, path.stem, heading, page, start + offset, body)
+                    ordinal += 1
+                if end == len(lines):
+                    break
+                offset = max(offset + 1, end - 2)
+
+    def index(self):
+        if not self.vault.is_dir():
+            raise ValueError(f"vault 目录不存在：{self.vault}")
+        db = self.connect()
+        changed = 0
+        seen = set()
+        try:
+            with db:
+                for path in sorted(self.vault.rglob("*")):
+                    relative = path.relative_to(self.vault)
+                    if any(part in self.excluded or part.startswith(".") for part in relative.parts):
+                        continue
+                    if not path.is_file() or path.suffix.lower() not in {".md", ".pdf"}:
+                        continue
+                    if not path.resolve().is_relative_to(self.vault):
+                        raise ValueError(f"资料链接指向 vault 外部：{relative}")
+                    key = relative.as_posix()
+                    seen.add(key)
+                    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                    old = db.execute("SELECT hash FROM documents WHERE path=?", (key,)).fetchone()
+                    if old and old[0] == digest:
+                        continue
+                    chunks = list(self.chunks(path, digest))
+                    db.execute("DELETE FROM chunks WHERE path=?", (key,))
+                    db.execute("DELETE FROM search_index WHERE path=?", (key,))
+                    for chunk in chunks:
+                        db.execute("INSERT INTO chunks VALUES (?,?,?,?,?,?,?)", chunk)
+                        db.execute("INSERT INTO search_index VALUES (?,?,?,?)", (
+                            chunk[0], key, " ".join(tokens(chunk[2])),
+                            " ".join(tokens(chunk[3] + " " + chunk[6]))))
+                    db.execute("INSERT OR REPLACE INTO documents VALUES (?,?)", (key, digest))
+                    changed += 1
+                remote = {r[0] for r in db.execute("SELECT path FROM remote_sources")}
+                deleted = {r[0] for r in db.execute("SELECT path FROM documents")} - seen - remote
+                for key in deleted:
+                    db.execute("DELETE FROM chunks WHERE path=?", (key,))
+                    db.execute("DELETE FROM search_index WHERE path=?", (key,))
+                    db.execute("DELETE FROM documents WHERE path=?", (key,))
+                count = db.execute("SELECT count(*) FROM chunks").fetchone()[0]
+            return {"documents": len(seen) + len(remote), "updated": changed, "deleted": len(deleted), "chunks": count}
+        finally:
+            db.close()
+
+    def search(self, query, limit=5, part="", path=None, page=None, strategy=None):
+        self.validate_search(query, limit, part, path, page)
+        if re.fullmatch(r'\d+\.\d+',query.strip()):return self.lexical_search(query,limit,part,path,page)
+        strategy = strategy or self.config.get('retrieval_strategy', 'bm25')
+        if strategy == 'bm25':
+            return self.lexical_search(query, limit, part, path, page)
+        from .retrieval import search
+        return search(self, query, limit, part, path, page, strategy)
+
+    def lexical_search(self, query, limit=5, part="", path=None, page=None):
+        from .engineering_retrieval import constraints, row_eligible
+        self.validate_search(query, limit, part, path, page)
+        filters = constraints(query, part)
+        terms = list(dict.fromkeys(tokens(query)))[:80]
+        if not terms:
+            return []
+        expression = " OR ".join('"' + word + '"' for word in terms)
+        if re.fullmatch(r'\d+\.\d+',query.strip()):expression='"'+query.strip()+'"'
+        db = self.connect()
+        try:
+            rows = db.execute("""
+                SELECT c.*, bm25(search_index, 0, 0, 3, 1) AS score
+                FROM search_index JOIN chunks c ON c.id=search_index.id
+                WHERE search_index MATCH ?
+                AND (? IS NULL OR c.path = ?)
+                AND (? IS NULL OR c.page = ?)
+                ORDER BY score, c.id
+            """, (expression, path, path, page, page))
+            results = []
+            for row in rows:
+                if not row_eligible(row, filters):
+                    continue
+                results.append(self.evidence(db, row))
+                if len(results) == limit:
+                    break
+            return results
+        finally:
+            db.close()
+
+    @staticmethod
+    def validate_search(query, limit, part, path, page):
+        if not isinstance(query, str) or not isinstance(part, str):
+            raise ValueError('query 和 part 必须是字符串。')
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError('limit 必须为 1 到 20 的整数。')
+        if path is not None and not isinstance(path, str):
+            raise ValueError('path 必须是字符串。')
+        if page is not None and (type(page) is not int or page < 1):
+            raise ValueError('page 必须是正整数。')
+
+    def read(self, chunk_id):
+        db = self.connect()
+        try:
+            row = db.execute("SELECT * FROM chunks WHERE id=?", (chunk_id,)).fetchone()
+            if row is None:
+                raise ValueError("证据 ID 不存在，资料可能已更新，请重新检索。")
+            return self.evidence(db, row)
+        finally:
+            db.close()
+
+    def evidence(self, db, row):
+        result = dict(row)
+        source = db.execute("SELECT hash FROM documents WHERE path=?", (row["path"],)).fetchone()
+        result["document_hash"] = source[0]
+        remote = db.execute("SELECT metadata FROM remote_sources WHERE path=?", (row["path"],)).fetchone()
+        if remote:
+            metadata = json.loads(remote[0])
+            result.update({key: metadata[key] for key in ("url", "source_url", "fetched_at", "kind", "warnings")})
+            result["source_context"] = [metadata]
+            return result
+        result["source_context"] = [dict(item) for item in db.execute(
+            "SELECT id, line, text FROM chunks WHERE path=? AND heading LIKE '%来源%' ORDER BY line",
+            (row["path"],))]
+        return result
+
+    def read_url(self, url, query="", page=None, limit=5, refresh=False, title=""):
+        """Import a cloud snapshot transactionally, then return bounded evidence."""
+        from urllib.parse import urlsplit, urlunsplit
+        from ..integrations.cloud import fetch_document
+        if not isinstance(url, str) or not url.startswith('https://') or len(url) > 4096:
+            raise ValueError('url 必须是公开 HTTPS 链接。')
+        parts = urlsplit(url)
+        if parts.username is not None or parts.password is not None:
+            raise ValueError('URL 不得包含账号密码。')
+        url = urlunsplit((parts.scheme, parts.netloc, parts.path or '/', parts.query, ''))
+        if not isinstance(query, str) or type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError('query 必须是字符串，limit 必须为 1 到 20 的整数。')
+        if page is not None and (type(page) is not int or page < 1):
+            raise ValueError('page 必须为从 1 开始的 PDF 页序。')
+        if type(refresh) is not bool or not isinstance(title, str):
+            raise ValueError('refresh 必须是布尔值，title 必须是字符串。')
+        key = '@cloud/' + hashlib.sha256(url.encode()).hexdigest()
+        db = self.connect()
+        try:
+            previous = db.execute('SELECT metadata FROM remote_sources WHERE path=?', (key,)).fetchone()
+            cached = bool(previous and not refresh)
+            if cached:
+                metadata = json.loads(previous[0])
+            else:
+                metadata, segments = fetch_document(url)
+                if title:
+                    metadata['title'] = title
+                digest = metadata['document_hash']
+                chunks = []
+                for heading, pdf_page, line, content in segments:
+                    offset = 0
+                    while offset < len(content):
+                        end = min(offset + 1800, len(content))
+                        body = content[offset:end].strip()
+                        if body:
+                            ordinal = len(chunks)
+                            chunk_id = hashlib.sha256(f'{key}\n{digest}\n{ordinal}'.encode()).hexdigest()[:24]
+                            chunks.append((chunk_id, key, metadata['title'], heading, pdf_page,
+                                           line + content[:offset].count('\n'), body))
+                        offset = end
+                with db:
+                    db.execute('DELETE FROM chunks WHERE path=?', (key,))
+                    db.execute('DELETE FROM search_index WHERE path=?', (key,))
+                    db.executemany('INSERT INTO chunks VALUES (?,?,?,?,?,?,?)', chunks)
+                    db.executemany('INSERT INTO search_index VALUES (?,?,?,?)', [
+                        (c[0], key, ' '.join(tokens(c[2])), ' '.join(tokens(c[3] + ' ' + c[6]))) for c in chunks])
+                    db.execute('INSERT OR REPLACE INTO documents VALUES (?,?)', (key, digest))
+                    db.execute('INSERT OR REPLACE INTO remote_sources VALUES (?,?)',
+                               (key, json.dumps(metadata, ensure_ascii=False)))
+            if page is not None and (metadata['kind'] != 'pdf' or page > metadata['pages']):
+                raise ValueError('page 超出 PDF 页数范围，或该链接不是 PDF。')
+            if query.strip():
+                evidence = self.search(query, limit=limit, path=key, page=page)
+            else:
+                rows = db.execute('SELECT * FROM chunks WHERE path=? AND (? IS NULL OR page=?) ORDER BY rowid LIMIT ?',
+                                  (key, page, page, limit))
+                evidence = [self.evidence(db, row) for row in rows]
+            total = db.execute('SELECT count(*) FROM chunks WHERE path=?', (key,)).fetchone()[0]
+            return {'source': metadata, 'cached': cached, 'total_chunks': total, 'evidence': evidence,
+                    'selection': {'query': query, 'page': page, 'limit': limit},
+                    'note': '返回选中的片段；全文文字已索引，可继续检索或按 PDF 页序读取。'}
+        finally:
+            db.close()
+
+    def list_sources(self):
+        db = self.connect()
+        try:
+            return [json.loads(row[0]) for row in db.execute('SELECT metadata FROM remote_sources ORDER BY path')]
+        finally:
+            db.close()
+
+    def sync_sources(self, manifest_path=None, refresh=False, limit=None):
+        """One failed source does not prevent importing the rest; failures stay visible."""
+        manifest_path = Path(manifest_path) if manifest_path else self.config_directory / 'cloud-sources.json'
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8-sig'))
+        sources = manifest.get('sources') if isinstance(manifest, dict) else None
+        if not isinstance(sources, list) or any(not isinstance(s, dict) or not isinstance(s.get('url'), str) for s in sources):
+            raise ValueError('资料清单需要 sources 数组，每项包含 url。')
+        if limit is not None and (type(limit) is not int or limit < 1):
+            raise ValueError('limit 必须为正整数。')
+        results = []
+        for source in sources[:limit]:
+            try:
+                result = self.read_url(source['url'], refresh=refresh, title=source.get('title', ''))
+                results.append({'url': source['url'], 'status': 'cached' if result['cached'] else 'imported',
+                                'title': result['source']['title'], 'chunks': result['total_chunks'],
+                                'warnings': result['source']['warnings']})
+            except (ValueError, OSError) as exc:
+                results.append({'url': source['url'], 'status': 'failed', 'error': str(exc)})
+        return {'sources': len(results), 'succeeded': sum(s['status'] != 'failed' for s in results),
+                'failed': sum(s['status'] == 'failed' for s in results), 'results': results}

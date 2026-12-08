@@ -9,12 +9,12 @@ from uuid import uuid4
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from eg_rag.agent import run_query
-from eg_rag.configuration import Configuration
-from eg_rag.knowledge import Knowledge
-from eg_rag.observability import Monitor
-from eg_rag.quality import review_answer
+from eg_rag.config.settings import Configuration
+from eg_rag.tools.knowledge import Knowledge
+from eg_rag.monitoring.runs import Monitor
+from eg_rag.monitoring.review import review_answer
 from eg_rag.memory.tasks import Tasks
-from eg_rag.workspaces import Workspaces
+from eg_rag.memory.workspaces import Workspaces
 
 
 def main():

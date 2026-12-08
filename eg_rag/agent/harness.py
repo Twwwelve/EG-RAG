@@ -3,8 +3,8 @@ import copy
 import hashlib
 import json
 import re
-from .engineering_retrieval import models
-from .memory.conditions import design_names
+from ..tools.engineering_retrieval import models
+from ..memory.conditions import design_names
 
 VERSION = 'eg-harness-v1'
 
@@ -101,11 +101,6 @@ def needs_engineering_context(state):
         prior = state.get('turns', [])[-1:]
         return bool(prior and (models(prior[0]['question']) or re.search(pattern, prior[0]['question'], re.I)))
     return False
-
-
-def tool_failed(result):
-    return isinstance(result, dict) and ('error' in result or result.get('status') == 'failed' or
-           isinstance(result.get('checks'), dict) and result['checks'].get('passed') is False)
 
 
 def request_context(messages, turns=(), *, forgotten_after=None):

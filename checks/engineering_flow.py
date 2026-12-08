@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from eg_rag.knowledge import Knowledge
-from eg_rag.engineering_retrieval import constraints, accept
+from eg_rag.tools.knowledge import Knowledge
+from eg_rag.tools.engineering_retrieval import constraints, accept
 from retrieval_flow import Encoder, Ranker
 
 
@@ -32,7 +32,7 @@ class EngineeringFlow(unittest.TestCase):
             cfg.write_text(json.dumps({'vault':'notes','database':'db.sqlite3'}))
             kb = Knowledge(cfg)
             kb.index()
-            with patch('eg_rag.retrieval.encoder', return_value=Encoder()), patch('eg_rag.retrieval.reranker', return_value=Ranker()):
+            with patch('eg_rag.tools.retrieval.encoder', return_value=Encoder()), patch('eg_rag.tools.retrieval.reranker', return_value=Ranker()):
                 for strategy in ('adaptive', 'bm25', 'vector', 'hybrid', 'hybrid_rerank'):
                     self.assertEqual([r['path'] for r in kb.search(query, strategy=strategy)], ['match.md'], strategy)
         for spelling in ('−40°C – −10°C', '-40--10℃', '–40 至 –10摄氏度'):
@@ -57,7 +57,7 @@ class EngineeringFlow(unittest.TestCase):
             (root/'vault/PART22.md').write_text('# PART22\nvoltage',encoding='utf-8')
             config=root/'config.json';config.write_text(json.dumps({'vault':'vault','database':'runtime/index.db'}))
             kb=Knowledge(config);kb.index()
-            with patch('eg_rag.retrieval.encoder',return_value=Encoder()),patch('eg_rag.retrieval.reranker',return_value=Ranker()) as rerank:
+            with patch('eg_rag.tools.retrieval.encoder',return_value=Encoder()),patch('eg_rag.tools.retrieval.reranker',return_value=Ranker()) as rerank:
                 hits=kb.search('PART11 capacitor',strategy='adaptive')
                 self.assertTrue(hits);self.assertTrue(all(h['path']=='PART11.md' for h in hits))
                 self.assertEqual(hits[0]['retrieval']['reranked'],0);rerank.assert_not_called()

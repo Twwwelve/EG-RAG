@@ -12,7 +12,7 @@ class RunLog:
         directory.mkdir(parents=True, exist_ok=True)
         self.path = directory / (self.id + ".json")
         if monitor_path:
-            from ..observability import Monitor
+            from ..monitoring.runs import Monitor
             self.monitor = Monitor(monitor_path)
         else:
             self.monitor = None

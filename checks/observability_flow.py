@@ -9,10 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from eg_rag.agent import run_query, conversation_history
-from eg_rag.evaluation import RetrievalEvaluation
+from eg_rag.monitoring.retrieval import RetrievalEvaluation
 from eg_rag.integrations.llm import api_chat
-from eg_rag.knowledge import Knowledge
-from eg_rag.observability import Monitor, circuit_trace, normalize_usage
+from eg_rag.tools.knowledge import Knowledge
+from eg_rag.monitoring.runs import Monitor, circuit_trace, normalize_usage
 
 
 class ObservabilityFlow(unittest.TestCase):

@@ -7,7 +7,7 @@ from statistics import median
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from eg_rag.observability import Monitor
+from eg_rag.monitoring.runs import Monitor
 
 
 def read_batch(folder, cases, monitor):

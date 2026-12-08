@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from eg_rag.agent import ask
-from eg_rag.knowledge import Knowledge
+from eg_rag.tools.knowledge import Knowledge
 from eg_rag.tools import execute_tool, tools_for_turn
 
 

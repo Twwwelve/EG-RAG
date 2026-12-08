@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from eg_rag.agent import conversation_history, resume_query, run_query
-from eg_rag.knowledge import Knowledge
+from eg_rag.tools.knowledge import Knowledge
 from eg_rag.memory.conversations import Conversations
 from eg_rag.integrations.llm import api_chat
 

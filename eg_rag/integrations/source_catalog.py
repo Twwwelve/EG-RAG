@@ -2,8 +2,8 @@
 import json
 from pathlib import Path
 
-from ..engineering_retrieval import models
-from ..knowledge import tokens
+from ..tools.engineering_retrieval import models
+from ..tools.knowledge import tokens
 
 
 def find_sources(query, limit=5):

@@ -42,7 +42,7 @@
 | 代码与CAD | 项目文本读写；TMP117固定支持范围内的原理图/PCB与网表/ERC/DRC工具 | 没有通用终端/Python执行/代码测试工具；不是任意器件、任意拓扑或实物验证系统 |
 | 自动质量监控 | 记录工具、用量、错误，兼容模型可做后台证据评审 | 评审分数需要用独立判据校验 |
 
-上下文实现见[请求投影](../eg_rag/harness.py)；执行见[LangGraph](../eg_rag/conversation_graph.py)、[工具](../eg_rag/tools.py)。
+上下文实现见[请求投影](../eg_rag/agent/harness.py)；执行见[LangGraph](../eg_rag/agent/conversation_graph.py)、[工具](../eg_rag/tools/registry.py)。
 
 ## 本轮修复的上下文缺陷
 

@@ -9,14 +9,14 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from .tools import KICAD_PROJECT_NAMES, execute_tool
-from .memory.conditions import Conditions, FIELDS
-from .harness import DISPUTE, cad_target, design_enabled, needs_candidate_search, requested_cad, request_context, reconcile_citations, tool_failed, needs_engineering_context
-from .circuit_review import missing_review, requested_methods
-from .calculation_inputs import InputMismatch
+from ..tools.registry import KICAD_PROJECT_NAMES, execute_tool, tool_failed
+from ..memory.conditions import Conditions, FIELDS
+from .harness import DISPUTE, cad_target, design_enabled, needs_candidate_search, requested_cad, request_context, reconcile_citations, needs_engineering_context
+from ..tools.circuit_review import missing_review, requested_methods
+from ..tools.calculation_inputs import InputMismatch
 from .claim_support import CITATION, assess_claims, deliver_claims, review_messages, support_request, unverified_answer
-from .engineering_retrieval import models
-from .answer_checks import ELECTRICAL_AMOUNT, LOOKUP, asks_for_candidate, offers_candidate, citation_gap, recommendation_text
+from ..tools.engineering_retrieval import models
+from ..tools.answer_checks import ELECTRICAL_AMOUNT, LOOKUP, asks_for_candidate, offers_candidate, citation_gap, recommendation_text
 
 
 def compact_evidence(messages, references):
@@ -341,7 +341,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                             raise ConditionMismatch('设计条件在本轮执行期间已更新，请新发消息后生成。')
                     if set(arguments) & set(memory.get('forgotten_fields', [])):
                         raise ConditionMismatch('工具参数包含已失效的设计条件，请使用本轮明确提供的条件。')
-                    from .tools import DESIGN_TOOLS
+                    from ..tools.registry import DESIGN_TOOLS
                     supported = next(tool['function']['parameters']['properties'] for tool in DESIGN_TOOLS
                                      if tool['function']['name'] == name)
                     arguments = dict(arguments)

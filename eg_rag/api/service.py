@@ -9,16 +9,16 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from uuid import uuid4
 
-from ..agent import conversation_history, resume_query, run_query
-from ..configuration import Configuration
+from ..agent.conversation import conversation_history, resume_query, run_query
+from ..config.settings import Configuration
 from ..integrations.llm import api_chat
-from ..knowledge import Knowledge
+from ..tools.knowledge import Knowledge
 from ..memory.conversations import Conversations, validate_session_id
-from ..workspaces import Workspaces
-from ..observability import Monitor
-from ..quality import OnlineReviewer
-from ..task_agent import TaskAgent
-from ..harness import tool_failed
+from ..memory.workspaces import Workspaces
+from ..monitoring.runs import Monitor
+from ..monitoring.review import OnlineReviewer
+from ..agent.task_agent import TaskAgent
+from ..tools.registry import tool_failed
 
 
 class AgentService:

@@ -7,7 +7,7 @@ import time
 import urllib.error
 import urllib.request
 
-from ..tools import tools_for_turn
+from ..tools.registry import tools_for_turn
 
 
 def _events(response):
@@ -76,7 +76,7 @@ def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_token
         max_tokens = min(max_tokens or 4096, 4096)
     if config.get('_verify_before_display'):
         on_delta = None
-    from ..configuration import effective_model
+    from ..config.settings import effective_model
     config=effective_model(config)
     base_env = config.get("api_base_env", "EG_RAG_API_BASE")
     key_env = config.get("api_key_env", "EG_RAG_API_KEY")
@@ -168,7 +168,7 @@ def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_token
         # DeepSeek thinking-mode tool turns require this field in subsequent requests.
         output = {name: value for name, value in message.items()
                   if name in {"role", "content", "tool_calls", "reasoning_content"}}
-        from ..observability import normalize_usage
+        from ..monitoring.runs import normalize_usage
         output["_metrics"] = {"model": result.get("model") or model, "usage": normalize_usage(result.get("usage")),
                               "latency_ms": round((time.monotonic() - started) * 1000, 2), "retries": attempt,
                               'finish_reason':result['choices'][0].get('finish_reason')}

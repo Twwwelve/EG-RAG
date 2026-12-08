@@ -111,8 +111,18 @@ EDA 工具二进制不随源码同步。新电脑需按专项文档准备 `tools
 
 ```text
 EG-RAG/
-├── eg_rag/          # CLI / 网页入口、Agent、检索、存储与外部适配
+├── eg_rag/
+│   ├── api/         # 命令行、HTTP、后台作业与结果返回
+│   ├── agent/       # 对话、LangGraph 路由、长任务和验收
+│   ├── tools/       # 工具注册、知识检索、电路核验和工程文件操作
+│   ├── memory/      # 会话检查点、设计条件、任务与工作区状态
+│   ├── integrations/ # LLM、原厂资料、Obsidian、ONNX、KiCad 适配
+│   ├── config/      # 默认配置路径、配置加载和模型配置校验
+│   ├── design/      # KiCad 工程生成、编辑和交付
+│   ├── monitoring/  # 运行指标、质量复核、告警和检索评测
+│   └── web/         # 浏览器界面的静态文件
 ├── vault/           # Obsidian 知识库、资料与模板
+├── knowledge-pack/  # 仓库内可安装的公开电路笔记
 ├── designs/         # 设计输入和规则
 ├── docs/            # 专项部署、使用及能力边界
 ├── scripts/         # 构建、核验与维护脚本
@@ -127,7 +137,9 @@ EG-RAG/
 └── artifacts/       # 生成工程（不提交，单独备份）
 ```
 
-执行链：`python -m eg_rag` → `api/cli.py` → Agent / LangGraph → 检索工具及模型适配 → 答复与检查点。保留现有模块和数据路径，避免破坏已保存会话与工程。
+CLI 从 `__main__.py` 进入 `api/cli.py`。网页请求经过 `api/web.py` 和 `api/service.py`。两者都由 `agent/conversation.py` 启动或恢复对话。LangGraph 在 `agent/conversation_graph.py` 中调度检索、模型调用、工具和答复核验，检查点由 `memory/conversations.py` 写入。网页任务模式由 `agent/task_agent.py` 管理规划、验收和重试，每轮复用同一套对话执行链。
+
+`tools/registry.py` 提供模型可见的工具及分发入口。具体操作由检索、电路核验、工程文件和 KiCad 设计模块执行。迁移说明及旧 Python 导入入口见 [维护文档](docs/maintenance.md#源码分层与迁移)。
 
 ## 文档导航
 

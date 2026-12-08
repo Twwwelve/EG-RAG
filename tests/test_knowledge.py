@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from eg_rag.agent import ask, run_query
-from eg_rag.knowledge import Knowledge
+from eg_rag.tools.knowledge import Knowledge
 from eg_rag.tools import execute_tool
 
 

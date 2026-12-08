@@ -124,20 +124,25 @@ def tools_for_turn(config):
     return selected
 
 
+def tool_failed(result):
+    return isinstance(result, dict) and ('error' in result or result.get('status') == 'failed' or
+           isinstance(result.get('checks'), dict) and result['checks'].get('passed') is False)
+
+
 def execute_tool(knowledge, name, arguments, *, context=None):
     """Validate model-supplied arguments before invoking a local tool."""
     if not isinstance(arguments, dict):
         raise ValueError("工具参数必须是 JSON 对象。")
     if name == 'build_topology_project':
-        from .design.chat import DesignArtifacts
+        from ..design.chat import DesignArtifacts
         return DesignArtifacts(knowledge).build_topology(arguments,(context or {}).get('session_id'))
     if name == 'search_manufacturer':
-        from .integrations.manufacturer import discover
+        from ..integrations.manufacturer import discover
         if 'query' not in arguments or set(arguments) - {'query', 'part'}:
             raise ValueError('请传 query，查手册时另传 part。')
         return discover(**arguments)
     if name == 'find_cloud_sources':
-        from .integrations.source_catalog import find_sources
+        from ..integrations.source_catalog import find_sources
         if 'query' not in arguments or set(arguments) - {'query', 'limit'}:
             raise ValueError('请传 query，可选 limit。')
         return find_sources(**arguments)
@@ -147,10 +152,10 @@ def execute_tool(knowledge, name, arguments, *, context=None):
         return review_claim(knowledge, arguments, context.get('evidence', {}), context.get('designs', []),
                             context.get('question', ''), context.get('condition_memory'))
     if name in {'build_tmp117_schematic','build_tmp117_pcb'}:
-        from .design.chat import DesignArtifacts
+        from ..design.chat import DesignArtifacts
         return DesignArtifacts(knowledge).build(arguments,session_id=(context or {}).get('session_id'),generate_pcb=name=='build_tmp117_pcb')
     if name in KICAD_PROJECT_NAMES:
-        from .design.imported_project import ImportedProjects
+        from ..design.imported_project import ImportedProjects
         store = ImportedProjects(knowledge)
         context = context or {}
         if name == 'import_kicad_project' and set(arguments) == {'name', 'path'}:

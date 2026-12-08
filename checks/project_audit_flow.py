@@ -11,13 +11,13 @@ import unittest
 from unittest.mock import patch
 
 from eg_rag.api.service import AgentService
-from eg_rag.circuit_review import calculate
-from eg_rag.harness import design_enabled
-from eg_rag.knowledge import Knowledge
+from eg_rag.tools.circuit_review import calculate
+from eg_rag.agent.harness import design_enabled
+from eg_rag.tools.knowledge import Knowledge
 from eg_rag.memory.tasks import Tasks
-from eg_rag.observability import Monitor
-from eg_rag.quality import OnlineReviewer
-from eg_rag.task_agent import TaskAgent
+from eg_rag.monitoring.runs import Monitor
+from eg_rag.monitoring.review import OnlineReviewer
+from eg_rag.agent.task_agent import TaskAgent
 from eg_rag.tools import execute_tool
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -116,7 +116,7 @@ class ProjectAuditFlow(unittest.TestCase):
             reviewer.submit('run',{'online_review_enabled':True})
 
     def test_validation_script_import_and_help_have_no_runtime_side_effects(self):
-        with patch('eg_rag.knowledge.Knowledge',side_effect=AssertionError('Unexpected knowledge load')):
+        with patch('eg_rag.tools.knowledge.Knowledge',side_effect=AssertionError('Unexpected knowledge load')):
             for name in ('validate_engineering_answers','validate_engineering_retrieval','validate_agent_harness'):
                 spec = importlib.util.spec_from_file_location(name,ROOT/'scripts'/f'{name}.py')
                 module = importlib.util.module_from_spec(spec)
