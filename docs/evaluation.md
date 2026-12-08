@@ -67,3 +67,5 @@ web/CLI → run_query → LangGraph 准备本轮 → 模型选择回答或工具
 回归入口为 `.\.venv\Scripts\python.exe -m unittest discover -s tests` 与 `.\.venv\Scripts\python.exe -m unittest discover -s checks -p '*_flow.py'`。路由、统计和标注公式的专项检查位于 checks/observability_flow.py，使用隔离资料和替代模型。
 
 测试中台自动展示实际运行的异常和用量，无需人工审批。专项题集和对照实验的报告存放在各自批次目录，独立统计。
+
+运行详情的“模型与工具耗时”按生成、工具后续答、结论核验、手册核验和后台复评分列输入、输出及回执覆盖。缺失回执显示未知。后台模型复评沿用 online_review_enabled 开关，开启后告警、核验异常和证据冲突直接进入复评；其余记录按 online_review_sample_rate 稳定抽样，未指定时为 10%。重复片段只在同一次模型请求中用 ID 指回已提供的相同正文。

@@ -85,6 +85,8 @@
     for(const source of run.evidence||[]) sources.append(element('p','',`${source.path||source.title||''} · ${source.heading||''} [${source.id}]`),element('pre','quality-answer',source.text||''));
     box.append(sources);
     const trace=element('details','case-hits'); trace.append(element('summary','','模型与工具耗时'));
+    const names={generation:'生成',followup:'工具后续答',claim_check:'结论核验',manual_check:'手册补查核验',background_review:'后台复评',unknown:'未标记阶段'};
+    for(const [stage,u] of Object.entries(run.stage_usage||{})) trace.append(element('p','',`${names[stage]||stage} · 输入 ${number(u.prompt_tokens)} / 输出 ${number(u.completion_tokens)} tokens · 用量回执 ${u.reported}/${u.calls}`));
     for(const model of run.model_spans||[]) trace.append(element('p','',`${model.model||'模型调用'} · ${number(model.latency_ms)} ms · 重试 ${model.retries||0}`));
     for(const tool of run.tools||[]) trace.append(element('p','',`${tool.name} · ${number(tool.latency_ms)} ms · ${tool.failed?'失败':'完成'}`));
     box.append(trace);

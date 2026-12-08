@@ -16,6 +16,18 @@ from eg_rag.quality import review_answer
 
 
 class HarnessFlow(unittest.TestCase):
+    def test_preloaded_evidence_only_replaces_identical_text(self):
+        from eg_rag.conversation_graph import compact_evidence
+        source = {'id':'some-id','text':'MIN 4.5 V at 25 °C','page':4}
+        data = [source, {**source,'text':'MAX 16 V at 85 °C'}]
+        messages = [{'role':'user','content':json.dumps(source)},
+                    {'role':'assistant','tool_calls':[{'id':'a','function':{'name':'search_knowledge'}}]},
+                    {'role':'tool','tool_call_id':'a','content':json.dumps(data)}]
+        compact = json.loads(compact_evidence(messages, [source])[-1]['content'])
+        self.assertEqual(compact[0], {'id':'some-id','text_ref':'some-id','page':4})
+        self.assertEqual(compact[1], data[1])
+        self.assertEqual(json.loads(messages[-1]['content']), data)
+
     def test_old_repair_instructions_are_not_replayed_as_new_policy(self):
         messages=[{'role':'system','content':'policy'},{'role':'system','content':'runtime'},
                   {'role':'user','content':'old question'},{'role':'system','content':'old repair'},

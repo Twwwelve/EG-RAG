@@ -180,7 +180,10 @@ def request_context(messages, turns=(), *, forgotten_after=None):
             else:
                 result[key] = prune(item)
         return result
-    for m in output:
+    for i, m in enumerate(output):
+        if i == current:
+            seen_contexts.clear()
+            seen_evidence.clear()
         if m['role'] == 'tool' and isinstance(m.get('content'), str):
             try:
                 m['content'] = json.dumps(prune(json.loads(m['content'])), ensure_ascii=False)

@@ -63,11 +63,27 @@ class QualityFlow(unittest.TestCase):
         self.assertEqual(reviewer.submit('a'*32,{'online_review_sample_rate':0})['status'],'not_sampled')
         result=review_answer(self.monitor.run('a'*32),{},chat=lambda *a,**k:self.response())
         with patch('eg_rag.quality.review_answer',return_value=result):
-            reviewer.submit('a'*32,{'online_review_enabled':True})
+            reviewer.submit('a'*32,{'online_review_enabled':True,'online_review_sample_rate':1})
             for _ in range(100):
                 if self.monitor.run('a'*32)['automatic_review']['status']=='completed':break
                 time.sleep(.01)
         self.assertEqual(self.monitor.run('a'*32)['automatic_review']['status'],'completed')
+
+    def test_risk_bypasses_sampling_and_review_usage_is_separate(self):
+        self.run['events'][-1]['answer'] = '结论 [' + 'c'*24 + ']'
+        self.monitor.record_run(self.run)
+        reviewer = OnlineReviewer(self.monitor)
+        self.addCleanup(reviewer.close)
+        reply = review_answer(self.monitor.run('a'*32), {}, chat=lambda *a,**k:self.response())
+        with patch('eg_rag.quality.review_answer', return_value=reply):
+            self.assertEqual(reviewer.submit('a'*32, {'online_review_enabled':True,
+                                                       'online_review_sample_rate':0})['status'], 'queued')
+            for _ in range(100):
+                stages = self.monitor.run('a'*32)['stage_usage']
+                if 'background_review' in stages:
+                    break
+                time.sleep(.01)
+        self.assertEqual(stages['background_review']['total_tokens'], 42)
 
     def test_judge_transport_has_no_tools(self):
         response={'choices':[{'message':{'role':'assistant','content':'{}'}}]}

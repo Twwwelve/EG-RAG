@@ -29,7 +29,7 @@ def read_batch(folder, cases, monitor):
         reports.append({**case, "run_id": log["run_id"], "status": data["status"], "searches": len(searches),
                         "target_hit": any(h["path"] == case["source"] for s in searches for h in s["hits"]),
                         "matched_inputs": matched if case.get("method") else None, "rounds": trace,
-                        "latency_s": round(data["latency_ms"] / 1000, 3), "usage": data["usage"],
+                        "latency_s": round(data["latency_ms"] / 1000, 3), "usage": data["usage"], "stage_usage":data["stage_usage"],
                         "reported_calls": data["reported_calls"], "attempted_calls": sum(t["round"] > 0 for t in trace),
                         "tool_calls": data["tool_calls"], "tool_failures": data["tool_failures"],
                         "support_checks": [e for e in log['events'] if e['kind']=='claim_support'],

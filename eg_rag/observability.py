@@ -107,7 +107,7 @@ class Monitor:
         data = {"run_id": run["run_id"], "question": run.get("question", ""),
                 "answer": final.get("answer", ""), "evidence": final.get("evidence", []),
                 "history": final.get("history", []),
-                "model_spans": [{k:m.get(k) for k in ('model','latency_ms','retries')} for m in models],
+                "model_spans": [{k:m.get(k) for k in ('model','latency_ms','retries','stage','usage')} for m in models],
                 "tools": [{"name": e.get("name"), "latency_ms": e.get("latency_ms"),
                            "failed": tool_failed(e.get('result'))} for e in tools],
                 "session_id": session.get("session_id"), "workspace_id": session.get("workspace_id", "default"),
@@ -144,11 +144,25 @@ class Monitor:
         with self.connect() as db:
             row = db.execute('SELECT data FROM runs WHERE id=?', (run_id,)).fetchone()
             review = db.execute('SELECT human,automatic FROM run_reviews WHERE run_id=?', (run_id,)).fetchone()
+            attempts = db.execute('SELECT data FROM review_attempts WHERE run_id=?', (run_id,)).fetchall()
         if not row:
             raise ValueError('运行记录不存在。')
         result = json.loads(row[0])
         result.update(human_review=json.loads(review[0]) if review and review[0] else None,
                       automatic_review=json.loads(review[1]) if review and review[1] else None)
+        groups = {}
+        for span in result.get('model_spans', []):
+            groups.setdefault(span.get('stage') or 'unknown', []).append(span.get('usage') or {})
+        if attempts:
+            groups['background_review'] = [json.loads(row[0]).get('usage') or {} for row in attempts]
+        result['stage_usage'] = {}
+        for stage, receipts in groups.items():
+            totals = {}
+            for key in ('prompt_tokens', 'completion_tokens', 'total_tokens'):
+                values = [receipt[key] for receipt in receipts if receipt.get(key) is not None]
+                totals[key] = sum(values) if values else None
+            result['stage_usage'][stage] = {**totals, 'calls':len(receipts),
+                                            'reported':sum(r.get('total_tokens') is not None for r in receipts)}
         from .monitoring import assess
         result['quality']=assess(result)
         return result

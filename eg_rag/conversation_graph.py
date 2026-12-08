@@ -19,6 +19,43 @@ from .engineering_retrieval import models
 from .answer_checks import ELECTRICAL_AMOUNT, LOOKUP, asks_for_candidate, offers_candidate, citation_gap, recommendation_text
 
 
+def compact_evidence(messages, references):
+    """Keep one verbatim copy per chunk and text in the current model request."""
+    seen = set()
+    def visit(value):
+        if isinstance(value, list):
+            return [visit(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        item = dict(value)
+        if isinstance(item.get('id'), str) and isinstance(item.get('text'), str):
+            key = (item['id'], item['text'])
+            if key in seen:
+                item.pop('text')
+                item['text_ref'] = item['id']
+            else:
+                seen.add(key)
+        return {k: visit(v) for k, v in item.items()}
+    result = []
+    eligible = set()
+    current = max((i for i, msg in enumerate(messages) if msg['role'] == 'user'), default=len(messages))
+    for index, msg in enumerate(messages):
+        if index < current:
+            result.append(msg)
+            continue
+        if index == current:
+            # Only server-provided candidates were appended to this user message.
+            visit(references)
+        for call in msg.get('tool_calls') or []:
+            if call.get('function', {}).get('name') in ('search_knowledge','read_evidence','read_url'):
+                eligible.add(call['id'])
+        if msg['role'] == 'tool' and msg.get('tool_call_id') in eligible:
+            value = json.loads(msg['content'])
+            msg = {**msg, 'content': json.dumps(visit(value), ensure_ascii=False, separators=(',', ':'))}
+        result.append(msg)
+    return result
+
+
 class ConditionMismatch(ValueError):
     """A CAD call cannot proceed with its current design conditions."""
 
@@ -202,6 +239,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if final_answer:
             context += '\n本轮为最终答复。依据已有工具回执的结果、单位及来源直接回答；缺失的检查写明未核实。'
         messages = [{"role": "system", "content": selected_prompt}, {"role": "system", "content": context}, *state["messages"][1:]]
+        references = []
         if state.get('candidates'):
             # Project search data into the current user turn, below system instructions.
             index = max(i for i, message in enumerate(messages) if message['role'] == 'user')
@@ -214,18 +252,21 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                                                forgotten_after=memory.get('forgotten_after'))
         emit('context_prepared', **projection)
         started = time.monotonic()
+        current = max((i for i,m in enumerate(messages) if m['role']=='user'), default=-1)
+        stage = 'followup' if any(m['role']=='tool' for m in messages[current+1:]) else 'generation'
         emit('model_started', final_answer=final_answer)
         try:
-            message = chat(messages, {**knowledge.config, '_engineering': engineering, '_cad_enabled': cad,
+            message = chat(compact_evidence(messages, references), {**knowledge.config, '_engineering': engineering, '_cad_enabled': cad,
                                       '_kicad_project': imported, '_budget_context': True, '_final_answer': final_answer,
                                       '_verify_before_display': engineering or lookup or bool(state.get('lookup_ids'))})
         except Exception:
-            emit("model_error", metrics={"latency_ms": round((time.monotonic() - started) * 1000, 2)})
+            emit("model_error", metrics={"stage":stage,"latency_ms": round((time.monotonic() - started) * 1000, 2)})
             raise
         if not isinstance(message, dict):
             raise ValueError("模型答复必须是消息对象。")
         message = dict(message)
         metrics = message.pop("_metrics", {})
+        metrics['stage'] = stage
         message = {"role": "assistant", **message}
         if message["role"] != "assistant":
             raise ValueError("模型答复的角色必须为 assistant。")
@@ -507,9 +548,9 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             except (ValueError, OSError, RuntimeError) as exc:
                 if getattr(exc, 'agent_control', False):
                     raise
-                emit('model_error', purpose='claim_support', metrics={'latency_ms':round((time.monotonic()-started)*1000)})
+                emit('model_error', purpose='claim_support', metrics={'stage':'manual_check' if manual else 'claim_check','latency_ms':round((time.monotonic()-started)*1000)})
                 raise ValueError('原文审查服务未完成。') from exc
-            metrics = reply.get('_metrics', {})
+            metrics = {**reply.get('_metrics', {}), 'stage':'manual_check' if manual else 'claim_check'}
             updates['usage'] = [*state.get('usage', []), metrics]
             emit('model_response', purpose='claim_support', metrics=metrics, tool_calls=[])
             incomplete = metrics.get('finish_reason') == 'length'

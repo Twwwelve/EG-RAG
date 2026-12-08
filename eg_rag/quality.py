@@ -147,7 +147,10 @@ class OnlineReviewer:
         if run['status'] != 'completed' or not run.get('answer'):
             raise ValueError('需要已完成且带有回答快照的运行记录。')
         if not manual:
-            rate = config.get('online_review_sample_rate', 1.0)
+            risk = (bool(run.get('quality', {}).get('alerts')) or
+                    any(c.get('error') or any(f.get('verdict') in ('invalid','contradicted') for f in c.get('findings', []))
+                        for c in run.get('support_checks', [])))
+            rate = 1.0 if risk else config.get('online_review_sample_rate', 0.1)
             if type(rate) not in (int,float) or not 0 <= rate <= 1:
                 rate = 1.0
             sample = int(hashlib.sha256(run_id.encode()).hexdigest()[:8],16)/2**32
