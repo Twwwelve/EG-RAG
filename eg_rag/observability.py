@@ -174,17 +174,18 @@ class Monitor:
         with self.connect() as db:
             runs = [json.loads(r[0]) for r in db.execute("SELECT data FROM runs ORDER BY updated DESC")]
             evaluations = [json.loads(r[0]) for r in db.execute("SELECT data FROM evaluations ORDER BY created DESC LIMIT 10")] if include_evaluations else []
-            attempts = [json.loads(r[0]) for r in db.execute('SELECT data FROM review_attempts')]
+            attempts = [(r[0], json.loads(r[1])) for r in db.execute('SELECT run_id,data FROM review_attempts')]
             reviews = {r[0]: (json.loads(r[1]) if r[1] else None, json.loads(r[2]) if r[2] else None)
                        for r in db.execute('SELECT run_id,human,automatic FROM run_reviews')}
         for run in runs:
             run['human_review'], run['automatic_review'] = reviews.get(run['run_id'], (None, None))
-        listed = runs
-        runs = [r for r in listed if not r.get("benchmark_case")]
+        runs = [r for r in runs if not r.get("benchmark_case")
+                and not re.fullmatch(r"harness_identity_[0-9a-f]{12}", r.get("session_id") or "")]
+        production_ids = {r["run_id"] for r in runs}
         human = [r['human_review'] for r in runs if r['status'] == 'completed' and r['human_review'] and r['human_review']['verdict'] != 'unreviewed']
         automatic = [r['automatic_review'] for r in runs if r['automatic_review'] and r['automatic_review'].get('status') == 'completed']
         grounded = [r['faithfulness'] for r in automatic if r.get('faithfulness') is not None]
-        review_tokens = [r['usage'].get('total_tokens') for r in attempts if r.get('usage')]
+        review_tokens = [r['usage'].get('total_tokens') for run_id,r in attempts if run_id in production_ids and r.get('usage')]
         review_tokens = [v for v in review_tokens if v is not None]
         finished = [r for r in runs if r["status"] in {"completed", "failed", "interrupted"}]
         durations = sorted(r["latency_ms"] for r in finished)
@@ -214,10 +215,7 @@ class Monitor:
         from .monitoring import assess, report, POLICY
         automatic_summary,alerts,trends=report(runs)
         summary.update(automatic_summary)
-        for run in listed[:100]:
-            if run.get("benchmark_case"):
-                run["quality"] = assess(run)
         # Full answer/evidence is loaded on demand, keeping live polling small.
-        compact = [{k:v for k,v in r.items() if k not in {'answer','evidence','tools','history','model_spans','designs','circuit_reviews','circuit_trace','support_checks'}} for r in listed[:100]]
+        compact = [{k:v for k,v in r.items() if k not in {'answer','evidence','tools','history','model_spans','designs','circuit_reviews','circuit_trace','support_checks'}} for r in runs[:100]]
         return {"summary": summary, "runs": compact, "evaluations": evaluations,
                 "alerts":alerts[:100],"trends":trends,"policy":POLICY}

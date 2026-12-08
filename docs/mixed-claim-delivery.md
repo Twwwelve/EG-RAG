@@ -4,7 +4,7 @@
 
 ## 普通聊天
 
-批次 `deepseek-4ca4201679` 使用官方 DeepSeek 服务，经带检查点的聊天图运行，检索公开知识包，使用 BM25，每题上限六次模型调用。三个问题各开新会话，草稿和核验均由模型实际生成。三题均命中目标资料。下表按最终答案的含义人工复核一次，原始问答和用量已进入本机测试中台。
+批次 `deepseek-4ca4201679` 使用官方 DeepSeek 服务，经带检查点的聊天图运行，检索公开知识包，使用 BM25，每题上限六次模型调用。三个问题各开新会话，草稿和核验均由模型实际生成。三题均命中目标资料。下表按最终答案的含义人工复核一次，原始问答和用量保存在本机批次报告中。
 
 | 用户要判断的事 | 最终回答保留了什么 | 仍需核实什么 | 耗时 | tokens |
 | --- | --- | --- | ---: | ---: |
@@ -28,4 +28,4 @@
 .\.venv\Scripts\python.exe scripts/run_circuit_trace.py deepseek --live --cases checks/mixed_claim_cases.json
 ```
 
-测试中台可按题号和运行 ID 查看具体轮次。脚本会在 `runtime/circuit-traces/<批次>/` 保留原始记录；`cases.jsonl` 对应普通聊天，`mixed.jsonl` 对应固定草稿对照。可用 `scripts/report_circuit_trace.py --cases checks/mixed_claim_cases.json <批次目录>` 离线生成普通聊天的详细报告。真实运行记录只存本机。
+批次报告可按题号和运行 ID 查看具体轮次。脚本会在 `runtime/circuit-traces/<批次>/` 保留原始记录；`cases.jsonl` 对应普通聊天，`mixed.jsonl` 对应固定草稿对照。可用 `scripts/report_circuit_trace.py --cases checks/mixed_claim_cases.json <批次目录>` 离线生成普通聊天的详细报告。真实运行记录只存本机。

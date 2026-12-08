@@ -70,7 +70,7 @@ class ObservabilityFlow(unittest.TestCase):
         dashboard = self.monitor.dashboard()
         self.assertEqual(dashboard['summary']['usage']['total_tokens'], 260)
         self.assertEqual(dashboard['summary']['runs'], 1)
-        self.assertEqual(len(dashboard['runs']), 2)
+        self.assertEqual([r['run_id'] for r in dashboard['runs']], [result['run_id']])
 
     def test_rejected_calculation_and_automatic_search_remain_distinct(self):
         trace = circuit_trace([

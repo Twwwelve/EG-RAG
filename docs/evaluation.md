@@ -65,3 +65,5 @@ web/CLI → run_query → LangGraph 准备本轮 → 模型选择回答或工具
 关键文件为 conversation_graph.py、integrations/llm.py、memory/runs.py、observability.py、evaluation.py 和 web/monitor.js。旧的 retrieve 节点名称保留，以兼容待恢复检查点，其行为已改为准备消息，不再自动搜索全部问题。
 
 回归入口为 `.\.venv\Scripts\python.exe -m unittest discover -s tests` 与 `.\.venv\Scripts\python.exe -m unittest discover -s checks -p '*_flow.py'`。路由、统计和标注公式的专项检查位于 checks/observability_flow.py，使用隔离资料和替代模型。
+
+测试中台自动展示实际运行的异常和用量，无需人工审批。专项题集和对照实验的报告存放在各自批次目录，独立统计。

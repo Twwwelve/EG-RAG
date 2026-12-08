@@ -19,7 +19,6 @@
     for(const run of runs.filter(r=>(filter==='all'||(filter==='attention'?r.quality.alerts.length>0:r.quality.state==='unassessed'))&&(!query||r.question.toLowerCase().includes(query)))) {
       const row=element('tr'), question=element('td'), button=element('button','run-link',run.question||'恢复执行');
       button.title=run.question; button.onclick=()=>selectRun(run.run_id); button.setAttribute('aria-pressed',String(run.run_id===selected)); question.append(button);
-      if(run.benchmark_case) question.append(element('small','monitor-note',['实测',run.benchmark_case,run.benchmark_model].filter(Boolean).join(' · ')));
       row.append(question);
       const auto=run.automatic_review;
       for(const value of [statuses[run.status]||run.status,qualityNames[run.quality?.state]||'尚未评估',statuses[auto?.status]||'未评审',percent(auto?.faithfulness),number(run.usage.total_tokens),`${number(run.latency_ms/1000)} s`]) row.append(element('td','',value));

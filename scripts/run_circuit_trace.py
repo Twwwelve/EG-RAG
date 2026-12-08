@@ -58,7 +58,7 @@ def main():
         return reply
 
     cases = json.loads(args.cases.read_text(encoding="utf-8"))
-    monitor = Monitor(ROOT / "runtime/observability.sqlite3")
+    monitor = Monitor(folder / "runtime/observability.sqlite3")
     print(folder, flush=True)
     for case in cases:
         previous = set((folder / "runs").glob("*.json"))

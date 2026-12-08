@@ -43,13 +43,12 @@ def main():
     parser.add_argument("--cases", type=Path, default=ROOT/"checks/circuit_trace_cases.json")
     args = parser.parse_args()
     cases = json.loads(args.cases.read_text(encoding="utf-8"))
-    monitor = Monitor(ROOT / "runtime/observability.sqlite3")
     root = (ROOT / "runtime/circuit-traces").resolve()
     for folder in args.batches:
         folder = folder.resolve()
         if folder.parent != root:
             parser.error("请选择 runtime/circuit-traces 下的本批次目录")
-        rows = read_batch(folder, cases, monitor)
+        rows = read_batch(folder, cases, Monitor(folder / "runtime/observability.sqlite3"))
         (folder / "report.json").write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
         lines = [f"# {folder.name} 电路问答实测", ""]
         for row in rows:
