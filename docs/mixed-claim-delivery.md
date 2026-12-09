@@ -1,6 +1,6 @@
 # 关键结论核验的 DeepSeek 实测
 
-三道新题分别把一个可以回答的器件问题和一个依赖实板条件的问题放在同一轮。定时器题还要求从原厂手册补全一项规格。题目、预设的过度推论和参考判据见[题集](../checks/mixed_claim_cases.json)。程序按结论和证据处理，器件名称只出现在资料和评测用例中。
+三道新题分别把一个可以回答的器件问题和一个依赖实板条件的问题放在同一轮。定时器题还要求从原厂手册补全一项规格。题目、预设的过度推论和参考判据见[题集](../checks/cases/mixed_claim_cases.json)。程序按结论和证据处理，器件名称只出现在资料和评测用例中。
 
 ## 普通聊天
 
@@ -25,10 +25,10 @@
 下面的命令会调用真实服务。基准的草稿生成阶段开放本地搜索、证据回读和电路计算工具。规格补查由聊天图执行。只重跑普通聊天时可加 `--natural-only`。
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/run_circuit_trace.py deepseek --live --cases checks/mixed_claim_cases.json
+.\.venv\Scripts\python.exe scripts/run_circuit_trace.py deepseek --live --cases checks/cases/mixed_claim_cases.json
 ```
 
-批次报告可按题号和运行 ID 查看具体轮次。脚本会在 `runtime/circuit-traces/<批次>/` 保留原始记录；`cases.jsonl` 对应普通聊天，`mixed.jsonl` 对应固定草稿对照。可用 `scripts/report_circuit_trace.py --cases checks/mixed_claim_cases.json <批次目录>` 离线生成普通聊天的详细报告。真实运行记录只存本机。
+批次报告可按题号和运行 ID 查看具体轮次。脚本会在 `runtime/circuit-traces/<批次>/` 保留原始记录；`cases.jsonl` 对应普通聊天，`mixed.jsonl` 对应固定草稿对照。可用 `scripts/report_circuit_trace.py --cases checks/cases/mixed_claim_cases.json <批次目录>` 离线生成普通聊天的详细报告。真实运行记录只存本机。
 
 ## 分阶段用量与去重复测
 

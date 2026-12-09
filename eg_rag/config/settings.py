@@ -10,6 +10,8 @@ from uuid import uuid4
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = PROJECT_ROOT / "config.json"
+KNOWLEDGE_PACK = PROJECT_ROOT / "knowledge-pack"
+BUNDLED_SOURCE_MANIFEST = KNOWLEDGE_PACK / "cloud-sources.json"
 
 
 def effective_model(config):

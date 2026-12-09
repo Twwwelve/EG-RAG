@@ -1,6 +1,6 @@
 # 电路知识、需求选型与争议核查
 
-在项目根目录运行 `python -m eg_rag install-circuit-notes`。命令把 [公共 Markdown 笔记](../knowledge-pack/) 安装到配置所指的 Obsidian vault 的 `电路参考/`，随后建立索引。重复安装会保留同名笔记及用户编辑。三份器件原厂 PDF 已列在当前 [云端清单](../cloud-sources.json) 的前三项，用 `python -m eg_rag sync-sources --limit 3` 可将可提取正文按 PDF 页序索引到本地。自定义配置使用全局参数 `--config 配置路径`。
+在项目根目录运行 `python -m eg_rag install-circuit-notes`。命令把 [公共 Markdown 笔记](../knowledge-pack/) 安装到配置所指的 Obsidian vault 的 `电路参考/`，随后建立索引。重复安装会保留同名笔记及用户编辑。三份器件原厂 PDF 已列在当前 [云端清单](../knowledge-pack/cloud-sources.json) 的前三项，用 `python -m eg_rag sync-sources --limit 3` 可将可提取正文按 PDF 页序索引到本地。自定义配置使用全局参数 `--config 配置路径`。
 
 | 需求 | 首批资料支持的判断 |
 | --- | --- |

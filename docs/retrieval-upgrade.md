@@ -2,9 +2,9 @@
 
 当前默认已升级为 adaptive，实际实现与验证见 [工程检索](engineering-retrieval.md)。下文四种策略作为离线参考保留。
 
-安装 `requirements-retrieval.txt` 后，Knowledge.search 支持 bm25、vector、hybrid 和 hybrid_rerank。config.json 的 retrieval_strategy 选择 Agent 使用的策略，缺省仍为 bm25。embedding_model、reranker_model 和 retrieval_candidates 分别选择模型与候选数量，缺省候选数 20。
+安装 `requirements/retrieval.txt` 后，Knowledge.search 支持 bm25、vector、hybrid 和 hybrid_rerank。config.json 的 retrieval_strategy 选择 Agent 使用的策略，缺省仍为 bm25。embedding_model、reranker_model 和 retrieval_candidates 分别选择模型与候选数量，缺省候选数 20。
 
-在项目目录执行 `.\.venv\Scripts\python.exe -m pip install -r requirements-retrieval.txt` 安装依赖，再执行 `.\.venv\Scripts\python.exe scripts/prepare_retrieval_models.py` 准备默认模型。下载可续传，并校验完整模型 SHA-256。本机已完成下载，权重位于 runtime/models。API 设置面板只负责对话模型的三个配置项，检索配置保存在 config.json。
+在项目目录执行 `.\.venv\Scripts\python.exe -m pip install -r requirements/retrieval.txt` 安装依赖，再执行 `.\.venv\Scripts\python.exe scripts/prepare_retrieval_models.py` 准备默认模型。下载可续传，并校验完整模型 SHA-256。本机已完成下载，权重位于 runtime/models。API 设置面板只负责对话模型的三个配置项，检索配置保存在 config.json。
 
 vector 使用多语言 MiniLM 的 384 维向量和精确余弦相似度。向量按模型名与内容关联证据 ID 存入 runtime/vectors.sqlite3，文档变化只计算新增片段，查询只从当前知识索引选择证据，旧向量不会出现在结果中。模型常驻进程缓存，避免每次重复加载。
 

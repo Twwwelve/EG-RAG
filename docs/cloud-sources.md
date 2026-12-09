@@ -16,7 +16,7 @@
 安装解析依赖，然后读取链接。fetch 不调用模型 API，不需要 API Key。
 
 ```powershell
-python -m pip install -r requirements-cloud.txt
+python -m pip install -r requirements/cloud.txt
 python -m eg_rag fetch "https://www.ti.com/lit/ds/symlink/ina219.pdf" --query "shunt voltage" --limit 3
 python -m eg_rag fetch "https://www.analog.com/media/en/reference-design-documentation/reference-designs/cn0398.pdf" --page 2
 python -m eg_rag fetch "https://developer.analog.com/docs/system-level/university/courses/tutorials/" --query "amplifier"
@@ -24,7 +24,9 @@ python -m eg_rag fetch "https://developer.analog.com/docs/system-level/universit
 
 ## 批量导入电子电路资料
 
-仓库的[原厂资料清单](../cloud-sources.json)覆盖温度传感器、运放、定时器、ADC、电流检测、电压基准、Buck/Boost、LDO、数字逻辑和模拟参考设计。
+仓库的[原厂资料清单](../knowledge-pack/cloud-sources.json)覆盖温度传感器、运放、定时器、ADC、电流检测、电压基准、Buck/Boost、LDO、数字逻辑和模拟参考设计。
+
+`sync-sources` 优先读取 `--manifest` 指定的文件，其次读取配置文件旁的 `cloud-sources.json`，缺省时使用仓库内置清单。
 
 ```powershell
 python -m eg_rag sync-sources

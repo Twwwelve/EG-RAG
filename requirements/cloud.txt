@@ -1,2 +1,2 @@
--r requirements-pdf.txt
+-r pdf.txt
 beautifulsoup4>=4.12,<5

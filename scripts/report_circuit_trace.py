@@ -40,7 +40,7 @@ def read_batch(folder, cases, monitor):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("batches", type=Path, nargs="+", help="本次实测生成的目录")
-    parser.add_argument("--cases", type=Path, default=ROOT/"checks/circuit_trace_cases.json")
+    parser.add_argument("--cases", type=Path, default=ROOT/"checks/cases/circuit_trace_cases.json")
     args = parser.parse_args()
     cases = json.loads(args.cases.read_text(encoding="utf-8"))
     root = (ROOT / "runtime/circuit-traces").resolve()

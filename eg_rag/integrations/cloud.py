@@ -109,7 +109,7 @@ def extract(data, content_type, base_url=''):
         try:
             import pymupdf
         except ImportError as exc:
-            raise ValueError('读取云端 PDF 请先安装：python -m pip install -r requirements-cloud.txt') from exc
+            raise ValueError('读取云端 PDF 请先安装：python -m pip install -r requirements/cloud.txt') from exc
         try:
             with pymupdf.open(stream=data, filetype='pdf') as pdf:
                 if pdf.needs_pass:
@@ -141,7 +141,7 @@ def extract(data, content_type, base_url=''):
     try:
         from bs4 import BeautifulSoup, UnicodeDammit
     except ImportError as exc:
-        raise ValueError('读取网页请先安装：python -m pip install -r requirements-cloud.txt') from exc
+        raise ValueError('读取网页请先安装：python -m pip install -r requirements/cloud.txt') from exc
     charset = re.search(r'charset=["\']?([\w-]+)', content_type, re.I)
     text = UnicodeDammit(data, known_definite_encodings=[charset[1]] if charset else []).unicode_markup
     if text is None:

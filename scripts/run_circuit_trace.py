@@ -31,7 +31,7 @@ def transport():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("provider", choices=["deepseek"])
-    parser.add_argument("--cases", type=Path, default=ROOT/"checks/circuit_trace_cases.json")
+    parser.add_argument("--cases", type=Path, default=ROOT/"checks/cases/circuit_trace_cases.json")
     parser.add_argument("--live", action="store_true", required=True)
     parser.add_argument("--natural-only", action="store_true", help="只运行用户问题，跳过预设草稿对照。")
     args = parser.parse_args()

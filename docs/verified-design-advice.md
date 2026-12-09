@@ -24,4 +24,4 @@ I²C 单上拉用最大灌电流计算标称阻值下限，用最大上升时间
 
 两批均命中目标资料 3/3，两道数值题的原始工具输入均与题设一致、候选均取得复算回执。第一批 59,192 tokens，中位耗时 9.62 秒，14 次工具调用中 2 次摘录不匹配。第二批 69,359 tokens，中位耗时 9.179 秒，12 次工具调用中 1 次摘录不匹配。错误摘录被拒绝后模型重新提交。三题只覆盖这些场景，耗时含多轮 API 往返。
 
-题目见[题集与判据](../checks/verified_advice_cases.json)，回归见[回答交付测试](../checks/answer_delivery_flow.py)。本机逐轮报告位于 `runtime/circuit-traces/deepseek-4c5f920382/report.md`，第一批为 `deepseek-c6619e7805`。历史六题的结果见[公式工具协议复测](formula-protocol-evaluation.md)。
+题目见[题集与判据](../checks/cases/verified_advice_cases.json)，回归见[回答交付测试](../checks/answer_delivery_flow.py)。本机逐轮报告位于 `runtime/circuit-traces/deepseek-4c5f920382/report.md`，第一批为 `deepseek-c6619e7805`。历史六题的结果见[公式工具协议复测](formula-protocol-evaluation.md)。

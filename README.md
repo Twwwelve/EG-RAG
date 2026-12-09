@@ -72,9 +72,9 @@ New-Item -ItemType Directory -Force vault | Out-Null
 
 | 需求 | 安装 / 准备 |
 | --- | --- |
-| 本地 PDF 提取 | `python -m pip install -r requirements-pdf.txt`（使用项目虚拟环境） |
-| 向量、混合检索与重排序 | [检索升级](docs/retrieval-upgrade.md)；依赖 `requirements-retrieval.txt` |
-| 原理图生成 | 独立 `.venv-eda`、`requirements-eda.txt` 与 KiCad，见 [M0 部署](docs/m0-tmp117.md) |
+| 本地 PDF 提取 | `python -m pip install -r requirements/pdf.txt`（使用项目虚拟环境） |
+| 向量、混合检索与重排序 | [检索升级](docs/retrieval-upgrade.md)；依赖 `requirements/retrieval.txt` |
+| 原理图生成 | 独立 `.venv-eda`、`requirements/eda.txt` 与 KiCad，见 [M0 部署](docs/m0-tmp117.md) |
 | PCB 布线 | KiCad 10.0.8、Freerouting 2.6.0，见 [PCB 工具链](docs/tmp117-pcb.md) |
 
 EDA 工具二进制不随源码同步。新电脑需按专项文档准备 `tools/kicad/10.0` 和 `tools/freerouting/2.6.0`；普通知识问答无需安装它们。
@@ -121,21 +121,20 @@ EG-RAG/
 │   ├── design/      # KiCad 工程生成、编辑和交付
 │   ├── monitoring/  # 运行指标、质量复核、告警和检索评测
 │   └── web/         # 浏览器界面的静态文件
-├── vault/           # Obsidian 知识库、资料与模板
-├── knowledge-pack/  # 仓库内可安装的公开电路笔记
-├── designs/         # 设计输入和规则
-├── docs/            # 专项部署、使用及能力边界
-├── scripts/         # 构建、核验与维护脚本
-├── tests/           # 单元回归
-├── checks/          # 流程及工具链验证
-├── benchmarks/      # 评测数据
-├── tools/           # 工具链清单与本机工具（大文件不提交）
-├── config.example.json  # 可公开配置模板
-├── config.json      # 私有配置（不提交）
-├── runtime/         # 本地索引、会话、缓存及轨迹（不提交）
-├── workspaces/      # 用户项目（不提交）
-└── artifacts/       # 生成工程（不提交，单独备份）
+├── knowledge-pack/  # 公开电路笔记与原厂资料清单
+├── designs/         # 设计样例输入与已锁定的器件规则
+├── docs/            # 使用、部署、评测报告与维护文档
+├── scripts/         # 本地启动、构建、评测和维护脚本
+├── tests/           # 单元测试与 CLI 回归
+├── checks/          # 跨模块流程和工具链验证
+│   └── cases/       # 随仓库提交的题集与验收判据
+├── tools/           # KiCad 与布线工具链的版本清单和本地安装位置
+├── requirements/   # PDF、云端资料、检索和 EDA 的依赖清单
+├── requirements.txt    # 默认 Python 安装入口
+└── config.example.json # 本机配置模板
 ```
+
+本机运行还会用到 `config.json`、`.venv/` 和 `.venv-eda/`。个人知识库存放在 `vault/`，工作区和生成工程分别在 `workspaces/` 与 `artifacts/`，索引、检查点和日志在 `runtime/`，本地评测数据可放在 `benchmarks/`。这些内容保存在本机。
 
 CLI 从 `__main__.py` 进入 `api/cli.py`。网页请求经过 `api/web.py` 和 `api/service.py`。两者都由 `agent/conversation.py` 启动或恢复对话。LangGraph 在 `agent/conversation_graph.py` 中调度检索、模型调用、工具和答复核验，检查点由 `memory/conversations.py` 写入。网页任务模式由 `agent/task_agent.py` 管理规划、验收和重试，每轮复用同一套对话执行链。
 

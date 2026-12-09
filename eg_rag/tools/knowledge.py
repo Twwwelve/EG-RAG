@@ -6,7 +6,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from ..config.settings import PROJECT_ROOT, Configuration, effective_model
+from ..config.settings import BUNDLED_SOURCE_MANIFEST, KNOWLEDGE_PACK, Configuration, effective_model
 
 
 def tokens(text):
@@ -59,8 +59,7 @@ class Knowledge:
     def install_circuit_notes(self):
         """Copy public starter notes into Obsidian, preserving existing user edits."""
         from shutil import copyfileobj
-        source = PROJECT_ROOT / 'knowledge-pack'
-        notes = sorted(source.glob('*.md'))
+        notes = sorted(KNOWLEDGE_PACK.glob('*.md'))
         if not notes or not self.vault.is_dir():
             raise ValueError('公共电路知识包或 Obsidian vault 不存在。')
         folder = self.vault / '电路参考'
@@ -84,7 +83,7 @@ class Knowledge:
             try:
                 import pymupdf
             except ImportError as exc:
-                raise ValueError("发现 PDF。请先运行 python -m pip install -r requirements-pdf.txt") from exc
+                raise ValueError("发现 PDF。请先运行 python -m pip install -r requirements/pdf.txt") from exc
             with pymupdf.open(path) as pdf:
                 for number, page in enumerate(pdf, 1):
                     content = page.get_text(sort=True).strip()
@@ -321,7 +320,11 @@ class Knowledge:
 
     def sync_sources(self, manifest_path=None, refresh=False, limit=None):
         """One failed source does not prevent importing the rest; failures stay visible."""
-        manifest_path = Path(manifest_path) if manifest_path else self.config_directory / 'cloud-sources.json'
+        if manifest_path:
+            manifest_path = Path(manifest_path)
+        else:
+            local_manifest = self.config_directory / 'cloud-sources.json'
+            manifest_path = local_manifest if local_manifest.exists() else BUNDLED_SOURCE_MANIFEST
         manifest = json.loads(manifest_path.read_text(encoding='utf-8-sig'))
         sources = manifest.get('sources') if isinstance(manifest, dict) else None
         if not isinstance(sources, list) or any(not isinstance(s, dict) or not isinstance(s.get('url'), str) for s in sources):

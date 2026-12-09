@@ -48,7 +48,7 @@ def main():
     fetch.add_argument('--limit', type=int, default=5)
     fetch.add_argument('--refresh', action='store_true')
     sync = commands.add_parser('sync-sources', help='批量读取电子电路云端资料清单')
-    sync.add_argument('--manifest', help='JSON 清单路径，默认配置文件旁的 cloud-sources.json')
+    sync.add_argument('--manifest', help='JSON 清单路径，默认优先使用配置旁的 cloud-sources.json，其次使用内置清单')
     sync.add_argument('--refresh', action='store_true')
     sync.add_argument('--limit', type=int)
     commands.add_parser('sources', help='列出已提取和索引的云端资料')

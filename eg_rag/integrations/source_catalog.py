@@ -1,7 +1,7 @@
 """Discover public source URLs. Only read_url produces citable evidence."""
 import json
-from pathlib import Path
 
+from ..config.settings import BUNDLED_SOURCE_MANIFEST
 from ..tools.engineering_retrieval import models
 from ..tools.knowledge import tokens
 
@@ -11,11 +11,10 @@ def find_sources(query, limit=5):
         raise ValueError('请提供具体型号或电路功能，最多 1000 个字符。')
     if type(limit) is not int or not 1 <= limit <= 10:
         raise ValueError('limit 须为 1 至 10 的整数。')
-    path = Path(__file__).resolve().parents[2] / 'cloud-sources.json'
     requested = models(query)
     terms = set(tokens(query))
     matches = []
-    for source in json.loads(path.read_text(encoding='utf-8'))['sources']:
+    for source in json.loads(BUNDLED_SOURCE_MANIFEST.read_text(encoding='utf-8'))['sources']:
         title = source['title']
         matched = requested & models(title)
         if requested and not matched:

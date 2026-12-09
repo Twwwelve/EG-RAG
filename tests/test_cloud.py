@@ -126,6 +126,22 @@ class CloudTests(unittest.TestCase):
         self.assertEqual((report['failed'], report['succeeded']), (1, 1))
         self.assertTrue(self.kb.search('电源去耦'))
 
+    def test_sync_prefers_local_manifest_and_falls_back_to_bundled_catalog(self):
+        from eg_rag.config.settings import BUNDLED_SOURCE_MANIFEST
+
+        bundled_url = json.loads(BUNDLED_SOURCE_MANIFEST.read_text(encoding='utf-8'))['sources'][0]['url']
+        local = self.kb.config_directory / 'cloud-sources.json'
+        local_url = 'https://example.org/custom'
+        with patch.object(self.kb, 'read_url', side_effect=ValueError('offline fixture')) as read:
+            self.kb.sync_sources(limit=1)
+            read.assert_called_once()
+            self.assertEqual(read.call_args.args[0], bundled_url)
+            read.reset_mock()
+            local.write_text(json.dumps({'sources': [{'url': local_url}]}), encoding='utf-8')
+            self.kb.sync_sources(limit=1)
+            read.assert_called_once()
+            self.assertEqual(read.call_args.args[0], local_url)
+
     def test_download_checks_redirect_destination_and_size(self):
         from eg_rag.integrations import cloud
         from unittest.mock import MagicMock

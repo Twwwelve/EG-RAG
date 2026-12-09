@@ -4,6 +4,8 @@
 
 ## 源码分层与迁移
 
+仓库根目录保留默认安装入口 `requirements.txt` 和公开配置模板 `config.example.json`。可选依赖按用途放在 `requirements/`。固定题集在 `checks/cases/`，原厂资料的内置清单在 `knowledge-pack/cloud-sources.json`。已有的配置旁自定义清单仍用于批量导入，命令也可通过 `--manifest` 显式指定。
+
 从输入沿调用链定位代码。命令行和 HTTP 在 `eg_rag/api/`，对话图、任务循环及答复验收在 `eg_rag/agent/`。工具注册与检索入口在 `eg_rag/tools/`，KiCad 工程操作在 `eg_rag/design/`。配置由 `eg_rag/config/settings.py` 读取，工作区绑定和会话、任务数据由 `eg_rag/memory/` 管理。运行指标和评测在 `eg_rag/monitoring/`。
 
 原先的 `eg_rag.agent` 和 `eg_rag.tools` Python 接口由同名包继续导出。`eg_rag.knowledge` 和 `eg_rag.task_agent` 转发到分层后的实现，供已有脚本导入。新代码使用对应的实现模块。默认配置仍从仓库根目录解析，相对数据路径仍以所用配置的目录为基准。旧对话沿用已有 SQLite 检查点和节点名，可以使用原有 `history` 和 `resume` 命令。
