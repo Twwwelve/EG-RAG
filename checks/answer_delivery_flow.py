@@ -51,6 +51,28 @@ class AnswerDeliveryFlow(unittest.TestCase):
         result = assess_claims(json.dumps(reply),request)
         self.assertIn('乙开漏。 后者可共享。',result['kept'][0]['text'])
 
+    def test_one_supported_subquestion_keeps_the_other_open(self):
+        from eg_rag.agent.claim_support import evidence_questions
+        key = 'd'*24
+        questions = evidence_questions('查资料。输入能到正轨吗？输出是否也能到正轨？')
+        self.assertEqual(len(questions), 2)
+        request = {'question':'输入输出？','questions':questions,'sources':{key:'输入范围包括正轨。'},
+                   'blocks':[{'block':i,'text':q,'ids':[key]} for i,q in enumerate(questions,1)]}
+        rows = [{'block':1,'verdict':'conditional','answer':'输入可以达到正轨。',
+                 'quotes':[{'id':key,'line':1}]}]
+        result = assess_claims(json.dumps({'checks':rows}), request)
+        self.assertIn('输入可以达到正轨', result['kept'][0]['text'])
+        self.assertEqual(result['gaps'][0]['target'],questions[1])
+
+    def test_user_supplied_change_is_not_a_request_to_select_a_value(self):
+        self.assertFalse(asks_for_candidate('如果换成更大的电容，只知道标称翻倍，能据此确认吗？'))
+        self.assertTrue(asks_for_candidate('请给我建议一个电容取值。'))
+        self.assertTrue(asks_for_candidate('能否推荐一个合适的电阻？'))
+        self.assertFalse(offers_candidate('不能；增益改为 10 时，可用闭环带宽不能取 1 MHz。',
+                                         '沿用原器件，把增益改为 10。能直接取原带宽吗？'))
+        self.assertTrue(offers_candidate('建议改为 8.2 kΩ。','如果改为 10 kΩ呢？'))
+        self.assertFalse(offers_candidate('1 MHz 单位增益带宽不能直接作为可用闭环带宽。'))
+
     def test_wrong_direction_and_extra_value_removed_after_recalculation(self):
         base = dict(pullup_ohm=2700, tolerance_pct=1, bus_pf=130, rise_limit_ns=300,
                     vpull_v=3.3, vol_max_v=.4, iol_ma=3)

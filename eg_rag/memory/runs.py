@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -24,7 +25,14 @@ class RunLog:
         self.data["events"].append({"kind": kind, "time": datetime.now(timezone.utc).isoformat(), **details})
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(temporary, self.path)
+        for attempt in range(5):
+            try:
+                os.replace(temporary, self.path)
+                break
+            except PermissionError as error:
+                if getattr(error, "winerror", None) not in (5, 32) or attempt == 4:
+                    raise
+                time.sleep(0.025 * 2**attempt)
         if self.monitor:
             self.monitor.record_run(self.data)
 

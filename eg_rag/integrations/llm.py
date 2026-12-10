@@ -108,7 +108,10 @@ def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_token
         if effort not in {"low", "high", "max"}:
             raise ValueError("reasoning_effort 必须为 low、high 或 max。")
         payload["thinking"] = {"type": "enabled"}
-        payload["reasoning_effort"] = effort
+        if config.get("_claim_support") and config.get("_short_verification"):
+            payload["thinking"] = {"type":"disabled"}
+        else:
+            payload["reasoning_effort"] = effort
     window = config.get('context_window_tokens')
     if config.get('_budget_context') and window is not None and config.get('provider') != 'local':
         reserve = config.get('context_output_tokens', 2048)

@@ -25,6 +25,16 @@ class DeepSeekTests(unittest.TestCase):
     def setUp(self):
         self.config = json.loads((ROOT / "config.example.json").read_text(encoding="utf-8"))
 
+    @patch.dict(os.environ, {"DEEPSEEK_API_KEY":"fixture"}, clear=True)
+    def test_truncated_verifier_retry_reserves_output_for_json(self):
+        with patch("eg_rag.integrations.llm.urllib.request.urlopen") as opened:
+            opened.return_value = response({"role":"assistant","content":"{}"})
+            transport([], {**self.config, "_claim_support":True, "_short_verification":True})
+            payload = json.loads(opened.call_args.args[0].data)
+            self.assertEqual(payload['thinking'], {'type':'disabled'})
+            self.assertEqual(payload['response_format'], {'type':'json_object'})
+            self.assertNotIn('tools',payload)
+
     @patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}, clear=True)
     def test_reserved_answer_turn_sends_no_tool_schema(self):
         with patch("eg_rag.integrations.llm.urllib.request.urlopen") as opened:

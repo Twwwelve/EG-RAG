@@ -20,14 +20,23 @@ def asks_for_candidate(question):
     text = re.sub(r'(?:手册|资料|厂商)(?:中|的)?(?:建议|推荐)(?:值)?|(?:建议|推荐)值', '', RATING.sub('',question))
     # "如何选择器件和电阻" requests selection criteria; a numeric offer is still checked on delivery.
     text = re.sub(r'(?:如何|怎样|怎么)选择', '', text)
+    supplied_change = re.search(r'如果|假设|现(?:在)?把|已经|换成|改为|设为|调整为', text)
+    explicit_choice = re.search(r'推荐|建议|请.{0,6}选择|给.{0,6}(阻值|取值|方案)', text)
+    if supplied_change and not explicit_choice and re.search(r'能否|是否|能.{0,5}吗|能据此|能直接', text):
+        return False
     return bool(PARAMETER.search(text) and ADVICE.search(text))
 
 
-def offers_candidate(answer):
+def offers_candidate(answer, question=''):
+    # An operating point explicitly supplied by the user may be repeated as a condition.
+    for match in re.finditer(r'(?:改为|设为|调整为|换成)\s*(\d+(?:\.\d+)?(?:\s*(?:[kMmunpµμ]?(?:Ω|Hz|V|A|F)|倍))?)', question):
+        condition = re.escape(match[1].strip())
+        answer = re.sub(r'(?:改为|设为|调整为|换成)\s*'+condition+r'\s*(?:时|后|的情况下)', '', answer)
+
     for clause in re.split(r'[。；;！？]', answer):
         if not AMOUNT.search(clause):
             continue
-        if ADVICE.search(RATING.sub('',clause)) or re.search(
+        if ADVICE.search(re.sub(r'可用(?=的?(?:闭环)?带宽)', '', RATING.sub('',clause))) or re.search(
             r'(?:电阻|电容|电感|上拉|阻值|\b[RC]\d*)\s*(?:宜|应|可)?(?:取|设为|至少|至多|[<>≤≥])', clause, re.I
         ):
             return True
