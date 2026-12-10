@@ -14,7 +14,7 @@ from eg_rag.config.settings import Configuration, effective_model
 from eg_rag.integrations.llm import api_chat
 from eg_rag.tools.knowledge import Knowledge
 from eg_rag.monitoring.runs import Monitor
-from eg_rag.tools import KNOWLEDGE_TOOLS, REVIEW_TOOL
+from eg_rag.tools import KNOWLEDGE_TOOLS, REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH
 
 
 def transport():
@@ -34,6 +34,7 @@ def main():
     parser.add_argument("--cases", type=Path, default=ROOT/"checks/cases/circuit_trace_cases.json")
     parser.add_argument("--live", action="store_true", required=True)
     parser.add_argument("--natural-only", action="store_true", help="只运行用户问题，跳过预设草稿对照。")
+    parser.add_argument("--manual-tools", action="store_true", help="允许生成阶段查厂商手册")
     args = parser.parse_args()
     remote = transport()
     folder = ROOT / "runtime/circuit-traces" / (args.provider + "-" + uuid4().hex[:10])
@@ -45,6 +46,8 @@ def main():
     knowledge = Knowledge(fixture)
     knowledge.index()
     tools = [tool for tool in KNOWLEDGE_TOOLS if tool["function"]["name"] in {"search_knowledge", "read_evidence"}] + [REVIEW_TOOL]
+    if args.manual_tools:
+        tools += [SOURCE_CATALOG, MANUFACTURER_SEARCH, next(t for t in KNOWLEDGE_TOOLS if t["function"]["name"] == "read_url")]
     names = {tool["function"]["name"] for tool in tools}
 
     def chat(messages, config):
@@ -58,12 +61,14 @@ def main():
         return reply
 
     cases = json.loads(args.cases.read_text(encoding="utf-8"))
+    sessions = {}
     monitor = Monitor(folder / "runtime/observability.sqlite3")
     print(folder, flush=True)
     for case in cases:
         previous = set((folder / "runs").glob("*.json"))
         try:
-            run_query(knowledge, case["question"], chat=chat)
+            session = sessions.setdefault(case["group"], uuid4().hex) if "group" in case else None
+            run_query(knowledge, case["question"], chat=chat, session_id=session)
         except (ValueError, RuntimeError, OSError):
             # Failed calls also have a finalized RunLog and belong in the denominator.
             pass
