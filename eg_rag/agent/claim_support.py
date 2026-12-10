@@ -59,7 +59,7 @@ def review_messages(request, *, compact=False):
 从给出的原文选句，保留条件，无需复制或逐句评判草稿，不能选没有依据的推论。
 对仍不能推出的问题用 {"block":段号,"verdict":"gap","target":"待判定的实板表现","need":"circuit",
 "missing":"缺失的现场参数"}。need 只能选一个：实板条件 circuit，手册规格 spec，其他依据 evidence。
-缺规格时还填 part 精确料号及 query 英文规格词。已反驳保证也应确认实际电路缺的条件。序号从1开始。只处理直接问题。'''
+缺规格时还填 part 精确料号及 query 英文规格词。已反驳保证也应确认实际电路缺的条件。序号从1开始。逐项覆盖用户的直接问题。若已足以回答“仅凭这些能否保证”，只追问缺的实板条件，不为未要求的后续设计另查规格。用户明确要求原厂表格时须核实原厂表格。'''
     return [
         {'role': 'system', 'content': prompt},
         {'role': 'user', 'content': json.dumps({**request, 'sources': indexed}, ensure_ascii=False)},
@@ -85,6 +85,8 @@ def checked_quotes(row, block, request):
             if type(line) is not int or not 1 <= line <= len(lines):
                 raise ValueError('摘录超出原文范围。')
             quote = lines[line - 1]
+            if line > 1 and re.match(r'^(?:前者|后者|两者|二者|the (?:former|latter)\b)', quote, re.I):
+                result.setdefault(key, []).append(lines[line - 2])
         else:
             quote = item.get('quote')
             if not isinstance(quote, str) or not quote.strip() or quote not in request['sources'][key]:

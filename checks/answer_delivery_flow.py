@@ -27,6 +27,30 @@ class AnswerDeliveryFlow(unittest.TestCase):
         self.kb = Knowledge(config)
         self.kb.install_circuit_notes()
 
+    def test_exact_part_lookup_moves_directly_to_verification(self):
+        stages = []
+        def client(messages, config):
+            if config.get('_claim_support'):
+                stages.append('check')
+                request = json.loads(messages[-1]['content'])
+                part_id, lines = next(iter(request['sources'].items()))
+                line = next(i for i,text in enumerate(lines, 1) if '脉宽' in text)
+                return {'content': json.dumps({'checks':[{'block':1,'verdict':'conditional',
+                                          'quotes':[{'id':part_id,'line':line}]}]})}
+            stages.append('search')
+            self.assertEqual(len(stages), 1)
+            return call('search_knowledge', part='NE555', query='单稳态脉宽')
+        result = run_query(self.kb,'查资料，NE555 的单稳态脉宽取决于什么？',chat=client)
+        self.assertEqual(stages, ['search','check'])
+        self.assertIn('脉宽',result['answer'])
+
+    def test_conditional_quote_retains_its_referent(self):
+        key = '1'*24
+        request = support_request('输出类型？', '['+key+']', {key:{'text':'甲推挽，乙开漏。后者可共享。'}}, [])
+        reply = {'checks':[{'block':1,'verdict':'conditional','quotes':[{'id':key,'line':2}]}]}
+        result = assess_claims(json.dumps(reply),request)
+        self.assertIn('乙开漏。 后者可共享。',result['kept'][0]['text'])
+
     def test_wrong_direction_and_extra_value_removed_after_recalculation(self):
         base = dict(pullup_ohm=2700, tolerance_pct=1, bus_pf=130, rise_limit_ns=300,
                     vpull_v=3.3, vol_max_v=.4, iol_ma=3)

@@ -143,6 +143,8 @@ class OnlineReviewer:
                 self.submit(run['run_id'],config)
 
     def submit(self, run_id, config, *, manual=False):
+        if self.stop.is_set():
+            raise ValueError('自动评审服务已关闭。')
         run = self.monitor.run(run_id)
         if run['status'] != 'completed' or not run.get('answer'):
             raise ValueError('需要已完成且带有回答快照的运行记录。')

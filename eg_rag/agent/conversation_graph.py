@@ -236,6 +236,23 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if (state.get('lookup_ids') and (lookup or models(state['question'])) and not cad and not imported
                 and not state.get('review_required') and not asks_for_candidate(state['question'])):
             final_answer |= state['model_calls'] >= max(1, maximum - 3)
+        # A fresh, explicitly requested part lookup can go straight to evidence adjudication.
+        question = state['question']
+        if (state['model_calls'] == 1 and not state.get('turns') and state['messages'][-1]['role'] == 'tool'
+                and not (cad or imported or state.get('review_required') or asks_for_candidate(question)
+                         or state.get('condition_errors') or knowledge.config.get('goal_mode'))
+                and re.search(r'查|检索|look up|consult', question, re.I)
+                and not re.search(r'计算|复算|设计一个|生成|编写|代码|文件|https?://', question, re.I)):
+            parts = models(question)
+            calls = next((m.get('tool_calls', []) for m in reversed(state['messages']) if m['role']=='assistant'), [])
+            hits = [state['evidence'][key] for key in state.get('lookup_ids', [])]
+            matching = [h for h in hits if parts & models(h.get('title','')+' '+h.get('path','')) and h.get('text')]
+            if (len(parts)==1 and matching and calls and
+                    all(c['function']['name']=='search_knowledge' for c in calls)):
+                ids = ' '.join('['+h['id']+']' for h in matching[:4])
+                emit('direct_evidence_check', sources=min(4,len(matching)))
+                return {'messages':[*state['messages'],{'role':'assistant','content':ids}],
+                        'status':'direct_check'}
         if final_answer:
             context += '\n本轮为最终答复。依据已有工具回执的结果、单位及来源直接回答；缺失的检查写明未核实。'
         messages = [{"role": "system", "content": selected_prompt}, {"role": "system", "content": context}, *state["messages"][1:]]
@@ -535,9 +552,12 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         incomplete = False
         try:
             request = manual or support_request(state['question'], draft, hits, state.get('reviews', []))
+            if state.get('status') == 'direct_check':
+                request['source_info'] = {key:{field:hits[key].get(field) for field in ('path','page','source_url')}
+                                          for key in request['sources']}
             if remaining <= 0:
                 raise ValueError('本轮调用预算已耗尽。')
-            messages = review_messages(request, compact=state.get('support_retried', False))
+            messages = review_messages(request, compact=state.get('support_retried', False) or state.get('status')=='direct_check')
             emit('model_started', purpose='claim_support', final_answer=False)
             remaining -= 1
             updates['model_calls'] = state['model_calls'] + 1
@@ -593,6 +613,11 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                                   'gaps':[g for i,g in enumerate(previous['gaps']) if i not in resolved],
                                   'rejected':previous['rejected']})
         if not error and (result['kept'] or result['gaps']):
+            if (state.get('status') == 'direct_check' and not result['kept'] and remaining >= 2
+                    and any(g['need']=='evidence' for g in result['gaps'])):
+                missing = '、'.join(g['missing'] for g in result['gaps'] if g['need']=='evidence')
+                return {**updates, 'status':'needs_revision', 'messages':[*state['messages'][:-1],
+                        {'role':'system', 'content':'初次检索不足以回答问题。请针对以下缺口检索：'+missing}]}
             if any(g['need']=='spec' for g in result['gaps']):
                 return {**updates, 'claim_result':result, 'status':'find_manual'}
             return finish_claims(result)
@@ -673,6 +698,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         return {**common, 'messages':[*state['messages'][:-1],{'role':'assistant','content':answer}], 'status':'validated'}
 
     def route(state):
+        if state.get("status")=="direct_check" and not state["messages"][-1].get("tool_calls"):
+            return "verify_support"
         if state["messages"][-1].get("role") == "system":
             return "model"
         return "tools" if state["messages"][-1].get("tool_calls") else "validate"
