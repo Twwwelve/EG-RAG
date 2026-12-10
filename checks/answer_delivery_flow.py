@@ -8,7 +8,7 @@ from pathlib import Path
 from eg_rag.agent import run_query
 from eg_rag.tools.answer_checks import asks_for_candidate, candidate_receipt, citation_gap, offers_candidate
 from eg_rag.tools.circuit_review import calculate
-from eg_rag.agent.claim_support import assess_claims, check_verdict, support_request
+from eg_rag.agent.claim_support import assess_claims, check_verdict, deliver_claims, support_request
 from eg_rag.tools.knowledge import Knowledge
 
 
@@ -227,6 +227,70 @@ class AnswerDeliveryFlow(unittest.TestCase):
                 else:
                     fetch.assert_called_once()
                 self.assertIn(raw['id'] if outcome=='success' else '尚未核实',run['answer'])
+
+    def test_lm393_limit_requires_its_temperature_row(self):
+        key = 'a'*24
+        original = ('Classic LM393, VCC = 5 V.\n'
+                    'Input common-mode upper limit at 25 °C: VCC − 1.5 V.\n'
+                    'Input common-mode upper limit over operating temperature: VCC − 2 V.')
+        question = 'LM393 的输入共模上限是多少？'
+        request = support_request(question, f'输入共模上限为 VCC − 2 V [{key}]',
+                                  {key:{'text':original}}, [])
+        request['source_info'] = {key:{'page':6}}
+        numeric = {'block':1, 'verdict':'supported', 'span':'输入共模上限为 VCC − 2 V',
+                   'quotes':[{'id':key,'line':3}]}
+        bare = assess_claims(json.dumps({'checks':[numeric]}), request)
+        self.assertFalse(bare['kept'])
+        self.assertEqual(bare['gaps'][0]['need'], 'spec')
+        numeric['scope'] = {'kind':'max', 'conditions':[{'id':key,'line':1}, {'id':key,'line':3}]}
+        checked = assess_claims(json.dumps({'checks':[numeric]}), request)
+        self.assertIn('over operating temperature', checked['kept'][0]['text'])
+        self.assertIn('VCC = 5 V', checked['kept'][0]['text'])
+        self.assertNotIn('1.5 V', checked['kept'][0]['text'])
+
+    def test_tlv755p_does_not_ask_for_resolved_minimum_or_given_voltage(self):
+        key = 'a'*24
+        question = 'TLV755P 输出 3.3 V，选的电容能保证稳定吗？'
+        request = support_request(question, f'最低有效电容为 0.47 µF [{key}]',
+                                  {key:{'text':'最低有效电容为 0.47 µF'}}, [])
+        rows = [
+            {'block':1, 'verdict':'supported', 'span':'最低有效电容为 0.47 µF',
+             'quotes':[{'id':key,'line':1}], 'resolves':['manual_min_capacitance'],
+             'supplied':[{'key':'board_output_voltage','quote':'输出 3.3 V'},
+                         {'key':'board_cap_bias_curve','quote':'实测偏压曲线已知'}]},
+            *[{'block':1,'verdict':'gap','need':'circuit','target':'电容稳定性','key':name,'missing':label}
+              for name,label in [('manual_min_capacitance','手册最低值'),('board_output_voltage','实板输出电压'),
+                                 ('board_cap_bias_curve','实装电容的偏压降额曲线')]],
+        ]
+        checked = assess_claims(json.dumps({'checks':rows}), request)
+        answer = deliver_claims(checked['kept'], checked['gaps'], checked['rejected'])
+        self.assertIn('0.47 µF', answer)
+        self.assertIn('请补充：实装电容的偏压降额曲线', answer)
+        self.assertNotIn('手册最低值', answer)
+        self.assertNotIn('实板输出电压', answer)
+
+    def test_manual_followup_rechecks_previously_cited_source_before_replying(self):
+        key = 'a'*24
+        raw = {'id':key, 'title':'NE555', 'path':'manual.pdf', 'page':5,
+               'text':'传播时间取决于供电与负载。'}
+        receipt_questions = []
+
+        def chat(messages, config):
+            if config.get('_claim_support'):
+                request = json.loads(messages[-1]['content'])
+                receipt_questions.append(request['question'])
+                return {'content':json.dumps({'checks':[{'block':1, 'verdict':'conditional',
+                        'quotes':[{'id':key,'line':1}]}]})}
+            if messages[-1]['role']=='user' and 'NE555' in messages[-1]['content']:
+                return call('read_evidence',chunk_id=key)
+            return {'content':f'传播时间取决于供电与负载。 [{key}]'}
+
+        with patch.object(self.kb,'read',return_value=raw) as read:
+            run_query(self.kb, '查 NE555 手册，传播时间由什么决定？', session_id='scope', chat=chat)
+            run = run_query(self.kb, '沿用刚才的器件，负载的影响能否忽略？', session_id='scope', chat=chat)
+        self.assertEqual(read.call_count, 2)
+        self.assertEqual(len(receipt_questions), 2)
+        self.assertIn('传播时间取决于供电与负载', run['answer'])
 
     def test_truncated_review_retries_same_draft_within_turn_budget(self):
         hit = self.kb.search('SN74LVC1G17', limit=1)[0]

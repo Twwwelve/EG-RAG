@@ -458,8 +458,22 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         draft = state['messages'][-1]['content']
         question = state['question']
         hits = {k:state['evidence'][k] for k in state.get('lookup_ids', []) if k in state['evidence']}
+        previous = (state.get('turns') or [{}])[-1]
+        continued_manual = bool(
+            not LOOKUP.search(question)
+            and re.search(r'沿用|上一轮|刚才|接着|这档|该数值|该典型值', question)
+            and not requested_cad(question)
+            and any(item.get('page') for item in previous.get('evidence', []))
+        )
+        if continued_manual:
+            cited = set(CITATION.findall(previous.get('answer', '')))
+            references = ' '.join(f'[{key}]' for key in dict.fromkeys(CITATION.findall(draft)) if key in cited)
+            hits, missing = reconcile_citations(knowledge, references, hits)
+            if references:
+                emit('citation_validation', missing=missing, reused=len(hits) - len(state.get('lookup_ids', [])))
         device_answer = models(question) or models(CITATION.sub('', draft))
         strict = bool(LOOKUP.search(question) or state.get('support_required')
+                      or continued_manual and hits
                       or (hits or CITATION.search(draft)) and device_answer)
         reviews = state.get('reviews', [])
         requested = asks_for_candidate(question)
@@ -533,7 +547,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if checked:
             return {'messages':[*state['messages'][:-1],{'role':'assistant','content':checked}], 'status':'validated'}
         if strict and hits:
-            return {'status':'needs_support', 'unchecked_proposal':unchecked_proposal}
+            return {'status':'needs_support', 'unchecked_proposal':unchecked_proposal,
+                    'evidence':{**state['evidence'], **hits}, 'lookup_ids':list(hits)}
         evidence, missing = reconcile_citations(knowledge, state['messages'][-1]['content'], state['evidence'])
         emit('citation_validation', missing=missing, reused=len(evidence)-len(state['evidence']))
         if not missing:
@@ -562,6 +577,12 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         try:
             saved_request = state.get('direct_request') if state.get('status')=='retry_support' else None
             request = manual or saved_request or support_request(state['question'], draft, hits, state.get('reviews', []))
+            if not manual and not saved_request:
+                request['source_info'] = {key:{field:hits[key].get(field) for field in ('path','page','source_url')}
+                                          for key in request['sources']}
+                if state.get('turns'):
+                    request['previous_question'] = state['turns'][-1]['question']
+                    request['user_conditions'] = [turn['question'] for turn in state['turns'][-4:-1]]
             questions = evidence_questions(state['question'])
             long_lookup = (state.get('lookup_ids') and not state.get('reviews') and
                            not state.get('unchecked_proposal') and not state.get('review_required') and
@@ -571,10 +592,6 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 request['questions'] = questions
                 # Keep conditions in the full question; every requested conclusion has its own receipt.
                 request['blocks'] = [dict(block=i,text=q,ids=list(request['sources'])) for i,q in enumerate(questions,1)]
-                if state.get('turns'):
-                    request['previous_question'] = state['turns'][-1]['question']
-                request['source_info'] = {key:{field:hits[key].get(field) for field in ('path','page','source_url')}
-                                          for key in request['sources']}
             if remaining <= 0:
                 raise ValueError('本轮调用预算已耗尽。')
             messages = review_messages(request, compact=state.get('support_retried', False) or state.get('status')=='direct_check')
@@ -630,6 +647,10 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             if error:
                 return finish_claims(previous)
             resolved = {manual['blocks'][c['block']-1]['gap_index'] for c in result['kept']}
+            for item in result['kept']:
+                gap = previous['gaps'][manual['blocks'][item['block']-1]['gap_index']]
+                if gap.get('key'):
+                    item['resolves'].append(gap['key'])
             return finish_claims({'kept':previous['kept'] + result['kept'],
                                   'gaps':[g for i,g in enumerate(previous['gaps']) if i not in resolved],
                                   'rejected':previous['rejected']})
@@ -677,8 +698,11 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             return value
 
         looked_up = {}
+        resolved = {key for item in result['kept'] for key in item.get('resolves', [])}
         for i, gap in enumerate(result['gaps']):
             if gap['need'] not in ('spec','evidence') or not gap.get('block'):
+                continue
+            if gap.get('key') in resolved:
                 continue
             part = gap['part'].upper().strip()
             if part not in parts and len(requested_parts)==1 and models(gap['target']) <= requested_parts:
@@ -715,7 +739,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if blocks and state['model_calls'] < knowledge.config.get('max_model_calls',6):
             metadata = {key:{field:evidence[key].get(field) for field in ('title','heading','page')} for key in sources}
             return {**common, 'manual_request':{'manual':True,'question':state['question'],'blocks':blocks,
-                                                 'sources':sources,'source_info':metadata},
+                                                 'sources':sources,'source_info':metadata,
+                                                 'previous_question':(state.get('turns') or [{}])[-1].get('question','')},
                     'status':'retry_support'}
         answer = deliver_claims(result['kept'],result['gaps'],result['rejected'])
         return {**common, 'messages':[*state['messages'][:-1],{'role':'assistant','content':answer}], 'status':'validated'}
