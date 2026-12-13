@@ -145,7 +145,9 @@ class Knowledge:
         db.execute('DELETE FROM datasheet_rows WHERE path=?', (key,))
         for record in records:
             locator = f"{record['page']}:{record['table']}:{record['row']}"
-            identity = f'{key}\n{digest}\nspec:{VERSION}:{locator}'
+            # Existing single-group IDs remain valid in saved conversations.
+            group = f":{record['group']}" if 'group' in record else ''
+            identity = f'{key}\n{digest}\nspec:1:{locator}{group}'
             chunk_id = hashlib.sha256(identity.encode()).hexdigest()[:24]
             text = evidence_text(record)
             db.execute('INSERT INTO chunks VALUES (?,?,?,?,?,?,?)',
@@ -291,6 +293,7 @@ class Knowledge:
         """Import a cloud snapshot transactionally, then return bounded evidence."""
         from urllib.parse import urlsplit, urlunsplit
         from ..integrations.cloud import fetch_document
+        from ..integrations.datasheets import VERSION
         if not isinstance(url, str) or not url.startswith('https://') or len(url) > 4096:
             raise ValueError('url 必须是公开 HTTPS 链接。')
         parts = urlsplit(url)
@@ -307,11 +310,21 @@ class Knowledge:
         db = self.connect()
         try:
             previous = db.execute('SELECT metadata FROM remote_sources WHERE path=?', (key,)).fetchone()
-            cached = bool(previous and not refresh)
+            previous_metadata = json.loads(previous[0]) if previous else None
+            stale_pdf = previous_metadata and previous_metadata.get('kind') == 'pdf' and not db.execute(
+                'SELECT 1 FROM datasheet_index WHERE path=? AND version=?', (key, VERSION)
+            ).fetchone()
+            cached = bool(previous and not refresh and not stale_pdf)
             if cached:
-                metadata = json.loads(previous[0])
+                metadata = previous_metadata
             else:
-                metadata, segments = fetch_document(url)
+                try:
+                    metadata, segments = fetch_document(url)
+                except (ValueError, OSError):
+                    if not stale_pdf or refresh:
+                        raise
+                    metadata, segments, cached = previous_metadata, [], True
+            if not cached:
                 records = metadata.pop('spec_rows', [])
                 if title:
                     metadata['title'] = title
@@ -363,7 +376,7 @@ class Knowledge:
             db.close()
 
     def rank_datasheet_rows(self, db, path, page, query, limit):
-        from .datasheet_values import condition_assignments
+        from .datasheet_values import condition_assignments, condition_covers, parameter_symbols
         from .engineering_retrieval import models
 
         terms = set(tokens(query)) - {'of','the','and','or','at','in','min','max','typ','test','conditions',
@@ -375,19 +388,21 @@ class Knowledge:
         for row in db.execute('''SELECT c.*, s.record FROM datasheet_rows s JOIN chunks c ON s.id=c.id
                                  WHERE s.path=? AND (? IS NULL OR c.page=?) ORDER BY c.rowid''', (path, page, page)):
             spec = json.loads(row['record'])
-            parameter = len(terms.intersection(tokens(spec['parameter'])))
+            symbols = {name.casefold() for name in parameter_symbols(spec)}
+            parameter = len(terms.intersection(tokens(spec['parameter']))) + 4 * len(terms & symbols)
             if not parameter:
                 continue
             context = len(terms.intersection(tokens(f"{spec['section']} {spec['conditions']}")))
             applicable = condition_assignments(spec['defaults']) | condition_assignments(spec['conditions'])
             matches_condition = applicable.keys() & explicit.keys()
-            mismatch = sum(applicable[key] != explicit[key] for key in matches_condition)
+            mismatch = sum(not condition_covers(applicable[key], explicit[key]) for key in matches_condition)
+            exact = sum(applicable[key] == explicit[key] for key in matches_condition)
             variants = models(spec['parameter'] + ' ' + spec['conditions'])
             if parts and variants and parts.isdisjoint(variants):
                 mismatch += 1
             if full_temp and spec['conditions'].count('°C') >= 2:
                 context += 3
-            matches.append(((-mismatch, parameter, context, len(matches_condition)), row))
+            matches.append(((-mismatch, parameter, exact, context, len(matches_condition)), row))
         matches.sort(key=lambda pair: pair[0], reverse=True)
         evidence = []
         for _, row in matches[:limit]:

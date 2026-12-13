@@ -2,10 +2,12 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from eg_rag.agent.claim_support import assess_claims, deliver_claims, evidence_questions, support_request
-from eg_rag.tools.datasheet_values import supported_quantities
+from eg_rag.agent.datasheet_delivery import available_columns
+from eg_rag.tools.datasheet_values import condition_assignments, condition_covers, supported_quantities
 from eg_rag.tools.knowledge import Knowledge
 
 try:
@@ -15,6 +17,100 @@ except ImportError:
 
 
 class DatasheetClaims(unittest.TestCase):
+    def test_recovers_each_requested_column_from_the_matching_condition_row(self):
+        room, hot, near_rail, other = ('a'*24,'b'*24,'c'*24,'d'*24)
+        full = '全温最大值是多少'
+        question = '查 ZX410。VS=5 V、TA=25 °C，按表头默认工况，VOS 典型值是多少？最大值是多少？' + full
+        spec = {'section':'Electrical Characteristics','parameter':'VOS Input offset voltage','unit':'mV',
+                'limits':{'typical':'±0.7','max':'±1.2'},'conditions':'VS = 5 V',
+                'defaults':'TA = -40 °C to 125 °C, VCM = VS/2. Typical values are at TA = 25 °C.',
+                'footnotes':[]}
+        specs = {
+            room: {**spec,'conditions':'VS = 5 V, TA = 25 °C'},
+            hot: {**spec,'limits':{'max':'±3.1'},'conditions':'VS = 5 V, TA = -40 °C to 125 °C'},
+            near_rail: {**spec,'limits':{'typical':'±4.6','max':'±5.3'},'conditions':'VS = 5 V, TA = 25 °C, VCM = (V+) - 0.1 V'},
+            other: {**spec,'limits':{'max':'±0.1'},'conditions':'VS = 5 V, TA = 25 °C'},
+        }
+        questions = evidence_questions(question)
+        request = {'question':question, 'questions':questions, 'sources':{key:'Specification' for key in specs},
+                   'source_info':{key:{'spec':value,'path':'ZX410.pdf' if key != other else 'ZX411.pdf','page':5}
+                                  for key,value in specs.items()},
+                   'blocks':[{'block':i,'text':q,'ids':list(specs)} for i,q in enumerate(questions,1)]}
+        checks = [{'block':1,'verdict':'table','source':room,'columns':['typical']},
+                  {'block':2,'verdict':'gap','need':'spec','target':'最大值','missing':'最大值'},
+                  {'block':3,'verdict':'table','source':room,'columns':['max']}]
+        result = assess_claims(json.dumps({'checks':checks}), request)
+        answer = deliver_claims(**result)
+        self.assertEqual(len(questions), 3)
+        self.assertFalse(result['gaps'] or result['rejected'])
+        self.assertIn(f'典型值 ±0.7 mV，最大值 ±1.2 mV [{room}]', answer)
+        self.assertIn(f'最大值 ±3.1 mV [{hot}]', answer)
+        self.assertNotIn(near_rail, answer)
+        self.assertNotIn(other, answer)
+
+    def test_temperature_change_covers_an_interval_and_keeps_previous_load(self):
+        room, narrow, wide, wrong, raw = ('a'*24,'b'*24,'c'*24,'d'*24,'e'*24)
+        spec = {'section':'Electrical Characteristics','parameter':'IGND Ground current','unit':'nA',
+                'limits':{'max':'16'}, 'conditions':'IOUT=0 mA, TJ = 25 °C','defaults':'VIN = 3 V','footnotes':[]}
+        specs = {room:spec,
+                 narrow:{**spec,'conditions':'IOUT=0 mA, TJ = -40 °C to +85 °C','limits':{'max':'23'}},
+                 wide:{**spec,'conditions':'IOUT=0 mA, TJ = -40 °C to +125 °C','limits':{'max':'41'}},
+                 wrong:{**spec,'conditions':'IOUT=300 mA, TJ = -40 °C to +125 °C','limits':{'max':'900'}}}
+        question = '同一款电源，电压和负载不变，结温范围改为 −40 至 +125 °C。还能沿用刚才的 IGND 最大值吗？请给全温的 IGND 最大值。'
+        questions = evidence_questions(question)
+        sources = {key:'Manual' for key in [*specs, raw]}
+        request = {'question':question, 'questions':questions, 'sources':sources,
+                   'previous_question':'ZX410，VIN=3 V、IOUT=0 mA、TJ=25 °C 时 IGND 最大值是多少？',
+                   'previous_specs':[room],
+                   'source_info':{key:{'spec':data,'path':'ZX410.pdf','page':5} for key,data in specs.items()},
+                   'blocks':[{'block':i,'text':q,'ids':list(sources)} for i,q in enumerate(questions,1)]}
+        checks = [{'block':1,'verdict':'table','source':raw,'operation':'reuse','previous':room},
+                  {'block':2,'verdict':'table','source':wrong,'columns':['max']}]
+        result = assess_claims(json.dumps({'checks':checks}), request)
+        answer = deliver_claims(**result)
+        self.assertFalse(result['gaps'] or result['rejected'])
+        self.assertIn('不能直接沿用', answer)
+        self.assertIn(f'最大值 41 nA [{wide}]', answer)
+        self.assertEqual(answer.count('最大值 41 nA'), 1)
+        self.assertNotIn(wrong, answer)
+        self.assertNotIn(narrow, answer)
+        temp = condition_assignments(question)['TJ']
+        self.assertTrue(condition_covers(temp, condition_assignments('TJ=25 °C')['TJ']))
+        self.assertFalse(condition_covers(condition_assignments('TJ = -40 °C to 85 °C')['TJ'], temp))
+
+    def test_typical_column_is_not_promoted_to_a_temperature_range_guarantee(self):
+        spec = {'limits':{'typical':'8','max':'12'}, 'defaults':'All typical values are at TJ = 25 °C.',
+                'footnotes':[], 'parameter':'Output current', 'section':'Electrical Characteristics',
+                'unit':'mA', 'conditions':'TJ = -40 °C to 125 °C'}
+        target = '全温的典型值是多少'
+        key = 'a'*24
+        request = {'question':'TJ = -40 至 125 °C', 'questions':[target],
+                   'blocks':[{'block':1,'text':target,'ids':[key]}],
+                   'sources':{key:'TYP 8 mA'}, 'source_info':{key:{'page':4,'spec':spec}}}
+        self.assertEqual(available_columns(spec, request, target), {'max'})
+        receipt = {'block':1,'verdict':'conditional','quotes':[{'id':key,'line':1}],
+                   'scope':{'kind':'typical','conditions':[]}}
+        self.assertFalse(assess_claims(json.dumps({'checks':[receipt]}), request)['kept'])
+        request['question'] = 'TJ=25 °C'
+        self.assertEqual(available_columns(spec, request, '典型和最大值是多少'), {'typical','max'})
+
+    def test_guarantee_checks_an_explicit_receiver_threshold_against_the_minimum(self):
+        key = 'a'*24
+        question = 'ZX410 接收端要求至少 3.90 V。VOH 最小值是多少？能保证满足接收端要求吗？'
+        questions = evidence_questions(question)
+        spec = {'section':'Electrical Characteristics','parameter':'VOH High level output voltage','unit':'V',
+                'limits':{'min':'3.80','typical':'4.30'},'conditions':'VCC = 4.5 V, IOH = -8 mA, TA = 85 °C',
+                'defaults':'','footnotes':[]}
+        request = {'question':question, 'questions':questions, 'sources':{key:'Manual row'},
+                   'source_info':{key:{'spec':spec,'path':'ZX410.pdf'}},
+                   'blocks':[{'block':i,'text':q,'ids':[key]} for i,q in enumerate(questions,1)]}
+        result = assess_claims('{"checks":[]}', request)
+        self.assertFalse(result['gaps'])
+        answer = deliver_claims(**result)
+        self.assertIn('无法保证满足 3.90 V', answer)
+        self.assertIn('TA = 85 °C', answer)
+        self.assertNotIn('4.30 V', answer)
+
     def test_structured_rows_survive_draft_and_reply_without_repeating_values(self):
         raw, table = 'a'*24, 'b'*24
         hits = {raw:{'text':'Long plain text'}, table:{'text':'MAX 14 mV', 'spec':True}}
@@ -51,6 +147,7 @@ class DatasheetClaims(unittest.TestCase):
         row['value'] = '3.8 V'
         spec['section'] = 'Absolute Maximum Ratings'
         spec['limits'] = {'max':'4'}
+        request['blocks'][0]['text'] = '是否超出绝对最大额定'
         result = assess_claims(json.dumps({'checks':[row]}), request)
         self.assertIn('无法据此保证功能正常', deliver_claims(**result))
         self.assertFalse(result['gaps'])
@@ -242,6 +339,60 @@ class DatasheetClaims(unittest.TestCase):
 
 @unittest.skipIf(pymupdf is None, 'PDF extras unavailable')
 class DatasheetCache(unittest.TestCase):
+    def test_only_inherits_a_cell_when_its_geometry_spans_the_next_row(self):
+        from eg_rag.integrations.datasheets import table_specs
+
+        grid = [
+            ['PARAMETER', None,'TEST CONDITIONS','MIN','MAX','UNIT'],
+            ['IIN','Input A','VI = 3 V','','2','μA'],
+            ['ILEAK',None,'VI = 0 V','','3','μA'],
+            [None,None,'VI = 5 V','','4',None],
+        ]
+        rows = []
+        for i in range(len(grid)):
+            top = i * 20
+            cells = [(x,top,x+20,top+20) for x in range(0,120,20)]
+            for j, value in enumerate(grid[i]):
+                if value is None:
+                    cells[j] = None
+            if i == 2:
+                cells[0], cells[5] = (0,top,40,top+40), (100,top,120,top+40)
+            rows.append(SimpleNamespace(bbox=(0,top,120,top+20),cells=cells))
+        table = SimpleNamespace(rows=rows,extract=lambda: grid)
+        words = [(64,4,76,14,'MIN'),(84,4,96,14,'MAX')]
+        words += [(86,20*i+4,94,20*i+14,value) for i,value in enumerate(('2','3','4'),1)]
+
+        results = list(table_specs(table, words, 'Electrical Characteristics', '', {}))
+
+        self.assertEqual([r['parameter'] for r in results], ['IIN Input A','ILEAK','ILEAK'])
+        self.assertEqual([r['limits']['max'] for r in results], ['2','3','4'])
+
+    def test_pdf_keeps_independent_min_typ_max_for_merged_temperature_headers(self):
+        from eg_rag.integrations.datasheets import page_specs
+
+        with pymupdf.open() as document:
+            page = document.new_page()
+            page.insert_text((50, 63), '5.1 Electrical Characteristics')
+            page.insert_text((50, 81), 'over recommended operating free-air temperature range')
+            xs = (50, 145, 230, 270, 310, 350, 390, 430, 470, 520)
+            for x in (50, 145, 230, 350, 470, 520):
+                page.draw_line((x, 100), (x, 163))
+            for x in (270, 310, 390, 430):
+                page.draw_line((x, 121), (x, 163))
+            for y in (100, 142, 163):
+                page.draw_line((50, y), (520, y))
+            page.draw_line((230, 121), (470, 121))
+            for x, label in ((53,'PARAMETER'),(149,'TEST CONDITIONS'),(234,'TA = 25°C'),(354,'-40°C to 125°C'),(474,'UNIT')):
+                page.insert_text((x, 114), label, fontsize=8)
+            for x, label in zip(xs[2:8], ('MIN','TYP','MAX','MIN','TYP','MAX')):
+                page.insert_text((x+4, 134), label, fontsize=8)
+            for x, label in zip(xs, ('Input voltage','VDD = 5 V','1','2','3','0.5','','3.5','V')):
+                page.insert_text((x+4, 154), label, fontsize=8)
+            rows = list(page_specs(page, page.get_text(sort=True)))
+        self.assertEqual([r['limits'] for r in rows], [{'min':'1','typical':'2','max':'3'}, {'min':'0.5','max':'3.5'}])
+        self.assertEqual([r['conditions'] for r in rows], ['VDD = 5 V, TA = 25°C','VDD = 5 V, TA = -40°C to 125°C'])
+        self.assertEqual(len({r['group'] for r in rows}), 2)
+
     @staticmethod
     def pdf(value):
         with pymupdf.open() as document:

@@ -3,9 +3,10 @@ import hashlib
 import json
 import re
 
-VERSION = 'engineering-v3'
+VERSION = 'engineering-v4'
 DASHES = str.maketrans({'−': '-', '–': '-', '—': '-'})
-MODEL = re.compile(r'(?<![a-z0-9])(?:[a-z]{2,}\d{2,}|(?:[123]N|2S[ABCDJK]|74[A-Z]{1,4})\d+)[a-z0-9]*(?:-[a-z0-9]+)*(?![a-z0-9])', re.I | re.ASCII)
+MODEL = re.compile(r'(?<![a-z0-9])(?:[a-z]{2,}(?:\d{2,}|\d[a-z]+\d+)|(?:[123]N|2S[ABCDJK]|74[A-Z]{1,4})\d+)'
+                   r'[a-z0-9]*(?:-[a-z0-9]+)*(?![a-z0-9])', re.I | re.ASCII)
 PACKAGE = re.compile(r'(?<![a-z0-9])(?:WSON|SOT|SOIC|VSSOP|TSSOP|QFN|DFN|DIP|BGA)(?:[-‑– ]?\d+(?:-\d+)*)?(?![a-z0-9])', re.I | re.ASCII)
 DEGREES = r'(?:°\s*C|℃|摄氏度|度|C(?![a-zA-Z]))'
 NUMBER = r'[+\-]?\d+(?:\.\d+)?'

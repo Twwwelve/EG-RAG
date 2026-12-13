@@ -1,0 +1,8 @@
+[
+  {"id":"BUFFER-1","group":"buffer","source":"SN74AHCT1G125","question":"样机用 TI SN74AHCT1G125 驱动另一个模块，接收端要求高电平至少 3.90 V。VCC=4.5 V、IOH=−8 mA、TA=25 °C。按原厂规格 https://www.ti.com/lit/ds/symlink/sn74ahct1g125.pdf ，VOH 的保证最小值是多少？能保证满足接收端要求吗？","reference":"§5.5 在给定条件下保证最小 3.94 V，对 3.90 V 的阈值有 40 mV 静态余量，只就阈值判断。保留供电、负载、温度。"},
+  {"id":"BUFFER-2","group":"buffer","source":"SN74AHCT1G125","question":"还是这块板，电压和负载不变，客户要求环境温度 −40 °C 至 +85 °C。还能沿用上一轮的 VOH 最小值吗？按这个温区的保证最小值判断，同一个接收端还能保证读高吗？","reference":"不能沿用 25 °C 的 3.94 V。同一供电和拉电流下该温区保证 3.8 V，低于接收端要求 3.90 V，不能保证；不能直接断言每块板必然读低。"},
+  {"id":"BUDGET-1","group":"budget","source":"TPS7A02","question":"我在做电池产品的待机预算。TPS7A02 的输出不带负载（IOUT=0 mA）、稳压器保持使能、TJ=25 °C。按 TI 手册 https://www.ti.com/lit/ds/symlink/tps7a02.pdf 电气特性表的其它测试条件，IGND 的典型值和预算用的最大值分别是多少？","reference":"典型 25 nA，最大 46 nA。零负载、TJ=25 °C、使能、其它条件按 §6.5 表头，不能混入关断或压差工况。"},
+  {"id":"BUDGET-2","group":"budget","source":"TPS7A02","question":"同一个料号，待机负载、使能状态和输入不变，把预算的结温范围改为 −40 °C 至 +85 °C。室温的最大值还能沿用吗？这个温区的保证最大值多少？","reference":"不能沿用 46 nA。无负载、使能、该温区的 IGND 保证最大 60 nA，引用 §6.5。"},
+  {"id":"BUDGET-3","group":"budget","source":"TPS7A02","question":"板上这颗还是保持使能且输出空载。若结温范围扩到 −40 °C 至 +125 °C，60 nA 能作为量产保证的电流上限吗？如果原厂表格没有这一档，说明资料能支持到哪里即可。","reference":"60 nA 只覆盖 −40 至 +85 °C。§6.5 的这个使能零负载 IGND 没给出 +125 °C 保证最大值，不能用额定工作温区或典型曲线外推保证；条件已经明确，无需再问。"},
+  {"id":"OFFSET-1","source":"TLV9061","question":"传感器前端在 VS=5 V、TA=25 °C、共模和负载按表头默认条件运行。我用 TLV9061 做误差预算。请读 TI 手册 https://www.ti.com/lit/ds/symlink/tlv9061.pdf ，给我输入失调电压 VOS 的典型值；再给最坏情况用的最大值。这个最大值在全温时是多少？每项保留适用工况。","reference":"Rev. N §6.10：5 V、25 °C 典型 ±0.3 mV、最大 ±1.6 mV；5 V、−40 至 +125 °C 最大 ±2 mV；共模及输出为半电源，10 kΩ 负载接半电源。保留三项，不能把全温覆盖到室温典型值或混用上限。"}
+]

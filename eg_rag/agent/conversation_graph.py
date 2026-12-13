@@ -14,10 +14,28 @@ from ..memory.conditions import Conditions, FIELDS
 from .harness import DISPUTE, cad_target, design_enabled, needs_candidate_search, requested_cad, request_context, reconcile_citations, needs_engineering_context
 from ..tools.circuit_review import missing_review, requested_methods
 from ..tools.calculation_inputs import InputMismatch
-from .claim_support import CITATION, changed_row_claim, evidence_questions, assess_claims, deliver_claims, review_messages, support_request, unverified_answer
-from .datasheet_delivery import FOLLOWUP
+from .claim_support import CITATION, changed_row_claim, evidence_questions, assess_claims, deliver_claims, grounded_table_checks, review_messages, support_request, unverified_answer
+from .datasheet_delivery import FOLLOWUP, requested_columns
 from ..tools.engineering_retrieval import models
 from ..tools.answer_checks import ELECTRICAL_AMOUNT, LOOKUP, asks_for_candidate, offers_candidate, citation_gap, recommendation_text
+
+PDF_LINK = re.compile(r'https://[^\s\]）。，；<>]+?\.pdf(?:\?[^\s\]）。，；<>]+)?(?=$|[\s)）。，；<>#])', re.I)
+LOCAL_ONLY = re.compile(r'(?:仅|只)(?:能|允许)?(?:按|用|查|依据|根据|参考|使用)\s*(?:已有|现有|这份|我的)?'
+                        r'(?:笔记|本地|知识库)|不(?:要|得)?联网|禁止联网|offline only', re.I)
+SOURCE_FIELDS = ('title', 'heading', 'path', 'page', 'source_url', 'document_hash', 'spec')
+
+
+def manual_addresses(question, previous):
+    if LOCAL_ONLY.search(question):
+        return []
+    requested = list(dict.fromkeys(PDF_LINK.findall(question)))
+    if requested or not FOLLOWUP.search(question):
+        return requested
+    if models(question) and not models(question) & models(previous.get('question','')):
+        return []
+    recorded = {item.get('source_url') for item in previous.get('evidence', ()) if item.get('spec')}
+    urls = [url for url in recorded if url and PDF_LINK.fullmatch(url)]
+    return urls if len(urls) == 1 else []
 
 
 def compact_evidence(messages, references):
@@ -132,6 +150,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             memory = Conditions(knowledge).prepare(question, state['session_id'], state.get('turn_id'),
                                                    state.get('active_design'))
         candidates = []
+        direct = False
         selection = needs_candidate_search(state) and not can_design(state)
         emit("prepared", strategy="requirement_search" if selection else "model_selected_tools")
         if selection:
@@ -148,6 +167,28 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 (extra if path in paths else first).append(hit)
                 paths.add(path)
             candidates = (first + extra)[:4]
+        elif (not can_design(state) and not asks_for_candidate(question) and not requested_cad(question)
+              and not DISPUTE.search(question) and not requested_methods(question) and requested_columns(question)):
+            previous = (state.get('turns') or [{}])[-1]
+            addresses = manual_addresses(question, previous)
+            if len(addresses) == 1:
+                query = question if PDF_LINK.search(question) else previous.get('question', '') + '\n' + question
+                args = {'url':addresses[0], 'query':query, 'limit':12}
+                started = time.monotonic()
+                emit('tool_started', name='read_url', purpose='manual_lookup')
+                try:
+                    reply = execute_tool(knowledge, 'read_url', args)
+                except (ValueError, OSError) as exc:
+                    if getattr(exc, 'agent_control', False):
+                        raise
+                    reply = {'error':str(exc)[:240]}
+                emit('tool_result', name='read_url', arguments=args, result=reply, purpose='manual_lookup',
+                     latency_ms=round((time.monotonic() - started) * 1000))
+                candidates = reply.get('evidence', [])
+                direct = any(hit.get('spec') for hit in candidates)
+                if direct:
+                    checked = [hit for hit in candidates if hit.get('spec')][:4]
+                    messages.append({'role':'assistant', 'content':' '.join('[' + hit['id'] + ']' for hit in checked)})
         return {"messages": messages, "evidence": {hit['id']: hit for hit in candidates}, 'candidates': candidates,
                 'lookup_ids': [hit['id'] for hit in candidates], 'delivery_repairs': 0,
                 'support_required': False, 'support_retried': False, 'claim_result': {}, 'manual_request': {}, 'direct_request': {},
@@ -160,7 +201,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                                         or re.search(r'复算|核算|计算', question) and requested_methods(question)
                                         and re.search(r'\d', question)), "review_retried": False,
                 "model_calls": 0, "citation_repairs": 0, "failed_tool_attempts": {}, 'local_tool_retried':False,
-                'condition_retried': False, 'condition_errors': {}, "answer": "", "status": "running"}
+                'condition_retried': False, 'condition_errors': {}, "answer": "",
+                "status": 'direct_check' if direct else 'running'}
 
     def model(state):
         maximum = knowledge.config.get("max_model_calls", 6)
@@ -585,13 +627,14 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         decisions = []
         error = ''
         incomplete = False
+        grounded = {}
         try:
             saved_request = state.get('direct_request') if state.get('status')=='retry_support' else None
             table_lookup = not state.get('unchecked_proposal') and not state.get('reviews') and not state.get('review_required')
             request = manual or saved_request or support_request(state['question'], draft, hits, state.get('reviews', []),
                                                                  include_tables=table_lookup)
             if not manual and not saved_request:
-                request['source_info'] = {key:{field:hits[key][field] for field in ('path','page','source_url','spec') if field in hits[key]}
+                request['source_info'] = {key:{field:hits[key][field] for field in SOURCE_FIELDS if field in hits[key]}
                                           for key in request['sources']}
                 if state.get('turns'):
                     prior = state['turns'][-1]
@@ -609,6 +652,14 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 request['questions'] = questions
                 # Keep conditions in the full question; every requested conclusion has its own receipt.
                 request['blocks'] = [dict(block=i,text=q,ids=list(request['sources'])) for i,q in enumerate(questions,1)]
+            if table_lookup:
+                grounded = grounded_table_checks(request)
+            if not manual and grounded and len(grounded) == len(request['blocks']):
+                result = assess_claims('{"checks":[]}', request)
+                if not (result['gaps'] or result['rejected']):
+                    emit('datasheet_coverage', resolved=sorted(grounded), total=len(request['blocks']))
+                    return {**updates, 'messages':[*state['messages'][:-1], {'role':'assistant',
+                             'content':deliver_claims(**result)}], 'status':'validated'}
             if remaining <= 0:
                 raise ValueError('本轮调用预算已耗尽。')
             messages = review_messages(request, compact=state.get('support_retried', False) or state.get('status')=='direct_check')
@@ -649,6 +700,11 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             if getattr(exc, 'agent_control', False):
                 raise
             error = str(exc)[:240] or '审查回执格式无效。'
+            if grounded and (not remaining or state.get('support_retried') or manual):
+                result = assess_claims('{"checks":[]}', request)
+                findings = result['gaps']
+                error = ''
+                incomplete = False
         emit('claim_support', draft=draft, findings=findings, checks=decisions, stage='manual' if manual else 'draft',
              retained=[] if error else result['kept'],
              error=error, passed=not error and not findings)
@@ -695,8 +751,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         result = state['claim_result']
         evidence = dict(state['evidence'])
         blocks, sources = [], {}
-        local_only = bool(re.search(r'(?:仅|只)(?:能|允许)?(?:按|用|查|依据|根据|参考|使用)\s*(?:已有|现有|这份|我的)?'
-                                    r'(?:笔记|本地|知识库)|不(?:要|得)?联网|禁止联网|offline only', state['question'], re.I))
+        local_only = bool(LOCAL_ONLY.search(state['question']))
         parts = models(state['question'])
         requested_parts = parts.copy()
         prior = (state.get('turns') or [{}])[-1]
@@ -749,8 +804,10 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 if gap['need']=='evidence' and isinstance(local,list):
                     hits = local[:3]
                 if not local_only and gap['need']=='spec':
-                    catalog = lookup('find_cloud_sources', {'query':part, 'limit':2})
-                    entries = catalog.get('sources', [])
+                    entries = [{'url':url} for url in manual_addresses(state['question'], prior)]
+                    if not entries:
+                        catalog = lookup('find_cloud_sources', {'query':part, 'limit':2})
+                        entries = catalog.get('sources', [])
                     if not entries:
                         entries = lookup('search_manufacturer', {'query':part, 'part':part}).get('sources', [])
                     for entry in entries[:1]:
@@ -773,7 +830,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 blocks.append({'block':len(blocks)+1, 'gap_index':i, 'target':gap['target'], 'need':gap['need'],
                                'text':part+' '+gap['target']+'；'+gap['missing'], 'ids':ids})
         common = {'evidence':evidence, 'lookup_ids':list(dict.fromkeys([*state.get('lookup_ids',[]), *sources]))}
-        metadata = {key:{field:evidence[key][field] for field in ('title','heading','path','page','spec') if field in evidence[key]}
+        metadata = {key:{field:evidence[key][field] for field in SOURCE_FIELDS if field in evidence[key]}
                     for key in sources}
         previous_specs = [key for key in sources if key in prior_citations and metadata[key].get('spec')]
         if previous_specs and not state.get('unchecked_proposal'):
@@ -816,7 +873,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
     builder.add_node('validate', validate)
     builder.add_node('verify_support', verify_support)
     builder.add_edge(START, "retrieve")
-    builder.add_edge("retrieve", "model")
+    builder.add_conditional_edges("retrieve", lambda state: 'verify_support' if state['status']=='direct_check' else 'model')
     builder.add_conditional_edges("model", route)
     builder.add_conditional_edges('tools', lambda state: 'tools' if pending_calls(state) else 'model')
     builder.add_conditional_edges('validate', lambda state: {'needs_revision':'model','needs_support':'verify_support',

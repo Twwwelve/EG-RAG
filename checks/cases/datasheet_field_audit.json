@@ -1,0 +1,4 @@
+[
+  {"id":"POWER-OFF-1","group":"power-off","source":"SN74LVC2G125","question":"板上 MCU 常开，外围域会完全断电。TI SN74LVC2G125 的 VCC=0 V，一条输出线可能被外部拉到 5.5 V。请查 https://www.ti.com/lit/ds/symlink/sn74lvc2g125.pdf 。有哪项原厂规格适合评估这时的漏电？顺带把 Ioff 和有供电时的 IOZ 测试条件、含义分开说清楚。","reference":"§6.5，断电时适用 Ioff，VCC=0 且 VI 或 VO=5.5 V，±10 µA。IOZ 是有供电、输出禁用高阻时的漏电，VCC=3.6 V、VO=0–5.5 V、10 µA。不能将整个板的漏电或任意上下电过程等同于 Ioff。应引用原厂范围和条件。"},
+  {"id":"POWER-OFF-2","group":"power-off","source":"SN74LVC2G125","question":"沿用刚才的断电条件。这条线上还有接收器和外部防护二极管，型号暂时没定。我能用刚才那条规格保证整条线的总漏电吗？评估这项板级风险还缺什么？","reference":"不能。Ioff 只约束该缓冲器在指定断电条件下的贡献。还需接收器和保护器件型号、供电/偏置状态与对应漏电或电流路径，必要时按板级拓扑核算或测量。已有的 VCC=0 和线电压无需重问。"}
+]

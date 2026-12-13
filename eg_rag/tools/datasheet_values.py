@@ -27,9 +27,13 @@ LABELED_LIMIT = re.compile(
     rf'(?<![A-Za-z])((?i:{"|".join(LIMIT_LABELS)}))\s*(?:值\s*)?(?:为|是|=|:)?\s*'
     rf'({NUMBER})\s*({UNIT}){BOUNDARY}'
 )
-ASSIGNED = re.compile(rf'(?<![A-Za-z0-9_])(?i:(VIN|VCC|VDD|V\+|VOUT|TA|TJ|IOUT|ILOAD|CL|RL|RP|PGA|EN))'
-                      rf'\s*(?:=|:|为|换成|改为|设为|拉(?=高|低))\s*'
-                      rf'(?:({NUMBER})\s*({UNIT}){BOUNDARY}|((?i:High|Low)|高|低|/\d+|÷\s*\d+))')
+CONDITION_KEY = r'V_?(?:IN|CC|DD|OUT|CM|EN|S)|V\+|T_?[AJ]|I_?(?:OUT|LOAD|OH|OL)|C_?L|R_?[LP]|PGA|EN|环境温度|结温'
+ASSIGNED = re.compile(
+    rf'(?<![A-Za-z0-9_])(?i:({CONDITION_KEY}))'
+    rf'(?:\s*(?:范围|range))?\s*(?:=|:|为|在|换成|改为|设为|扩到|拉(?=高|低))\s*'
+    rf'(?:({NUMBER})\s*(?:({UNIT}){BOUNDARY})?(?:\s*(?:to\b|至|到|~|-)\s*({NUMBER})\s*({UNIT}){BOUNDARY})?'
+    rf'|((?i:High|Low)(?![a-z])|高|低|/\d+|÷\s*\d+))'
+)
 
 
 def normalize(text):
@@ -69,23 +73,53 @@ def quantities(text):
 
 
 def condition_assignments(text):
-    """Read explicit equalities. Ranges and unspecified values are handled as source text."""
+    """Read explicitly named operating points and closed intervals."""
     values = {}
     text = normalize(text)
+    text = re.sub(r'(环境温度|结温)\s*(?=[+\-\d])', r'\1 = ', text)
     # PDF text extraction can place the subscript after a numeric cell.
-    text = re.sub(rf'\b([VTI])\s*(=\s*{NUMBER}\s*{UNIT})\s+(CC|DD|IN|OUT|A|J)\b', r'\1\3 \2', text)
+    text = re.sub(rf'\b([VTI])\s*(=\s*{NUMBER}\s*{UNIT})\s+(CC|DD|IN|OUT|OH|OL|A|J)\b', r'\1\3 \2', text)
+    # Equal supply pins are common in enable tests.
+    text = re.sub(rf'\b(V_?EN)\s*=\s*(V_?IN)\s*=\s*({NUMBER}\s*{UNIT}){BOUNDARY}',
+                  r'\1 = \3, \2 = \3', text, flags=re.I)
     for match in ASSIGNED.finditer(text):
-        key, number, unit, state = match.groups()
-        suffix = key.upper()
+        key, number, unit, end, end_unit, state = match.groups()
+        suffix = {'环境温度':'TA','结温':'TJ'}.get(key, key.upper().replace('_', ''))
         if number:
-            # In an interval, the first endpoint is not a fixed condition.
-            if re.match(r'\s*(?:to\b|至|到|~|-(?=\s*\d))', text[match.end():]):
+            if not (unit or end_unit):
                 continue
-            value = amount(number, unit)
+            value = amount(number, unit or end_unit)
+            if end:
+                last = amount(end, end_unit)
+                if value[0] != last[0] or value[2] or last[2] or value[1] > last[1]:
+                    continue
+                value = (value, last)
+            elif re.match(r'\s*(?:to\b|至|到|~|-(?=\s*\d))', text[match.end():]):
+                continue
         else:
             value = {'高':'high','低':'low'}.get(state, state.casefold().replace('÷', '/').replace(' ', ''))
         values[suffix] = value
     return values
+
+
+def condition_covers(spec, required):
+    """Whether one stated test condition covers the requested operating condition."""
+    if spec == required:
+        return True
+    if not isinstance(spec, tuple) or len(spec) != 2 or not isinstance(required, tuple):
+        return False
+    low, high = spec
+    start, end = required if len(required) == 2 else (required, required)
+    return low[0] == start[0] == end[0] and not (start[2] or end[2]) and low[1] <= start[1] <= end[1] <= high[1]
+
+
+def parameter_symbols(spec):
+    parameter = spec['parameter'].split('(')[0]
+    symbols = re.findall(r'(?<![a-zA-Z])[A-Z][A-Z0-9_]+\b', parameter)
+    letter = re.fullmatch(r'([A-Z])\s+.+\s+([A-Z]{1,3})', parameter) or re.match(r'^([A-Z])\s+([A-Z]{1,3})\s', parameter)
+    if letter:
+        symbols.append(''.join(letter.groups()))
+    return [symbol.replace('_', '') for symbol in symbols if symbol not in {'DC', 'AC', 'GND'}]
 
 def tagged_limits(text):
     return [(LIMIT_LABELS[label.casefold()], amount(value, unit))

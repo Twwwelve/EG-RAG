@@ -5,10 +5,10 @@ import re
 
 from ..tools.engineering_retrieval import models
 from ..tools.answer_checks import citation_gap, offers_candidate
-from ..tools.datasheet_values import amount, condition_assignments, quantities, supported_quantities, tagged_limits
+from ..tools.datasheet_values import amount, condition_assignments, condition_covers, quantities, supported_quantities, tagged_limits
 from .datasheet_delivery import (
-    DECISION, REUSE, changed_row, deliver_table, names_parameter, requested_columns, reuse_decision, row_text,
-    selected_id,
+    DECISION, REUSE, applicable_table, available_columns, changed_row, deliver_table, names_parameter, operating_point_support, question_conditions,
+    prior_temperature_limit, requested_columns, reuse_decision, row_text, selected_id, table_receipt,
 )
 
 CITATION = re.compile(r'\[([a-f0-9]{24})\]')
@@ -56,8 +56,10 @@ def support_request(question, draft, hits, reviews, *, include_tables=False):
             sources[key] = hit['text']
     if include_tables:
         tables = [(key, hit['text']) for key, hit in hits.items() if hit.get('spec')]
+        tables.sort(key=lambda pair: not (isinstance(hits[pair[0]]['spec'], dict)
+                                          and names_parameter(question, hits[pair[0]]['spec'])))
         # Independent of which passages the draft happened to cite.
-        for key, text in tables[-12:]:
+        for key, text in tables[:16]:
             if key not in sources and sum(map(len, sources.values())) + len(text) <= 20000:
                 sources[key] = text
     if not sources or len(blocks) > 32 or len(draft) > 12000 or sum(map(len, sources.values())) > 24000:
@@ -69,15 +71,29 @@ def support_request(question, draft, hits, reviews, *, include_tables=False):
 
 
 def evidence_questions(question):
-    clauses = [s.strip() for s in re.split(
-        r'[。！？?；;]|[，,]\s*(?=(?:(?:并且|而且|另外|以及|且)\s*(?:这|它)?\s*)?(?:是否|能否|能不能|可否))',
-        question
-    ) if s.strip()]
+    clauses = []
+    for sentence in re.split(r'[。！？?；;]', question):
+        fragments = re.split(r'[，,]\s*(?=(?:(?:并且|而且|另外|以及|且)\s*)?(?:这|它)?\s*(?:是否|能否|能不能|可否))',
+                             sentence)
+        for i, fragment in enumerate(fragments):
+            if not fragment.strip():
+                continue
+            if i and clauses and not DECISION.search(clauses[-1]):
+                clauses[-1] += '，' + fragment.strip()
+            else:
+                clauses.append(fragment.strip())
     asks = [s for s in clauses if re.search(
-        r'能|是否|怎么|如何|什么|多少|哪|吗|请补查|请查|请给|给出|注明|\b(?:can|does|what|how)\b', s, re.I
+        r'是否|能否|怎么|如何|什么|多少|哪|吗|请补查|请查|请给|给我|再给|给出|列出|注明|\b(?:can|does|what|how)\b', s, re.I
     ) and not re.fullmatch(r'请?(?:先)?查(?:资料|手册|原厂(?:资料|手册|电气特性表)|原厂数据手册)', s)]
     grouped = []
     for clause in asks:
+        if (re.match(r'请(?:先)?(?:查|读|读取|查看|阅)', clause) and 'http' in clause
+                and not re.search(r'多少|是什么|能否|是否|请给|给我|再给|给出|请注明', clause)):
+            continue
+        if grouped and re.fullmatch(r'每项(?:都)?(?:保留|注明|带上)(?:适用)?(?:工况|条件|引用)', clause):
+            continue
+        if grouped and re.match(r'如果.{0,14}(?:手册|表格|资料).{0,10}(?:没有|未给|不足)', clause):
+            continue
         if grouped and re.match(r'(?:请)?注明|(?:同时|并)?(?:请)?(?:列出|给出)(?:这条|该项|该值|对应|.{0,24}条件)', clause):
             grouped[-1] += '，' + clause
         else:
@@ -172,7 +188,7 @@ def verify_scope_lines(quotes, conditions, request):
                 raise ValueError('测试工况与参数行的工作模式不一致。')
             selected = condition_assignments(line)
             row_conditions = condition_assignments(' '.join(anchors))
-            if any(row_conditions[k] != selected[k] for k in row_conditions.keys() & selected.keys()):
+            if any(not condition_covers(selected[k], row_conditions[k]) for k in row_conditions.keys() & selected.keys()):
                 raise ValueError('工况与参数行的条件冲突。')
             if line not in source or not positions or not any(0 <= i - source.index(line) <= 12 for i in positions):
                 if not condition_modes or condition_modes.isdisjoint(row_modes):
@@ -200,6 +216,10 @@ def apply_scope(text, row, block, request, quotes, *, paraphrased):
     kind = scope.get('kind')
     if kind not in SCOPE_TYPES:
         raise ValueError('手册数值缺少典型值、限值或工作范围的分类')
+    target = block.get('target', block['text'])
+    wanted = requested_columns(target) if request.get('questions') or request.get('manual') else set()
+    if wanted and not DECISION.search(target) and kind in {'min', 'max', 'typical', 'nominal'} and kind not in wanted:
+        raise ValueError('所引表格列不是本子问题要求的规格')
     conditions = scope.get('conditions')
     specs = [source_info[key]['spec'] for key in quotes if source_info.get(key, {}).get('spec')]
     if not isinstance(conditions, list) or (not conditions and not specs and kind not in ('range', 'recommended', 'absolute')):
@@ -213,20 +233,25 @@ def apply_scope(text, row, block, request, quotes, *, paraphrased):
             raise ValueError('请分开核验不同表格行的数值及工况。')
         spec = specs[0]
         source = next(iter(quotes))
+        if (request.get('questions') or request.get('manual')) and not applicable_table(spec, request, target):
+            raise ValueError('规格行的型号或工况与题设不一致')
         limits = spec['limits']
         unit = spec['unit']
+        available = available_columns(spec, request, target)
         requested_parts = models(request['question']) or models(request.get('previous_question', ''))
         claims_parts = models(prose) & requested_parts
         row_parts = models(spec['parameter'] + ' ' + spec['conditions'])
         if row_parts and (claims_parts or requested_parts) and not row_parts.intersection(claims_parts or requested_parts):
             raise ValueError('表格行的适用型号与题设不一致')
-        if kind in {'min', 'max', 'typical'} and kind not in limits:
-            raise ValueError('该表格行没有声明此类限值。')
+        if kind in {'min', 'max', 'typical', 'nominal'} and kind not in available:
+            raise ValueError('该行没有覆盖所问工况的对应列。')
         section = spec['section'].casefold()
         for label, heading in [('recommended', 'recommended operating'), ('absolute', 'absolute maximum')]:
             if (kind == label and heading not in section) or (heading in section and kind not in {label, 'min', 'max'}):
                 raise ValueError('规格分类与表格标题不一致。')
-        allowed = {key: f'{value} {unit}' for key, value in limits.items()}
+        allowed = {key: f'{value} {unit}' for key, value in limits.items() if key in available}
+        if not allowed:
+            raise ValueError('该行的数值工况没有覆盖所问条件。')
         display = {kind: allowed[kind]} if kind in allowed else allowed
         table = {'source':source, 'spec':spec, 'columns':list(display)}
         raw_row = spec['parameter'] + '\n' + '，'.join(
@@ -246,7 +271,7 @@ def apply_scope(text, row, block, request, quotes, *, paraphrased):
             anchor = amount(limits[kind], unit) if kind in limits else None
             if anchor is not None and anchor not in tokens:
                 raise ValueError('数值与 MIN/TYP/MAX 对应列不一致。')
-            if any(label not in limits or value != amount(limits[label], unit)
+            if any(label not in available or value != amount(limits[label], unit)
                    for label, value in tagged_limits(prose)):
                 text = raw_row
         else:
@@ -259,10 +284,15 @@ def apply_scope(text, row, block, request, quotes, *, paraphrased):
         requested = condition_assignments(request['question'])
         applicable = condition_assignments(spec['defaults']) | condition_assignments(spec['conditions'])
         comparative = re.search(r'实测|实板|本板|超出|超限|不能沿用|不能.*作为|是否落在', request['question']+' '+prose)
-        if not comparative and any(requested[k] != applicable[k] for k in requested.keys() & applicable.keys()):
+        if not comparative and any(not condition_covers(applicable[k], requested[k])
+                                   for k in requested.keys() & applicable.keys()):
             raise ValueError('参数行的测试条件与用户所问工况不一致。')
     elif sources:
         verify_scope_lines(quotes, sources, request)
+        stated = condition_assignments(context) | condition_assignments(raw)
+        required = question_conditions(request, target)
+        if any(not condition_covers(stated[k], required[k]) for k in stated.keys() & required.keys()):
+            raise ValueError('手册摘录中的测试工况无法覆盖本子问题')
     if paraphrased and not supported_quantities(prose, raw, context, request['question']):
         if raw_row is None:
             raise ValueError('回答数值、单位、符号或范围与引用不符')
@@ -292,10 +322,40 @@ def condition_names(row, request):
     return sorted(names - {''})
 
 
+def grounded_table_checks(request):
+    if not request.get('questions') and not request.get('manual'):
+        return {}
+    grounded = {}
+    for block in request['blocks']:
+        check_block = {**block,'text':block.get('target', block['text'])}
+        receipt = table_receipt(request, check_block)
+        if not receipt and DECISION.search(check_block['text']) and REUSE.search(check_block['text']):
+            pair = changed_row(request, check_block['text'])
+            if pair:
+                receipt = {'block':block['block'],'verdict':'table','operation':'reuse',
+                           'source':pair[0],'previous':pair[1]}
+        if not receipt and (prior := prior_temperature_limit(request, check_block['text'])):
+            receipt = {'block':block['block'],'verdict':'table','operation':'prior_scope','source':prior[0]}
+        if receipt:
+            try:
+                deliver_table(receipt, check_block, request)
+            except ValueError:
+                continue
+            grounded[block['block']] = receipt
+    return grounded
+
+
 def assess_claims(content, request, *, quote_only=False):
     rows = json.loads(content)['checks']
-    if not isinstance(rows, list) or not 1 <= len(rows) <= 64:
+    if not isinstance(rows, list) or len(rows) > 64:
         raise ValueError('关键结论核验未完成。')
+    grounded = {} if quote_only else grounded_table_checks(request)
+    if not rows and not grounded:
+        raise ValueError('关键结论核验未完成。')
+    if grounded:
+        rows = [row for row in rows if not isinstance(row, dict) or row.get('block') not in grounded
+                or (row.get('verdict') == 'gap' and row.get('need') == 'circuit')]
+        rows.extend(grounded.values())
     if not quote_only and request.get('questions'):
         fallback = changed_row_claim(request)
         if fallback and fallback not in rows:
@@ -312,7 +372,7 @@ def assess_claims(content, request, *, quote_only=False):
                 if quote_only:
                     raise ValueError('候选未复算，仅可交付已引用的原文')
                 try:
-                    decision, columns = deliver_table(row, block, request)
+                    decision, columns = deliver_table(row, {**block,'text':block.get('target', block['text'])}, request)
                 except ValueError as exc:
                     if request.get('manual'):
                         continue
@@ -324,7 +384,8 @@ def assess_claims(content, request, *, quote_only=False):
                 kept.append({'block': index, 'verdict':'conditional', 'text':text,
                              'resolves':condition_names(row, request), 'decision':bool(row.get('operation')),
                              'source':source, 'operation':row.get('operation'), 'columns':sorted(set(columns)),
-                             'table':{'source':source, 'spec':spec, 'columns':columns}, 'decision_text':decision})
+                             'table':{'source':source, 'spec':spec, 'columns':columns}, 'decision_text':decision,
+                             'operating_point':operating_point_support(request, source) if request.get('questions') else ''})
                 continue
             if verdict == 'gap':
                 if request.get('manual'):
@@ -426,18 +487,20 @@ def assess_claims(content, request, *, quote_only=False):
             if DECISION.search(block['text']):
                 continue
             needed = requested_columns(block['text'])
-            eligible = [item for item in tables if item['block'] == block['block'] and not item.get('operation')]
+            eligible = [item for item in kept if item['block'] == block['block'] and item.get('table') and not item.get('operation')]
             if len(reused) == 1:
                 source, = reused
                 spec = request['source_info'][source]['spec']
                 if re.search(r'那一行|该行|同一行|这一行', block['text']) or names_parameter(block['text'], spec):
                     eligible.append(reused[source])
             displayed = {
-                kind for claim in eligible
-                for kind in (claim['columns'] or request['source_info'][claim['source']]['spec']['limits'])
+                kind for claim in eligible for kind in claim['table']['columns']
             }
             if needed and needed <= displayed:
                 shared.add(block['block'])
+            elif needed and displayed and not any(g['block'] == block['block'] for g in gaps):
+                label = '、'.join(SCOPE_TYPES[k] for k in sorted(needed - displayed))
+                gaps.append(spec_gap(block['block'], block, request, f'还缺该工况下的{label}'))
         absolute = [item['source'] for item in kept if item.get('operation') == 'compare'
                     and 'absolute maximum' in request['source_info'][item['source']]['spec']['section'].lower()]
         if len(set(absolute)) == 1:
@@ -508,6 +571,8 @@ def deliver_claims(kept, gaps, rejected=()):
         source = table['source']
         if source in table_columns:
             lines.append(row_text(table['spec'], source, table_columns.pop(source)))
+        if claim.get('operating_point'):
+            lines.append(claim['operating_point'])
     for gap in gaps:
         target, missing = gap['target'], gap['missing']
         key = gap.get('key') or condition_key(missing)
