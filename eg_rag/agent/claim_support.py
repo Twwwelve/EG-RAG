@@ -6,7 +6,10 @@ import re
 from ..tools.engineering_retrieval import models
 from ..tools.answer_checks import citation_gap, offers_candidate
 from ..tools.datasheet_values import amount, condition_assignments, quantities, supported_quantities, tagged_limits
-from .datasheet_delivery import DECISION, REUSE, changed_row, deliver_table, reuse_decision, selected_id
+from .datasheet_delivery import (
+    DECISION, REUSE, changed_row, deliver_table, names_parameter, requested_columns, reuse_columns, reuse_decision,
+    selected_id,
+)
 
 CITATION = re.compile(r'\[([a-f0-9]{24})\]')
 SCOPE_TYPES = {
@@ -290,7 +293,7 @@ def assess_claims(content, request, *, quote_only=False):
         raise ValueError('关键结论核验未完成。')
     if not quote_only and request.get('questions'):
         fallback = changed_row_claim(request)
-        if fallback:
+        if fallback and fallback not in rows:
             rows.append(fallback)
     kept, gaps, rejected = [], [], []
     for row in rows:
@@ -313,7 +316,7 @@ def assess_claims(content, request, *, quote_only=False):
                 kept.append({'block': index, 'verdict':'conditional', 'text':text,
                              'resolves':condition_names(row, request), 'decision':bool(row.get('operation')),
                              'source':selected_id(row['source'], request['sources']), 'operation':row.get('operation'),
-                             'columns':row.get('columns')})
+                             'columns':sorted(reuse_columns(row, request)) if row.get('operation') == 'reuse' else row.get('columns')})
                 continue
             if verdict == 'gap':
                 if request.get('manual'):
@@ -409,20 +412,21 @@ def assess_claims(content, request, *, quote_only=False):
                 gaps = [gap for gap in gaps if gap['block'] != block['block'] or gap['need'] == 'circuit']
     if request.get('questions'):
         tables = [item for item in kept if item.get('source')]
-        reused = [item for item in tables if item.get('operation') == 'reuse']
+        reused = {item['source']:item for item in tables if item.get('operation') == 'reuse'}
         shared = set()
         for block in request['blocks']:
             if DECISION.search(block['text']):
                 continue
-            needed = {kind for kind, label in [('min','最小|下限'), ('typical','典型'), ('max','最大|上限')]
-                      if re.search(label, block['text'])}
+            needed = requested_columns(block['text'])
             eligible = [item for item in tables if item['block'] == block['block'] and not item.get('operation')]
-            if len(reused) == 1 and re.search(r'那一行|该行|同一行|这一行', block['text']):
-                eligible.extend(reused)
+            if len(reused) == 1:
+                source, = reused
+                spec = request['source_info'][source]['spec']
+                if re.search(r'那一行|该行|同一行|这一行', block['text']) or names_parameter(block['text'], spec):
+                    eligible.append(reused[source])
             displayed = {
                 kind for claim in eligible
-                for kind in (claim['columns'] if claim['columns'] and claim.get('operation') != 'reuse'
-                             else request['source_info'][claim['source']]['spec']['limits'])
+                for kind in (claim['columns'] or request['source_info'][claim['source']]['spec']['limits'])
             }
             if needed and needed <= displayed:
                 shared.add(block['block'])
@@ -461,7 +465,7 @@ def changed_row_claim(request):
     targets = [block for block in request['blocks'] if DECISION.search(block['text']) and REUSE.search(block['text'])]
     if len(targets) != 1 or not request.get('previous_specs'):
         return None
-    selection = changed_row(request)
+    selection = changed_row(request, targets[0]['text'])
     if selection:
         current, previous = selection
         return {'block':targets[0]['block'], 'verdict':'table', 'source':current,

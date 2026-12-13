@@ -93,6 +93,48 @@ class DatasheetClaims(unittest.TestCase):
         question = '全温最小值是多少？同时给出这条规格的结温和输入电压条件。'
         self.assertEqual(len(evidence_questions(question)), 1)
 
+    def test_plain_passage_falls_back_to_named_parameter_after_state_change(self):
+        old_id, raw_id, new_id, reduced_id, other_id = [char * 24 for char in 'abcde']
+        old = {'section':'Electrical Characteristics','parameter':'I Operating quiescent current Q','unit':'μA',
+               'limits':{'typical':'32','max':'60'},'conditions':'EN = High',
+               'defaults':'VIN = 5 V and TJ = 25 °C', 'footnotes':[]}
+        new = {**old,'parameter':'I Shutdown current SD(2)','conditions':'EN = Low',
+               'limits':{'typical':'0.8','max':'9'},'footnotes':['Current into VIN.']}
+        reduced = {**new,'conditions':'EN = Low TJ = -20°C to +70°C','limits':{'typical':'0.8','max':'3'}}
+        unrelated = {**new,'limits':{'typical':'0.2'}}
+        q = '沿用器件，VIN=5 V，TJ=25 °C，EN 拉低。能继续按刚才的静态电流作为关断典型值吗？请查关断电流典型值。'
+        parts = evidence_questions(q)
+        sources = {old_id:'Old measurement',raw_id:'The shutdown current is listed in the table.',
+                   new_id:'New measurement',reduced_id:'Narrow temperature range',other_id:'Unrelated measurement'}
+        info = {key:{'path':'manual.pdf','spec':spec} for key,spec in
+                [(old_id,old),(new_id,new),(reduced_id,reduced),(other_id,unrelated)]}
+        info[other_id]['path'] = 'other.pdf'
+        info[raw_id] = {'path':'manual.pdf','page':6}
+        request = {'question':q,'questions':parts,'previous_question':'查 AX204 的静态电流。',
+                   'previous_specs':[old_id],'sources':sources,'source_info':info,
+                   'blocks':[{'block':i,'text':text,'ids':list(sources)} for i,text in enumerate(parts,1)]}
+        receipts = {'checks':[{'block':1,'verdict':'table','operation':'reuse','source':raw_id,'previous':old_id},
+                              {'block':2,'verdict':'table','source':raw_id,'columns':['typical']}]}
+        result = assess_claims(json.dumps(receipts), request)
+        answer = deliver_claims(**result)
+        self.assertFalse(result['gaps'])
+        self.assertIn('不能直接沿用', answer)
+        self.assertIn('典型值 0.8 μA', answer)
+        self.assertIn('EN = Low', answer)
+        self.assertIn(f'[{new_id}]', answer)
+        self.assertNotIn(f'[{raw_id}]', answer)
+        self.assertNotIn('最大值', answer)
+
+        # Conflicting typical values, contradictory conditions or provenance
+        # outside the selected manual must never turn into an asserted value.
+        for change in ('conflict', 'other manual', 'wrong voltage', 'no changed state'):
+            with self.subTest(change=change):
+                reduced['limits']['typical'] = '1.2' if change == 'conflict' else '0.8'
+                info[new_id]['path'] = info[reduced_id]['path'] = 'other.pdf' if change == 'other manual' else 'manual.pdf'
+                request['question'] = (q.replace('VIN=5 V','VIN=10 V') if change == 'wrong voltage'
+                                       else q.replace('EN 拉低','EN 拉高') if change == 'no changed state' else q)
+                self.assertFalse(assess_claims(json.dumps(receipts), request)['kept'])
+
     def test_normalizes_dimensions_sign_and_range_order(self):
         self.assertTrue(supported_quantities('0.012 V', '12 mV'))
         self.assertTrue(supported_quantities('−0.3–5.5 V', '-300 mV to 5500 mV'))

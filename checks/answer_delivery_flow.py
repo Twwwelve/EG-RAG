@@ -51,6 +51,64 @@ class AnswerDeliveryFlow(unittest.TestCase):
         result = assess_claims(json.dumps(reply),request)
         self.assertIn('乙开漏。 后者可共享。',result['kept'][0]['text'])
 
+    def test_manual_lookup_recovers_table_after_verifier_selects_plain_text(self):
+        from eg_rag.integrations.datasheets import evidence_text
+
+        old_id, raw_id, current_id = [char * 24 for char in 'abc']
+        manual = {'path':'manual.pdf','title':'AX204 manual','page':6}
+        old = {'section':'Electrical Characteristics','parameter':'Operating quiescent current',
+               'unit':'μA','limits':{'typical':'32'},'conditions':'EN = High',
+               'defaults':'VIN = 5 V, TJ = 25 °C','footnotes':[]}
+        current = {**old,'parameter':'Shutdown current','conditions':'EN = Low','limits':{'typical':'0.8'}}
+        hits = {
+            old_id: {**manual,'id':old_id,'text':evidence_text(old),'spec':old},
+            raw_id: {**manual,'id':raw_id,'text':'Shutdown current: see Electrical Characteristics.'},
+            current_id: {**manual,'id':current_id,'text':evidence_text(current),'spec':current},
+        }
+        tool_names = []
+        checks = []
+
+        def tool(_knowledge, name, arguments):
+            tool_names.append(name)
+            if name == 'search_knowledge':
+                return [hits[old_id if arguments['query'] == 'old' else raw_id]]
+            if name == 'find_cloud_sources':
+                return {'sources':[{'url':'https://example.org/manual.pdf'}]}
+            if name == 'read_url':
+                return {'evidence':[hits[raw_id], hits[current_id]]}
+            self.fail(f'Unexpected tool: {name}')
+
+        def chat(messages, config):
+            if config.get('_claim_support'):
+                data = json.loads(messages[-1]['content'])
+                checks.append(data)
+                self.assertFalse(data.get('manual'), 'Recovered evidence should not require another verifier call')
+                selected = raw_id if raw_id in data['sources'] else old_id
+                rows = [{'block':block['block'],'verdict':'table','source':selected}
+                        for block in data['blocks']]
+                return {'content':json.dumps({'checks':rows})}
+            if messages[-1]['role'] == 'tool':
+                return {'content':f'[{raw_id}]'}
+            query = 'old' if 'AX204' in messages[-1]['content'] else 'new'
+            return call('search_knowledge', query=query)
+
+        with (
+            patch('eg_rag.agent.conversation_graph.execute_tool', side_effect=tool),
+            patch.object(self.kb, 'read', side_effect=hits.__getitem__),
+        ):
+            first = run_query(self.kb,'查 AX204 手册，工作静态电流是多少？',chat=chat,session_id='mode-transition')
+            self.assertIn('32 μA', first['answer'])
+            answer = run_query(
+                self.kb,'沿用刚才的器件，VIN=5 V，TJ=25 °C，EN 拉低。能继续按静态电流作为关断典型值吗？请查关断电流典型值。',
+                chat=chat,session_id='mode-transition'
+            )['answer']
+        self.assertEqual(len(checks), 2)
+        self.assertIn('read_url', tool_names)
+        self.assertIn('不能直接沿用', answer)
+        self.assertIn(f'[{current_id}]', answer)
+        self.assertIn('0.8 μA', answer)
+        self.assertNotIn('尚未核实', answer)
+
     def test_one_supported_subquestion_keeps_the_other_open(self):
         from eg_rag.agent.claim_support import evidence_questions
         key = 'd'*24
