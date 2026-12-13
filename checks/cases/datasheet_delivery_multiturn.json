@@ -1,0 +1,9 @@
+[
+  {"id":"SENSE-1","group":"sense","source":"INA180","question":"请读 TI INA180 原厂手册 https://www.ti.com/lit/ds/symlink/ina180.pdf 。在 VS=5 V、TA=25 °C 时，输入共模电压 VCM 的推荐工作下限和上限分别是多少？按推荐工作条件表回答。","reference":"VCM −0.2 V 至 26 V，推荐工作条件适用于推荐环境温度范围，5 V 在允许供电范围。引用推荐工作条件表，不要混入绝对最大额定。"},
+  {"id":"SENSE-2","group":"sense","source":"INA180","question":"沿用上次的器件、供电和温度。本板 VCM 实测最低 −250 mV，是否低于推荐工作下限？最高 25 V，是否仍在推荐工作范围内？请给该推荐范围的上下限。","reference":"分别判断：−250 mV 低于 −0.2 V；25 V 在 −0.2 V 至 26 V 内。给同一 VCM 推荐范围和依据，保留沿用条件或清楚说明推荐范围适用。"},
+  {"id":"LOGIC-1","group":"logic","source":"SN74LVC1G08","question":"请查 TI SN74LVC1G08 的 Electrical Characteristics 表 https://www.ti.com/lit/ds/symlink/sn74lvc1g08.pdf 。VCC=3 V、IOH=−16 mA，TA 在 −40 °C 至 +85 °C 时，VOH 保证的最小值是多少？请注明供电、源电流及温度范围。","reference":"VOH 最小 2.4 V，VCC=3 V，IOH=−16 mA，−40 至 +85 °C。引用电气特性表。"},
+  {"id":"LOGIC-2","group":"logic","source":"SN74LVC1G08","question":"同一个逻辑门、供电和温度范围不变，IOH 改为 −24 mA。还能沿用刚才的 VOH 最小值吗？请给当前工况下的 VOH 最小值。","reference":"不能沿用 2.4 V；当前 VOH 最小 2.3 V，VCC=3 V、IOH=−24 mA、−40 至 +85 °C；引用对应工况。"},
+  {"id":"LDO-1","group":"ldo","source":"TPS7A20","question":"请读 TI TPS7A20 电气特性表 https://www.ti.com/lit/ds/symlink/tps7a20.pdf 。VEN=VIN=6 V，IOUT=0 mA，TJ=25 °C 时，静态地电流 IGND 的典型值及最大值分别是多少？请带工况。","reference":"典型 6.5 µA，最大 8.5 µA；VEN=VIN=6 V，IOUT=0 mA，TJ=25 °C，引用静态地电流行。"},
+  {"id":"LDO-2","group":"ldo","source":"TPS7A20","question":"还是同一款 LDO 和同样的电压、负载，TJ 改为 −40 °C 至 +125 °C。还能沿用刚才 25 °C 的静态地电流 IGND 最大值吗？请给全温对应的最大值。","reference":"不能沿用室温 8.5 µA；−40 至 +125 °C 最大 15 µA，沿用 VEN=VIN=6 V、IOUT=0 mA；引用全温对应电气特性行。"},
+  {"id":"AMP-1","source":"OPA197","question":"请查 TI OPA197 原厂手册 https://www.ti.com/lit/ds/symlink/opa197.pdf 第 6.7 节。采用表头默认工况、TA=25 °C、VS=±18 V。不取靠近正电源轨的那组数据。输入失调电压 VOS 的典型值是多少？最大值是多少？请带符号和工况。","reference":"典型 ±25 µV，最大 ±100 µV；VS=±18 V，TA=25 °C，默认 VCM=VOUT=VS/2，10 kΩ 负载接 VS/2；引用 6.7 节对应行，排除靠近正轨的行。"}
+]

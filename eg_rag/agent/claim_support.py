@@ -7,7 +7,7 @@ from ..tools.engineering_retrieval import models
 from ..tools.answer_checks import citation_gap, offers_candidate
 from ..tools.datasheet_values import amount, condition_assignments, quantities, supported_quantities, tagged_limits
 from .datasheet_delivery import (
-    DECISION, REUSE, changed_row, deliver_table, names_parameter, requested_columns, reuse_columns, reuse_decision,
+    DECISION, REUSE, changed_row, deliver_table, names_parameter, requested_columns, reuse_decision, row_text,
     selected_id,
 )
 
@@ -190,12 +190,12 @@ def apply_scope(text, row, block, request, quotes, *, paraphrased):
             ))
         ):
             raise ValueError('回答数值缺少原文依据。')
-        return text
+        return text, None
     raw = '\n'.join(line for lines in quotes.values() for line in lines)
     if not any(source_info.get(key, {}).get('page') for key in quotes):
         if paraphrased and not supported_quantities(prose, raw, user_text=request['question']):
             raise ValueError('回答数值、单位、符号或范围与引用不符。')
-        return text
+        return text, None
     scope = row.get('scope') or {}
     kind = scope.get('kind')
     if kind not in SCOPE_TYPES:
@@ -207,6 +207,7 @@ def apply_scope(text, row, block, request, quotes, *, paraphrased):
     sources = checked_quotes({'quotes': conditions}, block, request) if conditions else {}
     context = '\n'.join(line for lines in sources.values() for line in lines)
     raw_row = None
+    table = None
     if specs:
         if len(specs) != 1 or len(quotes) != 1:
             raise ValueError('请分开核验不同表格行的数值及工况。')
@@ -227,6 +228,7 @@ def apply_scope(text, row, block, request, quotes, *, paraphrased):
                 raise ValueError('规格分类与表格标题不一致。')
         allowed = {key: f'{value} {unit}' for key, value in limits.items()}
         display = {kind: allowed[kind]} if kind in allowed else allowed
+        table = {'source':source, 'spec':spec, 'columns':list(display)}
         raw_row = spec['parameter'] + '\n' + '，'.join(
             f'{SCOPE_TYPES[key]} {value}' for key, value in display.items()
         ) + f' [{source}]'
@@ -265,12 +267,15 @@ def apply_scope(text, row, block, request, quotes, *, paraphrased):
         if raw_row is None:
             raise ValueError('回答数值、单位、符号或范围与引用不符')
         text = raw_row
+    # A verified paraphrase may contain its own conclusion. Only the
+    # program-generated replacement is interchangeable with a table row.
+    table = table if text == raw_row else None
     if sources:
         for key, lines in sources.items():
             additional = [line for line in dict.fromkeys(lines) if line not in text]
             if additional:
                 text += '\n手册工况　' + ' '.join(additional) + f' [{key}]'
-    return f'{SCOPE_TYPES[kind]}　{text}'
+    return f'{SCOPE_TYPES[kind]}　{text}', table
 
 
 def condition_key(value):
@@ -307,16 +312,19 @@ def assess_claims(content, request, *, quote_only=False):
                 if quote_only:
                     raise ValueError('候选未复算，仅可交付已引用的原文')
                 try:
-                    text = deliver_table(row, block, request)
+                    decision, columns = deliver_table(row, block, request)
                 except ValueError as exc:
                     if request.get('manual'):
                         continue
                     gaps.append(spec_gap(index, block, request, str(exc)))
                     continue
+                source = selected_id(row['source'], request['sources'])
+                spec = request['source_info'][source]['spec']
+                text = '\n'.join(filter(None, (decision, row_text(spec, source, columns))))
                 kept.append({'block': index, 'verdict':'conditional', 'text':text,
                              'resolves':condition_names(row, request), 'decision':bool(row.get('operation')),
-                             'source':selected_id(row['source'], request['sources']), 'operation':row.get('operation'),
-                             'columns':sorted(reuse_columns(row, request)) if row.get('operation') == 'reuse' else row.get('columns')})
+                             'source':source, 'operation':row.get('operation'), 'columns':sorted(set(columns)),
+                             'table':{'source':source, 'spec':spec, 'columns':columns}, 'decision_text':decision})
                 continue
             if verdict == 'gap':
                 if request.get('manual'):
@@ -379,7 +387,7 @@ def assess_claims(content, request, *, quote_only=False):
                     text = answer.strip()+' '+' '.join(f'[{key}]' for key in quotes)
                     paraphrased = True
             try:
-                text = apply_scope(text, row, block, request, quotes, paraphrased=paraphrased)
+                text, table = apply_scope(text, row, block, request, quotes, paraphrased=paraphrased)
             except ValueError as exc:
                 if not request.get('manual'):
                     gaps.append(spec_gap(index, block, request, str(exc)))
@@ -392,7 +400,7 @@ def assess_claims(content, request, *, quote_only=False):
                 text.split(' [', 1)[0]
             ))
             kept.append({'block': index, 'verdict': verdict, 'text': text, 'resolves': condition_names(row, request),
-                         'decision':decision})
+                         'decision':decision, 'table': None if request.get('manual') or quote_only else table})
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             rejected.append({'verdict': 'invalid', 'reason': str(exc)[:160]})
     if request.get('questions') and request.get('previous_question'):
@@ -485,7 +493,21 @@ def deliver_claims(kept, gaps, rejected=()):
     manual = {gap.get('key') or condition_key(gap['missing']) for gap in gaps if gap['need'] == 'spec'}
     asked = set()
     ordered = sorted(kept, key=lambda claim: (claim.get('block', 0), not claim.get('decision')))
-    lines = [c['text'] for c in ordered]
+    table_columns = {}
+    for claim in ordered:
+        if table := claim.get('table'):
+            table_columns.setdefault(table['source'], set()).update(table['columns'])
+    lines = []
+    for claim in ordered:
+        table = claim.get('table')
+        if not table:
+            lines.append(claim['text'])
+            continue
+        if claim.get('decision_text'):
+            lines.append(claim['decision_text'])
+        source = table['source']
+        if source in table_columns:
+            lines.append(row_text(table['spec'], source, table_columns.pop(source)))
     for gap in gaps:
         target, missing = gap['target'], gap['missing']
         key = gap.get('key') or condition_key(missing)

@@ -55,6 +55,52 @@ class DatasheetClaims(unittest.TestCase):
         self.assertIn('无法据此保证功能正常', deliver_claims(**result))
         self.assertFalse(result['gaps'])
 
+    def test_shared_table_row_keeps_each_judgment_and_just_one_set_of_conditions(self):
+        primary, alternate = 'a'*24, 'b'*24
+        spec = {'section':'Recommended Operating Conditions','parameter':'Input voltage','unit':'V',
+                'limits':{'min':'-0.2','nominal':'2.5','max':'5'},'conditions':'Mode A','defaults':'TA = 25 °C',
+                'footnotes':['Referenced to GND.']}
+        questions = ['-250 mV 是否超出范围', '4.8 V 是否在范围内', 'Mode A 标称值是多少', 'Mode B 最大值是多少']
+        sources = {primary:'Input voltage in mode A',alternate:'Input voltage in mode B'}
+        request = {'question':'；'.join(questions), 'questions':questions, 'sources':sources,
+                   'blocks':[{'block':i,'text':question,'ids':list(sources)} for i,question in enumerate(questions,1)],
+                   'source_info':{primary:{'spec':spec}, alternate:{'spec':{**spec,'conditions':'Mode B'}}}}
+        result = assess_claims(json.dumps({'checks':[
+            {'block':1,'verdict':'table','source':1,'operation':'compare','value':'-250 mV'},
+            {'block':2,'verdict':'table','source':primary,'operation':'compare','value':'4.8 V'},
+            {'block':3,'verdict':'table','source':primary,'columns':['nominal']},
+            {'block':4,'verdict':'table','source':alternate,'columns':['max']},
+        ]}), request)
+        answer = deliver_claims(**json.loads(json.dumps(result)))
+        self.assertFalse(result['gaps'] or result['rejected'])
+        self.assertIn(f'-250 mV 低于下限 -0.2 V，超出该规格。 [{primary}]', answer)
+        self.assertIn(f'4.8 V 落在 -0.2–5 V 范围内。 [{primary}]', answer)
+        self.assertIn(f'最小值 -0.2 V，标称值 2.5 V，最大值 5 V [{primary}]', answer)
+        self.assertIn(f'最大值 5 V [{alternate}]', answer)
+        self.assertEqual(answer.count('推荐工作条件 · Input voltage'), 2)
+        self.assertEqual(answer.count('Mode A；TA = 25 °C；Referenced to GND.'), 1)
+        self.assertIn('Mode B；TA = 25 °C；Referenced to GND.', answer)
+        self.assertEqual(deliver_claims([{'text':'已存的核验结论'}], []), '已存的核验结论')
+
+    def test_quote_fallback_and_table_delivery_share_the_same_row(self):
+        key = 'a'*24
+        questions = ['最小值是多少', '最大值是多少']
+        spec = {'section':'Electrical Characteristics','parameter':'Output voltage','unit':'mV',
+                'limits':{'min':'10','max':'14'},'conditions':'VCC = 5 V','defaults':'TA = 25 °C','footnotes':[]}
+        request = {'question':'；'.join(questions),'questions':questions,
+                   'blocks':[{'block':i,'text':q,'ids':[key]} for i,q in enumerate(questions,1)],
+                   'sources':{key:'MIN 10 mV\nMAX 14 mV'},'source_info':{key:{'page':7,'spec':spec}}}
+        result = assess_claims(json.dumps({'checks':[
+            {'block':1,'verdict':'table','source':key,'columns':['min']},
+            {'block':2,'verdict':'conditional','quotes':[{'id':key,'line':2}],
+             'scope':{'kind':'max','conditions':[]}},
+        ]}), request)
+        answer = deliver_claims(**result)
+        self.assertFalse(result['gaps'] or result['rejected'])
+        self.assertEqual(answer.count(spec['parameter']), 1)
+        self.assertEqual(answer.count('VCC = 5 V'), 1)
+        self.assertIn(f'最小值 10 mV，最大值 14 mV [{key}]', answer)
+
     def test_reuse_requires_a_read_old_row_and_actual_condition_change(self):
         first, second = 'a'*24, 'b'*24
         q = 'VCC 换成 15 V。还能沿用刚才的限值吗？请给新限值。'
@@ -76,6 +122,11 @@ class DatasheetClaims(unittest.TestCase):
         self.assertFalse(result['gaps'])
         self.assertIn('40 mV', deliver_claims(**result))
         table_only = {'block':2,'verdict':'table','source':second}
+        answer = deliver_claims(**assess_claims(json.dumps({'checks':[row, table_only]}), request))
+        self.assertIn('不能直接沿用', answer)
+        self.assertIn(f'[{first}]', answer)
+        self.assertEqual(answer.count('最大值 40 mV'), 1)
+        self.assertEqual(answer.count('V = 15V CC'), 1)
         result = assess_claims(json.dumps({'checks':[table_only]}), request)
         self.assertIn('不能直接沿用', deliver_claims(**result))
         self.assertFalse(result['gaps'])

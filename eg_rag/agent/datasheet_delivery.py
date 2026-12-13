@@ -101,7 +101,7 @@ def reuse_decision(request, current_id, old_id=None):
         raise ValueError('未核实旧规格与当前已改变的工况')
     citations = f' [{current_id}]' + (f' [{old_id}]' if old_id else '')
     if old_id and old['spec']['parameter'] != current['spec']['parameter']:
-        return '不能直接沿用。旧值与当前值对应不同的规格参数及工况，应使用下方当前参数的数值。' + citations
+        return '不能直接沿用。旧值与当前值对应不同的规格参数及工况，应采用当前参数对应的数值。' + citations
     return '不能直接沿用。题设改变了这条规格的适用工况，请采用当前工况对应的数值。' + citations
 
 
@@ -152,6 +152,7 @@ def changed_row(request, target=''):
 
 
 def deliver_table(check, block, request):
+    """Validate the selected columns and return them separately from any judgment."""
     sources = request['sources']
     source = selected_id(check['source'], sources)
     spec = request.get('source_info', {}).get(source, {}).get('spec')
@@ -176,7 +177,6 @@ def deliver_table(check, block, request):
         columns = list(reuse_columns(check, request))
     if not isinstance(columns, list) or not columns or any(col not in limits for col in columns):
         raise ValueError('选择的规格列不存在')
-    text = row_text(spec, source, columns)
     if operation == 'compare':
         if not COMPARISON.search(block['text']):
             raise ValueError('该子问题未要求比较实测值')
@@ -206,7 +206,7 @@ def deliver_table(check, block, request):
             decision = f'{value} 未低于下限 {limits["min"]} {unit}。'
         if 'absolute maximum' in spec['section'].lower():
             decision += '绝对最大额定仅用于检查应力边界，无法据此保证正常功能。'
-        return decision + '\n' + text
+        return f'{decision} [{source}]', columns
     if operation == 'reuse':
         if not REUSE.search(block['text']):
             raise ValueError('该子问题未要求核对旧值')
@@ -214,12 +214,12 @@ def deliver_table(check, block, request):
         old = request.get('source_info', {}).get(old_id, {}).get('spec')
         if not old or old_id not in request.get('previous_specs', ()):
             raise ValueError('缺少已重新读取的上轮规格')
-        return reuse_decision(request, source, old_id) + '\n' + text
+        return reuse_decision(request, source, old_id), columns
     if operation is not None:
         raise ValueError('无法识别规格核验操作')
     if DECISION.search(block['text']):
         raise ValueError('该子问题还需要明确的判断')
-    return text
+    return '', columns
 
 
 def reuse_columns(check, request):
