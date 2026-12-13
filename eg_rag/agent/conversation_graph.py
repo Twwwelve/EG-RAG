@@ -14,8 +14,13 @@ from ..memory.conditions import Conditions, FIELDS
 from .harness import DISPUTE, cad_target, design_enabled, needs_candidate_search, requested_cad, request_context, reconcile_citations, needs_engineering_context
 from ..tools.circuit_review import missing_review, requested_methods
 from ..tools.calculation_inputs import InputMismatch
-from .claim_support import CITATION, changed_row_claim, evidence_questions, assess_claims, deliver_claims, grounded_table_checks, review_messages, support_request, unverified_answer
-from .datasheet_delivery import FOLLOWUP, requested_columns
+from .claim_support import (
+    CITATION, assess_claims, changed_row_claim, deliver_claims, evidence_blocks, evidence_questions,
+    grounded_table_checks, question_plan, review_messages, support_request, unverified_answer,
+)
+from .datasheet_delivery import FOLLOWUP, parameter_query, requested_columns
+from .operating_questions import VOLTAGE_RAIL, power_state
+from ..tools.datasheet_values import ASSIGNED, condition_assignments
 from ..tools.engineering_retrieval import models
 from ..tools.answer_checks import ELECTRICAL_AMOUNT, LOOKUP, asks_for_candidate, offers_candidate, citation_gap, recommendation_text
 
@@ -36,6 +41,24 @@ def manual_addresses(question, previous):
     recorded = {item.get('source_url') for item in previous.get('evidence', ()) if item.get('spec')}
     urls = [url for url in recorded if url and PDF_LINK.fullmatch(url)]
     return urls if len(urls) == 1 else []
+
+
+def scoped_manual_query(scope):
+    # The focus may name an omitted parameter but must not reintroduce the
+    # other branch's numerical conditions.
+    focus = ASSIGNED.sub(' ', scope['focus'])
+    powered = power_state(scope['branch'])
+    shared = scope['shared']
+    if powered is not None:
+        def retain(match):
+            key = match[1].upper().replace('_', '')
+            value = condition_assignments(match[0]).get(key)
+            if key in VOLTAGE_RAIL and isinstance(value, tuple) and len(value) == 3 and (value[1] != 0) != powered:
+                return ''
+            return match[0]
+        shared = ASSIGNED.sub(retain, shared)
+    context = ' '.join((shared, focus, scope['branch'], parameter_query(focus + ' ' + scope['branch'])))
+    return PDF_LINK.sub('', context)
 
 
 def compact_evidence(messages, references):
@@ -168,23 +191,28 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 paths.add(path)
             candidates = (first + extra)[:4]
         elif (not can_design(state) and not asks_for_candidate(question) and not requested_cad(question)
-              and not DISPUTE.search(question) and not requested_methods(question) and requested_columns(question)):
+              and not DISPUTE.search(question) and not requested_methods(question)):
             previous = (state.get('turns') or [{}])[-1]
-            addresses = manual_addresses(question, previous)
+            scopes = [item['scope'] for item in question_plan(question) if item.get('scope')]
+            addresses = manual_addresses(question, previous) if scopes or requested_columns(question) else []
             if len(addresses) == 1:
-                query = question if PDF_LINK.search(question) else previous.get('question', '') + '\n' + question
-                args = {'url':addresses[0], 'query':query, 'limit':12}
-                started = time.monotonic()
-                emit('tool_started', name='read_url', purpose='manual_lookup')
-                try:
-                    reply = execute_tool(knowledge, 'read_url', args)
-                except (ValueError, OSError) as exc:
-                    if getattr(exc, 'agent_control', False):
-                        raise
-                    reply = {'error':str(exc)[:240]}
-                emit('tool_result', name='read_url', arguments=args, result=reply, purpose='manual_lookup',
-                     latency_ms=round((time.monotonic() - started) * 1000))
-                candidates = reply.get('evidence', [])
+                queries = [scoped_manual_query(scope) for scope in scopes[:4]] or [
+                    question if PDF_LINK.search(question) else previous.get('question', '') + '\n' + question]
+                collected = {}
+                for query in dict.fromkeys(queries):
+                    args = {'url':addresses[0], 'query':query, 'limit':6 if scopes else 12}
+                    started = time.monotonic()
+                    emit('tool_started', name='read_url', purpose='manual_lookup')
+                    try:
+                        reply = execute_tool(knowledge, 'read_url', args)
+                    except (ValueError, OSError) as exc:
+                        if getattr(exc, 'agent_control', False):
+                            raise
+                        reply = {'error':str(exc)[:240]}
+                    emit('tool_result', name='read_url', arguments=args, result=reply, purpose='manual_lookup',
+                         latency_ms=round((time.monotonic() - started) * 1000))
+                    collected.update((hit['id'],hit) for hit in reply.get('evidence', []))
+                candidates = list(collected.values())
                 direct = any(hit.get('spec') for hit in candidates)
                 if direct:
                     checked = [hit for hit in candidates if hit.get('spec')][:4]
@@ -651,7 +679,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             if not manual and not saved_request and (state.get('status') == 'direct_check' or long_lookup):
                 request['questions'] = questions
                 # Keep conditions in the full question; every requested conclusion has its own receipt.
-                request['blocks'] = [dict(block=i,text=q,ids=list(request['sources'])) for i,q in enumerate(questions,1)]
+                request['blocks'] = evidence_blocks(state['question'], request['sources'])
             if table_lookup:
                 grounded = grounded_table_checks(request)
             if not manual and grounded and len(grounded) == len(request['blocks']):
@@ -719,7 +747,13 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if manual:
             if error:
                 return finish_claims(previous)
-            resolved = {manual['blocks'][c['block']-1]['gap_index'] for c in result['kept']}
+            resolved = set()
+            for block in manual['blocks']:
+                items = [item for item in result['kept'] if item['block'] == block['block']]
+                wanted = requested_columns(block['target']) if block.get('scope') else set()
+                displayed = {column for item in items for column in (*item.get('columns', ()), *item.get('scoped_columns', ()))}
+                if items and wanted <= displayed:
+                    resolved.add(block['gap_index'])
             for item in result['kept']:
                 gap = previous['gaps'][manual['blocks'][item['block']-1]['gap_index']]
                 if gap.get('key'):
@@ -779,7 +813,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         for i, gap in enumerate(result['gaps']):
             if gap['need'] not in ('spec','evidence') or not gap.get('block'):
                 continue
-            if gap.get('key') in resolved:
+            if not gap.get('scope') and gap.get('key') in resolved:
                 continue
             part = gap['part'].upper().strip()
             named = models(part)
@@ -794,7 +828,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                     part = requested
             if not part and len(parts)==1:
                 part = next(iter(parts))
-            query = gap['query'] or gap['missing']
+            query = scoped_manual_query(gap['scope']) if gap.get('scope') else gap['query'] or gap['missing']
             if part not in parts and gap['need']=='spec':
                 continue
             key = (part, query)
@@ -828,12 +862,13 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                             if key not in ids:
                                 ids.append(key)
                 blocks.append({'block':len(blocks)+1, 'gap_index':i, 'target':gap['target'], 'need':gap['need'],
-                               'text':part+' '+gap['target']+'；'+gap['missing'], 'ids':ids})
+                               'text':part+' '+gap['target']+'；'+gap['missing'], 'ids':ids,
+                               **({'scope':gap['scope']} if gap.get('scope') else {})})
         common = {'evidence':evidence, 'lookup_ids':list(dict.fromkeys([*state.get('lookup_ids',[]), *sources]))}
         metadata = {key:{field:evidence[key][field] for field in SOURCE_FIELDS if field in evidence[key]}
                     for key in sources}
         previous_specs = [key for key in sources if key in prior_citations and metadata[key].get('spec')]
-        if previous_specs and not state.get('unchecked_proposal'):
+        if previous_specs and not state.get('unchecked_proposal') and not any(block.get('scope') for block in blocks):
             questions = evidence_questions(state['question'])
             check = {'question':state['question'], 'questions':questions, 'previous_question':prior.get('question',''),
                      'sources':sources, 'source_info':metadata, 'previous_specs':previous_specs,

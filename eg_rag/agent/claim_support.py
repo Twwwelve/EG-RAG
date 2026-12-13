@@ -7,9 +7,11 @@ from ..tools.engineering_retrieval import models
 from ..tools.answer_checks import citation_gap, offers_candidate
 from ..tools.datasheet_values import amount, condition_assignments, condition_covers, quantities, supported_quantities, tagged_limits
 from .datasheet_delivery import (
-    DECISION, REUSE, applicable_table, available_columns, changed_row, deliver_table, names_parameter, operating_point_support, question_conditions,
-    prior_temperature_limit, requested_columns, reuse_decision, row_text, selected_id, table_receipt,
+    DECISION, REUSE, applicable_table, available_columns, changed_row, deliver_table, matches_scope,
+    names_parameter, operating_point_support, parameter_description, question_conditions, prior_temperature_limit,
+    requested_columns, reuse_decision, row_conditions, row_text, scoped_request, selected_id, table_receipt,
 )
+from .operating_questions import question_groups, shared_conditions, symbols_in
 
 CITATION = re.compile(r'\[([a-f0-9]{24})\]')
 SCOPE_TYPES = {
@@ -70,7 +72,7 @@ def support_request(question, draft, hits, reviews, *, include_tables=False):
     return {'question': question, 'blocks': blocks, 'sources': sources, 'calculations': calculations}
 
 
-def evidence_questions(question):
+def plain_questions(question, *, default=True):
     clauses = []
     for sentence in re.split(r'[。！？?；;]', question):
         fragments = re.split(r'[，,]\s*(?=(?:(?:并且|而且|另外|以及|且)\s*)?(?:这|它)?\s*(?:是否|能否|能不能|可否))',
@@ -98,7 +100,41 @@ def evidence_questions(question):
             grouped[-1] += '，' + clause
         else:
             grouped.append(clause)
-    return grouped or [question]
+    return grouped or ([question] if default else [])
+
+
+def question_plan(question):
+    """Scope the recognized parallel asks while retaining any ordinary questions."""
+    groups = question_groups(question)
+    if not any(branches for _, branches, _ in groups):
+        return [{'text':text} for text in plain_questions(question)]
+    shared = shared_conditions(groups)
+    plan = []
+    for text, branches, prefix in groups:
+        if not branches:
+            # A request for shared columns or presentation applies to both arms.
+            if re.match(r'^(?:各给|两种都|每项|同一个回答|分别给|仍按)', text):
+                continue
+            plan.extend({'text':ask} for ask in plain_questions(text, default=False))
+            continue
+        common = requested_columns(text) or requested_columns(shared)
+        for branch in branches:
+            local = requested_columns(branch)
+            if common and not local:
+                branch += '，' + '和'.join(SCOPE_TYPES[column] for column in sorted(common))
+            if '含义' in text and '含义' not in branch:
+                branch += '，说明测试条件及含义'
+            focus = branch if symbols_in(branch) else prefix + ' ' + branches[0]
+            plan.append({'text':branch, 'scope':{'shared':shared,'branch':branch,'focus':focus}})
+    return plan
+
+
+def evidence_questions(question):
+    return [block['text'] for block in question_plan(question)]
+
+
+def evidence_blocks(question, sources):
+    return [dict(block=i, ids=list(sources), **item) for i,item in enumerate(question_plan(question), 1)]
 
 
 def source_lines(text):
@@ -127,10 +163,24 @@ source_info 中 spec=true 的来源已解析为独立表格行。规格数值优
 比较、能否保证、能否沿用等子问题必须分别给出判断。表格数值和参数名本身没有回答能否问题。不要把当前和上轮工况混为一条，也不要因为一项不确定就撤掉其它已查明的行。"""
     if request.get('manual'):
         prompt += '补查需要回答 block.target 的原始问题。target 是判断题时直接给判断和原因。原缺口文字中的报错只是上次失败原因。'
+    if any(block.get('scope') for block in request['blocks']):
+        prompt += ('并列工况按 block.scope 分开核对。shared 是共同条件，branch 是当前条件，'
+                   'focus 可补全该项省略的参数。当前项的条件覆盖共同条件。'
+                   '给每项独立的证据 ID，另一项的供电、负载、温区或参数不能用来填补这项。')
     visible = {**request, 'sources': indexed}
     if 'source_info' in request:
         visible['source_info'] = {key:{k:(True if k == 'spec' else v) for k,v in info.items()}
                                   for key,info in request['source_info'].items()}
+    if any(block.get('scope') for block in request['blocks']):
+        info = request.get('source_info', {})
+        visible['blocks'] = []
+        for block in request['blocks']:
+            scoped = scoped_request(request, block)
+            focus = block.get('scope', {}).get('focus')
+            matching = [key for key in block['ids'] if info.get(key, {}).get('spec')
+                        and matches_scope(info[key]['spec'], scoped, block.get('target', block['text']))
+                        and applicable_table(info[key]['spec'], scoped, block.get('target', block['text']))] if focus else []
+            visible['blocks'].append({**block, 'matching_tables':matching} if focus else block)
     return [
         {'role': 'system', 'content': prompt + CONDITION_PROMPT},
         {'role': 'user', 'content': json.dumps(visible, ensure_ascii=False)},
@@ -197,8 +247,19 @@ def verify_scope_lines(quotes, conditions, request):
 
 def apply_scope(text, row, block, request, quotes, *, paraphrased):
     """Keep the selected test conditions attached to a published value."""
+    request = scoped_request(request, block)
     source_info = request.get('source_info', {})
     prose = CITATION.sub('', text)
+    target = block.get('target', block['text'])
+    if scope := block.get('scope'):
+        specs = [source_info[key]['spec'] for key in quotes if source_info.get(key, {}).get('spec')]
+        if any(not matches_scope(spec, request, target) or not applicable_table(spec, request, target) for spec in specs):
+            raise ValueError('所引参数或测试工况属于另一项')
+        if not specs:
+            raw = ' '.join(line for lines in quotes.values() for line in lines)
+            named = symbols_in(scope['focus'])
+            if named and not named & symbols_in(raw):
+                raise ValueError('摘录未定位到当前子问题的参数')
     if not quantities(prose):
         if paraphrased and not set(re.findall(r'(?<!\w)\d+(?:\.\d+)?', prose)) <= set(
             re.findall(r'(?<!\w)\d+(?:\.\d+)?', ' '.join(
@@ -212,11 +273,19 @@ def apply_scope(text, row, block, request, quotes, *, paraphrased):
         if paraphrased and not supported_quantities(prose, raw, user_text=request['question']):
             raise ValueError('回答数值、单位、符号或范围与引用不符。')
         return text, None
+    if paraphrased and DECISION.search(target) and not tagged_limits(prose) and len(quotes) == 1:
+        cited, = quotes
+        spec = source_info.get(cited, {}).get('spec')
+        if spec and applicable_table(spec, request, target):
+            # Repeating test conditions in a judgment does not state any
+            # numeric limit. Leave a separate scope check for an actual value.
+            conditions = quantities(spec['conditions']) | quantities(spec['defaults'])
+            if quantities(prose) <= conditions:
+                return text, None
     scope = row.get('scope') or {}
     kind = scope.get('kind')
     if kind not in SCOPE_TYPES:
         raise ValueError('手册数值缺少典型值、限值或工作范围的分类')
-    target = block.get('target', block['text'])
     wanted = requested_columns(target) if request.get('questions') or request.get('manual') else set()
     if wanted and not DECISION.search(target) and kind in {'min', 'max', 'typical', 'nominal'} and kind not in wanted:
         raise ValueError('所引表格列不是本子问题要求的规格')
@@ -281,7 +350,7 @@ def apply_scope(text, row, block, request, quotes, *, paraphrased):
             *(['表头默认条件（以行内为准）：' + spec['defaults']] if spec['defaults'] else []),
             *spec['footnotes'],
         ]}
-        requested = condition_assignments(request['question'])
+        requested = question_conditions(request, target) if block.get('scope') else condition_assignments(request['question'])
         applicable = condition_assignments(spec['defaults']) | condition_assignments(spec['conditions'])
         comparative = re.search(r'实测|实板|本板|超出|超限|不能沿用|不能.*作为|是否落在', request['question']+' '+prose)
         if not comparative and any(not condition_covers(applicable[k], requested[k])
@@ -345,6 +414,30 @@ def grounded_table_checks(request):
     return grounded
 
 
+def resolve_reference_choice(request, kept, gaps):
+    """A closed comparison can establish which specification applies now."""
+    verified = {item['source']:item['table']['spec'] for item in kept if item.get('scope_label') and item.get('table')}
+    if len({spec['parameter'] for spec in verified.values()}) < 2:
+        return
+    current = condition_assignments(shared_conditions(question_groups(request['question'])))
+    for block in request['blocks']:
+        if block.get('scope') or not re.search(r'哪(?:一)?(?:项|条|个).{0,12}规格.{0,10}(?:适合|适用|用于)', block['text']):
+            continue
+        options = {}
+        for source,spec in verified.items():
+            conditions = row_conditions(spec)
+            common = current.keys() & conditions.keys()
+            if common and all(condition_covers(conditions[key], current[key]) for key in common):
+                options.setdefault(spec['parameter'],source)
+        if len(options) == 1:
+            index = block['block']
+            parameter,source = next(iter(options.items()))
+            kept[:] = [item for item in kept if item['block'] != index]
+            kept.append({'block':index,'verdict':'conditional','decision':True,'resolves':[],
+                         'text':f'按题设工况，应查手册的 {parameter} 规格。 [{source}]'})
+            gaps[:] = [gap for gap in gaps if gap['block'] != index or gap['need'] == 'circuit']
+
+
 def assess_claims(content, request, *, quote_only=False):
     rows = json.loads(content)['checks']
     if not isinstance(rows, list) or len(rows) > 64:
@@ -356,7 +449,7 @@ def assess_claims(content, request, *, quote_only=False):
         rows = [row for row in rows if not isinstance(row, dict) or row.get('block') not in grounded
                 or (row.get('verdict') == 'gap' and row.get('need') == 'circuit')]
         rows.extend(grounded.values())
-    if not quote_only and request.get('questions'):
+    if not quote_only and request.get('questions') and not any(block.get('scope') for block in request['blocks']):
         fallback = changed_row_claim(request)
         if fallback and fallback not in rows:
             rows.append(fallback)
@@ -381,11 +474,16 @@ def assess_claims(content, request, *, quote_only=False):
                 source = selected_id(row['source'], request['sources'])
                 spec = request['source_info'][source]['spec']
                 text = '\n'.join(filter(None, (decision, row_text(spec, source, columns))))
+                label = block.get('scope', {}).get('branch','')
+                if label and not requested_columns(label) and (description := parameter_description(spec)):
+                    label = f'{label} · {description}'
                 kept.append({'block': index, 'verdict':'conditional', 'text':text,
                              'resolves':condition_names(row, request), 'decision':bool(row.get('operation')),
                              'source':source, 'operation':row.get('operation'), 'columns':sorted(set(columns)),
                              'table':{'source':source, 'spec':spec, 'columns':columns}, 'decision_text':decision,
-                             'operating_point':operating_point_support(request, source) if request.get('questions') else ''})
+                             'scope_label':label,
+                             'operating_point':operating_point_support(request, source)
+                             if request.get('questions') and not block.get('scope') else ''})
                 continue
             if verdict == 'gap':
                 if request.get('manual'):
@@ -409,11 +507,12 @@ def assess_claims(content, request, *, quote_only=False):
                     {
                         'block': index,
                         'need': need,
-                        'target': target[:220],
+                        'target': block['text'][:220] if block.get('scope') and need != 'circuit' else target[:220],
                         'missing': missing[:180],
                         'key': condition_key(row.get('key') or missing),
                         'part': part,
                         'query': query,
+                        **({'scope':block['scope']} if block.get('scope') else {}),
                     }
                 )
                 continue
@@ -460,11 +559,14 @@ def assess_claims(content, request, *, quote_only=False):
                 r'不能|可以|不可以|不适用|超出|超过|低于|不在.{0,12}内|落在.{0,12}内|不符合|符合|未超过|不足以保证|无法保证',
                 text.split(' [', 1)[0]
             ))
+            scope_kind = (row.get('scope') or {}).get('kind')
+            scoped_columns = [scope_kind] if block.get('scope') and scope_kind in {'min','max','typical','nominal'} else []
             kept.append({'block': index, 'verdict': verdict, 'text': text, 'resolves': condition_names(row, request),
-                         'decision':decision, 'table': None if request.get('manual') or quote_only else table})
+                         'decision':decision, 'scoped_columns':scoped_columns,
+                         'table': None if request.get('manual') or quote_only else table})
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             rejected.append({'verdict': 'invalid', 'reason': str(exc)[:160]})
-    if request.get('questions') and request.get('previous_question'):
+    if request.get('questions') and request.get('previous_question') and not any(block.get('scope') for block in request['blocks']):
         table_ids = {item['source'] for item in kept if item.get('source')}
         if len(table_ids) == 1:
             source, = table_ids
@@ -480,6 +582,8 @@ def assess_claims(content, request, *, quote_only=False):
                 kept.append({'block':block['block'], 'verdict':'conditional', 'text':text, 'decision':True, 'resolves':[]})
                 gaps = [gap for gap in gaps if gap['block'] != block['block'] or gap['need'] == 'circuit']
     if request.get('questions'):
+        if not quote_only:
+            resolve_reference_choice(request, kept, gaps)
         tables = [item for item in kept if item.get('source')]
         reused = {item['source']:item for item in tables if item.get('operation') == 'reuse'}
         shared = set()
@@ -488,7 +592,7 @@ def assess_claims(content, request, *, quote_only=False):
                 continue
             needed = requested_columns(block['text'])
             eligible = [item for item in kept if item['block'] == block['block'] and item.get('table') and not item.get('operation')]
-            if len(reused) == 1:
+            if len(reused) == 1 and not block.get('scope'):
                 source, = reused
                 spec = request['source_info'][source]['spec']
                 if re.search(r'那一行|该行|同一行|这一行', block['text']) or names_parameter(block['text'], spec):
@@ -496,9 +600,12 @@ def assess_claims(content, request, *, quote_only=False):
             displayed = {
                 kind for claim in eligible for kind in claim['table']['columns']
             }
+            if block.get('scope'):
+                displayed.update(kind for item in kept if item['block'] == block['block']
+                                 for kind in item.get('scoped_columns', ()))
             if needed and needed <= displayed:
                 shared.add(block['block'])
-            elif needed and displayed and not any(g['block'] == block['block'] for g in gaps):
+            elif needed and (displayed or block.get('scope')) and not any(g['block'] == block['block'] for g in gaps):
                 label = '、'.join(SCOPE_TYPES[k] for k in sorted(needed - displayed))
                 gaps.append(spec_gap(block['block'], block, request, f'还缺该工况下的{label}'))
         absolute = [item['source'] for item in kept if item.get('operation') == 'compare'
@@ -521,7 +628,10 @@ def assess_claims(content, request, *, quote_only=False):
             if strict_decisions and DECISION.search(question) and index not in decisions | unresolved:
                 gaps.append(spec_gap(index, block, request, '还需明确判断及原因'))
             elif index not in covered:
-                gaps.append(dict(block=index, need='evidence', target=question, missing=question, part='', query=question))
+                if block.get('scope'):
+                    gaps.append(spec_gap(index, block, request, '缺少该参数及工况对应的表格证据'))
+                else:
+                    gaps.append(dict(block=index, need='evidence', target=question, missing=question, part='', query=question))
     return {'kept': kept, 'gaps': gaps, 'rejected': rejected}
 
 
@@ -529,7 +639,8 @@ def spec_gap(index, block, request, missing):
     target = block['text'] if request.get('questions') else request['question']
     parts = models(target) or models(request['question']) or models(request.get('previous_question', ''))
     return {'block':index, 'need':'spec', 'target':target[:220], 'missing':missing.rstrip('。'), 'verification_error':True,
-            'part':next(iter(parts)) if len(parts) == 1 else '', 'query':f'{target[:160]} test conditions'}
+            'part':next(iter(parts)) if len(parts) == 1 else '', 'query':f'{target[:160]} test conditions',
+            **({'scope':block['scope']} if block.get('scope') else {})}
 
 
 def changed_row_claim(request):
@@ -557,9 +668,13 @@ def deliver_claims(kept, gaps, rejected=()):
     asked = set()
     ordered = sorted(kept, key=lambda claim: (claim.get('block', 0), not claim.get('decision')))
     table_columns = {}
+    table_labels = {}
     for claim in ordered:
         if table := claim.get('table'):
             table_columns.setdefault(table['source'], set()).update(table['columns'])
+            if claim.get('scope_label'):
+                label = claim['scope_label'].strip(' ？，,')
+                table_labels.setdefault(table['source'], {}).setdefault(label, None)
     lines = []
     for claim in ordered:
         table = claim.get('table')
@@ -570,13 +685,15 @@ def deliver_claims(kept, gaps, rejected=()):
             lines.append(claim['decision_text'])
         source = table['source']
         if source in table_columns:
-            lines.append(row_text(table['spec'], source, table_columns.pop(source)))
+            label = ' / '.join(table_labels.get(source, ()))
+            row = row_text(table['spec'], source, table_columns.pop(source))
+            lines.append(f'**{label}**\n\n{row}' if label else row)
         if claim.get('operating_point'):
             lines.append(claim['operating_point'])
     for gap in gaps:
         target, missing = gap['target'], gap['missing']
         key = gap.get('key') or condition_key(missing)
-        if key in resolved:
+        if key in resolved and not gap.get('scope'):
             continue
         if gap['need'] == 'circuit':
             if key in manual or key in asked or key.startswith('manual'):

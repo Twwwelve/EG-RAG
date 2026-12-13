@@ -4,9 +4,12 @@ import re
 
 from ..tools.datasheet_values import AMOUNT, ASSIGNED, amount, condition_assignments, condition_covers, normalize, parameter_symbols, quantities
 from ..tools.engineering_retrieval import models
+from .operating_questions import VOLTAGE_RAIL, power_state, question_groups, scoped_conditions, shared_conditions, symbols_in
 
 LABELS = {'min':'最小值', 'typical':'典型值', 'nominal':'标称值', 'max':'最大值'}
-DECISION = re.compile(r'能否|能不能|是否|还能|可否|能继续|能(?:直接|据此|保证)|(?:能|可以).{0,14}吗|\b(?:can|does)\b', re.I)
+DECISION = re.compile(r'能否|能不能|是否|还能|可否|能继续|能(?:直接|据此|保证)|'
+                      r'(?:能|可以).{0,14}吗|(?<!使)能[^，。；！？]{0,24}(?:保证|覆盖)[^，。；！？]{0,12}吗|'
+                      r'\b(?:can|does)\b', re.I)
 REUSE = re.compile(r'沿用|继续用|继续按|套用|同一(?:限值|规格)|reuse', re.I)
 COMPARISON = re.compile(r'范围内|超(?:限|过|出)|低于|高于|达标|满足.{0,8}(?:范围|限值)|within|exceed', re.I)
 FOLLOWUP = re.compile(r'沿用|上(?:一|次)轮?|刚才|接着|换成|改为|扩到|这档|该数值|该典型值|该器件|不变|同一(?:款|个)')
@@ -36,6 +39,11 @@ PARAMETER_NAMES = {
     'common-mode input voltage': ('输入共模电压', '共模输入电压'),
     'high level output voltage': ('高电平输出电压', '输出高电平'),
     'low level output voltage': ('低电平输出电压', '输出低电平'),
+    'voltage output swing': ('输出距电源轨', '输出摆幅', '输出余量'),
+}
+SYMBOL_ALIASES = {
+    'ioff': ('断电漏电', '掉电漏电', '断电时的漏电', '掉电时的漏电'),
+    'ioz': ('高阻漏电', '高阻态漏电', '高阻态输出漏电', '高阻态的漏电'),
 }
 
 
@@ -55,6 +63,9 @@ def row_conditions(spec):
 
 
 def request_parts(request):
+    if scope := request.get('operating_scope'):
+        if parts := models(scope['branch']):
+            return parts
     parts = models(request['question'])
     if not parts and FOLLOWUP.search(request['question']):
         history = [*request.get('user_conditions', ()), request.get('previous_question', '')]
@@ -68,7 +79,12 @@ def question_conditions(request, target=''):
     inherited = {}
     if prior and FOLLOWUP.search(question) and not (models(question) and models(prior) and models(question).isdisjoint(models(prior))):
         for text in [*request.get('user_conditions', ()), prior]:
-            inherited.update(condition_assignments(text))
+            # A previous turn can contain multiple operating points. Only
+            # truly shared qualifiers can carry into a later question.
+            inherited.update(condition_assignments(shared_conditions(question_groups(text))))
+    if scope := request.get('operating_scope'):
+        shared = inherited | condition_assignments(scope['shared'])
+        return scoped_conditions(shared, condition_assignments(scope['branch']), scope['branch'])
     explicit = condition_assignments(question)
     local = condition_assignments(target)
     if FULL_TEMPERATURE.search(target):
@@ -92,9 +108,11 @@ def names_parameter(text, spec, *, described_in=''):
     parameter = spec['parameter'].casefold()
     text = ASSIGNED.sub(' ', normalize(text)).casefold()
     variants = [' '.join(re.findall(r'[a-z][a-z0-9-]+', parameter))]
+    symbols = parameter_symbols(spec)
     if any(re.search(r'(?<![a-z0-9])' + re.escape(symbol.casefold()) + r'(?![a-z0-9])', text.replace('_', ''))
-           for symbol in parameter_symbols(spec)):
+           for symbol in symbols):
         return True
+    variants.extend(alias for symbol in symbols for alias in SYMBOL_ALIASES.get(symbol.casefold(), ()))
     for name, aliases in PARAMETER_NAMES.items():
         if re.search(r'\b' + re.escape(name) + r'\b', parameter):
             variants.extend((name, *aliases))
@@ -103,6 +121,11 @@ def names_parameter(text, spec, *, described_in=''):
             variants.extend(re.sub(r'(?:电流|电压)$', '', alias) for alias in aliases
                             if alias in described_in and alias not in text)
     return any(name and re.search(r'(?<![a-z0-9])' + re.escape(name) + r'(?![a-z0-9])', text) for name in variants)
+
+
+def parameter_query(text):
+    return ' '.join(name for name, aliases in (PARAMETER_NAMES | SYMBOL_ALIASES).items()
+                    if any(alias in text for alias in aliases))
 
 
 def requested_columns(text):
@@ -145,15 +168,64 @@ def available_columns(spec, request, target):
     return columns
 
 
+def scoped_request(request, block):
+    return {**request, 'operating_scope':block['scope']} if block.get('scope') else request
+
+
+def matches_scope(spec, request, target):
+    if not (scope := request.get('operating_scope')):
+        return True
+    # Inherit the parameter only in an elliptical arm. A missing named row
+    # cannot turn the other arm's parameter into a substitute.
+    explicit = bool(symbols_in(target) or parameter_query(target))
+    if not names_parameter(target if explicit else scope['focus'], spec):
+        return False
+    local = condition_assignments(scope['branch'])
+    observed = row_conditions(spec)
+    state = power_state(scope['branch'])
+    rails = [value for key, value in observed.items() if key in VOLTAGE_RAIL and isinstance(value, tuple)
+             and len(value) == 3]
+    if state is not None and len(rails) == 1 and (rails[0][1] != 0) != state:
+        return False
+    return all(key in observed and condition_covers(observed[key], value) for key,value in local.items())
+
+
+def broader_matching_row(selected, info, columns):
+    """Use an encompassing region only when all evidenced limits agree."""
+    if len(selected) < 2:
+        return None
+    items = [info[key] for key in selected]
+    baseline = items[0]
+    first = baseline['spec']
+    if 'group' not in first:
+        return None
+    if any(not same_manual(baseline, item) or
+           any(first.get(field) != item['spec'].get(field)
+               for field in ('page','table','row','section','parameter','unit','defaults','footnotes')) or
+           any(first['limits'][col] != item['spec']['limits'][col] for col in columns)
+           for item in items[1:]):
+        return None
+    contexts = [row_conditions(item['spec']) for item in items]
+    dominant = [key for key,context in zip(selected, contexts)
+                if all(context.keys() == other.keys()
+                       and all(condition_covers(context[axis], other[axis]) for axis in context)
+                       for other in contexts)]
+    return dominant[0] if len(dominant) == 1 else None
+
+
 def choose_table(request, block, columns):
     """Find one supported row for the requested parameter, columns and scope."""
+    request = scoped_request(request, block)
     question = request['question']
     target = block['text']
     info = request.get('source_info', {})
     eligible = [(key, info[key]) for key in block['ids'] or request['sources']
                 if info.get(key, {}).get('spec')]
     names = {item['spec']['parameter'] for _, item in eligible if names_parameter(question, item['spec'])}
+    scope = request.get('operating_scope')
     local_names = {item['spec']['parameter'] for _, item in eligible if names_parameter(target, item['spec'])}
+    if scope and not local_names:
+        local_names = {item['spec']['parameter'] for _,item in eligible if names_parameter(scope['focus'], item['spec'])}
     previous = request.get('previous_question', '')
     if not names and previous and FOLLOWUP.search(question):
         names = {item['spec']['parameter'] for _, item in eligible if names_parameter(previous, item['spec'])}
@@ -165,7 +237,7 @@ def choose_table(request, block, columns):
         if spec['parameter'] not in (local_names or names) or not columns <= available_columns(spec, request, target):
             continue
         provenance = models(' '.join(str(item.get(field) or '') for field in ('title', 'path', 'source_url')))
-        if not parts or not parts & provenance or not applicable_table(spec, request, target):
+        if not parts or not parts & provenance or not applicable_table(spec, request, target) or not matches_scope(spec,request,target):
             continue
         conditions = row_conditions(spec)
         if not all(key in conditions for key in required.keys() & TEMPERATURE
@@ -196,7 +268,9 @@ def choose_table(request, block, columns):
         return None
     best = max(rank for _, rank in matches.values())
     selected = [key for key, rank in matches.values() if rank == best]
-    return selected[0] if len(selected) == 1 else None
+    if len(selected) == 1:
+        return selected[0]
+    return broader_matching_row(selected, info, columns) if scope else None
 
 
 def table_receipt(request, block):
@@ -204,7 +278,11 @@ def table_receipt(request, block):
     columns = requested_columns(target)
     if not DECISION.search(target):
         if not columns:
-            return None
+            if not block.get('scope') or not re.search(r'测试条件|测试工况|含义', target):
+                return None
+            # The numeric columns provide the concrete specification behind
+            # a request to describe and distinguish the test conditions.
+            columns = {'max'}
         source = choose_table(request, block, columns)
         if source:
             return {'block':block['block'], 'verdict':'table','source':source,'columns':sorted(columns)}
@@ -222,6 +300,11 @@ def table_receipt(request, block):
         if source:
             return {'block':block['block'],'verdict':'table','source':source,'operation':'requirement'}
     return None
+
+
+def parameter_description(spec):
+    return next((SYMBOL_ALIASES[symbol][0] for raw in parameter_symbols(spec)
+                 if (symbol := raw.casefold()) in SYMBOL_ALIASES), '')
 
 
 def required_limit(request):
@@ -398,6 +481,7 @@ def changed_row(request, target=''):
 
 def deliver_table(check, block, request):
     """Validate the selected columns and return them separately from any judgment."""
+    request = scoped_request(request, block)
     sources = request['sources']
     source = selected_id(check['source'], sources)
     spec = request.get('source_info', {}).get(source, {}).get('spec')
@@ -411,7 +495,7 @@ def deliver_table(check, block, request):
         return (f'旧规格的温区没有覆盖新增范围，不能用旧值作为新工况的保证值。'
                 f'本轮证据尚不足以确认新温区的保证值。 [{source}]'), [prior[1]]
     question = request['question']
-    if not applicable_table(spec, request, block['text']):
+    if not applicable_table(spec, request, block['text']) or not matches_scope(spec, request, block['text']):
         raise ValueError('规格行的型号或工况与题设不一致')
     limits = spec['limits']
     columns = check.get('columns', list(limits))

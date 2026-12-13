@@ -2,9 +2,9 @@
 
 import re
 
-from ..tools.datasheet_values import INTERVAL, NUMBER, UNIT, normalize
+from ..tools.datasheet_values import INTERVAL, NUMBER, UNIT, normalize, restore_condition_symbols
 
-VERSION = 2
+VERSION = 3
 HEADING = re.compile(r'^(?:\d+(?:\.\d+)*\s+)?(?:absolute maximum ratings|recommended operating conditions|'
                      r'electrical characteristics|switching characteristics|timing requirements)(?:\b.*)?$', re.I)
 LIMIT_HEADERS = {'MIN': 'min', 'TYP': 'typical', 'NOM': 'nominal', 'MAX': 'max'}
@@ -101,8 +101,7 @@ def table_specs(table, words, heading, default, notes):
             condition_cells.append(value)
         conditions = ', '.join(condition_cells) if first_condition < first_limit - 1 else ' '.join(condition_cells)
         # A trailing subscript in the same cell is common in exported PDFs.
-        conditions = re.sub(r'\b([VT])\s*(=\s*[^,;]+?)\s+(CC|DD|IN|A|J)(?=[,;]|$)',
-                            r'\1\3 \2', conditions)
+        conditions = restore_condition_symbols(conditions)
         unit = normalize(values[unit_column])
         if not parameter or not re.fullmatch(UNIT, unit):
             continue
@@ -136,6 +135,7 @@ def limit_groups(table, grid, header_row, columns, words, default):
             for parent, raw in zip(table.rows[i].cells, grid[i]):
                 label = tidy(raw)
                 if parent and parent[0] <= center < parent[2] and label:
+                    label = re.sub(r'(?<=\d)\s+C(?=\s+to\s+[+-]?\d+\s*°C)', '°C', label, flags=re.I)
                     if (INTERVAL.search(normalize(label)) and '°' in label and re.search(r'free.air|ambient', default, re.I)
                             and not re.search(r'\bT\s*_?[AJ]\s*=', label, re.I)):
                         label = 'TA = ' + label

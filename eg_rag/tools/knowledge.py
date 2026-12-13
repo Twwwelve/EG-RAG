@@ -376,11 +376,12 @@ class Knowledge:
             db.close()
 
     def rank_datasheet_rows(self, db, path, page, query, limit):
-        from .datasheet_values import condition_assignments, condition_covers, parameter_symbols
+        from .datasheet_values import ASSIGNED, condition_assignments, condition_covers, normalize, parameter_symbols
         from .engineering_retrieval import models
 
         terms = set(tokens(query)) - {'of','the','and','or','at','in','min','max','typ','test','conditions',
                                      'characteristics','electrical','datasheet','range','typical'}
+        parameter_terms = set(tokens(ASSIGNED.sub(' ', normalize(query))))
         explicit = condition_assignments(query)
         parts = models(query)
         full_temp = re.search(r'full.{0,35}temperature|over.{0,35}(?:junction )?temperature range|全温|整个.{0,8}温度', query, re.I)
@@ -389,7 +390,8 @@ class Knowledge:
                                  WHERE s.path=? AND (? IS NULL OR c.page=?) ORDER BY c.rowid''', (path, page, page)):
             spec = json.loads(row['record'])
             symbols = {name.casefold() for name in parameter_symbols(spec)}
-            parameter = len(terms.intersection(tokens(spec['parameter']))) + 4 * len(terms & symbols)
+            exact_symbol = bool(parameter_terms & symbols)
+            parameter = len(terms.intersection(tokens(spec['parameter']))) + 4 * len(parameter_terms & symbols)
             if not parameter:
                 continue
             context = len(terms.intersection(tokens(f"{spec['section']} {spec['conditions']}")))
@@ -402,7 +404,7 @@ class Knowledge:
                 mismatch += 1
             if full_temp and spec['conditions'].count('°C') >= 2:
                 context += 3
-            matches.append(((-mismatch, parameter, exact, context, len(matches_condition)), row))
+            matches.append(((exact_symbol, -mismatch, parameter, exact, context, len(matches_condition)), row))
         matches.sort(key=lambda pair: pair[0], reverse=True)
         evidence = []
         for _, row in matches[:limit]:

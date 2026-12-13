@@ -27,13 +27,18 @@ LABELED_LIMIT = re.compile(
     rf'(?<![A-Za-z])((?i:{"|".join(LIMIT_LABELS)}))\s*(?:值\s*)?(?:为|是|=|:)?\s*'
     rf'({NUMBER})\s*({UNIT}){BOUNDARY}'
 )
-CONDITION_KEY = r'V_?(?:IN|CC|DD|OUT|CM|EN|S)|V\+|T_?[AJ]|I_?(?:OUT|LOAD|OH|OL)|C_?L|R_?[LP]|PGA|EN|环境温度|结温'
+CONDITION_KEY = r'V_?(?:IN|CC|DD|OUT|ON|CM|EN|S|O|I)|V\+|T_?[AJ]|I_?(?:OUT|LOAD|OH|OL|O)|C_?L|R_?[LP]|PGA|EN|环境温度|结温'
 ASSIGNED = re.compile(
     rf'(?<![A-Za-z0-9_])(?i:({CONDITION_KEY}))'
     rf'(?:\s*(?:范围|range))?\s*(?:=|:|为|在|换成|改为|设为|扩到|拉(?=高|低))\s*'
     rf'(?:({NUMBER})\s*(?:({UNIT}){BOUNDARY})?(?:\s*(?:to\b|至|到|~|-)\s*({NUMBER})\s*({UNIT}){BOUNDARY})?'
     rf'|((?i:High|Low)(?![a-z])|高|低|/\d+|÷\s*\d+))'
 )
+DETACHED = re.compile(r'(?<!\d\s)\b(?:CC|DD|IN|OUT|ON|EN|OH|OL|CM|S|A|J|I|O)(?:\s+(?:CC|DD|IN|OUT|ON|EN|OH|OL|CM|S|A|J|I|O))*'
+                      r'(?=\s*(?:[,;)]|$))')
+BARE_SYMBOL = re.compile(r'(?<![A-Za-z0-9])([VIT])(?=\s*(?:=|\bor\s+[VI]\s*=))')
+SUBSCRIPTS = {'V':{'CC','DD','IN','OUT','ON','EN','OH','OL','CM','S','I','O'},
+              'I':{'OUT','OH','OL','O'}, 'T':{'A','J'}}
 
 
 def normalize(text):
@@ -75,10 +80,10 @@ def quantities(text):
 def condition_assignments(text):
     """Read explicitly named operating points and closed intervals."""
     values = {}
-    text = normalize(text)
+    text = restore_condition_symbols(normalize(text))
     text = re.sub(r'(环境温度|结温)\s*(?=[+\-\d])', r'\1 = ', text)
     # PDF text extraction can place the subscript after a numeric cell.
-    text = re.sub(rf'\b([VTI])\s*(=\s*{NUMBER}\s*{UNIT})\s+(CC|DD|IN|OUT|OH|OL|A|J)\b', r'\1\3 \2', text)
+    text = re.sub(rf'\b([VTI])\s*(=\s*{NUMBER}\s*{UNIT})\s+(CC|DD|IN|ON|EN|OUT|OH|OL|A|J)\b', r'\1\3 \2', text)
     # Equal supply pins are common in enable tests.
     text = re.sub(rf'\b(V_?EN)\s*=\s*(V_?IN)\s*=\s*({NUMBER}\s*{UNIT}){BOUNDARY}',
                   r'\1 = \3, \2 = \3', text, flags=re.I)
@@ -102,6 +107,28 @@ def condition_assignments(text):
     return values
 
 
+def restore_condition_symbols(text):
+    """Restore electrical subscripts extracted after one or more PDF cells."""
+    previous = 0
+    replacements = []
+    for suffix in DETACHED.finditer(text):
+        # A recognized subscript has a numeric assignment immediately ahead.
+        window = text[previous:suffix.start()]
+        if not re.search(rf'{NUMBER}\s*{UNIT}\s*$', window):
+            continue
+        symbols = list(BARE_SYMBOL.finditer(window))
+        labels = suffix[0].split()
+        if len(symbols) != len(labels) or any(label not in SUBSCRIPTS[symbol[0]] for symbol,label in zip(symbols,labels)):
+            continue
+        replacements.extend((previous+symbol.start(),previous+symbol.end(),symbol[0]+label)
+                            for symbol,label in zip(symbols,labels))
+        replacements.append((suffix.start(),suffix.end(),''))
+        previous = suffix.end()
+    for start,end,word in reversed(replacements):
+        text = text[:start] + word + text[end:]
+    return re.sub(r'\s+([,;])', r'\1', text).strip()
+
+
 def condition_covers(spec, required):
     """Whether one stated test condition covers the requested operating condition."""
     if spec == required:
@@ -116,7 +143,11 @@ def condition_covers(spec, required):
 def parameter_symbols(spec):
     parameter = spec['parameter'].split('(')[0]
     symbols = re.findall(r'(?<![a-zA-Z])[A-Z][A-Z0-9_]+\b', parameter)
-    letter = re.fullmatch(r'([A-Z])\s+.+\s+([A-Z]{1,3})', parameter) or re.match(r'^([A-Z])\s+([A-Z]{1,3})\s', parameter)
+    if compact := re.match(r'^[A-Z](?:off|on|pk|rms|pp)\b', parameter):
+        symbols.append(compact[0])
+    primary = parameter.split(',')[0].strip()
+    letter = re.fullmatch(r'([A-Z])\s+.+\s+([A-Z]{1,3})', primary) or re.match(
+        r'^([A-Z])\s+([A-Z]{1,3}|off)(?=[\s,;]|$)', primary)
     if letter:
         symbols.append(''.join(letter.groups()))
     return [symbol.replace('_', '') for symbol in symbols if symbol not in {'DC', 'AC', 'GND'}]

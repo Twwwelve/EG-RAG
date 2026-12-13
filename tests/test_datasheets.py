@@ -5,9 +5,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from eg_rag.agent.claim_support import assess_claims, deliver_claims, evidence_questions, support_request
-from eg_rag.agent.datasheet_delivery import available_columns
-from eg_rag.tools.datasheet_values import condition_assignments, condition_covers, supported_quantities
+from eg_rag.agent.claim_support import assess_claims, deliver_claims, evidence_blocks, evidence_questions, support_request
+from eg_rag.agent.datasheet_delivery import available_columns, question_conditions, scoped_request
+from eg_rag.tools.datasheet_values import condition_assignments, condition_covers, restore_condition_symbols, supported_quantities
 from eg_rag.tools.knowledge import Knowledge
 
 try:
@@ -17,6 +17,99 @@ except ImportError:
 
 
 class DatasheetClaims(unittest.TestCase):
+    def test_parallel_requests_keep_shared_rails_but_bind_each_state_and_parameter(self):
+        standby, active = 'a'*24, 'b'*24
+        question = ('查 ZX410。保持 VDD=5 V，分别给 VON=0 V 时的 ISD 和 '
+                    'VON=5 V 时的 IQ 最大值与工况。')
+        spec = {'section':'Electrical Characteristics','parameter':'I Shutdown current SD','unit':'μA',
+                'conditions':'VON = 0 V','defaults':'VDD = 5 V','limits':{'max':'0.8'},'footnotes':[]}
+        request = {'question':question, 'sources':{standby:'MAX 0.8 μA',active:'MAX 10 μA'},
+                   'source_info':{standby:{'spec':spec, 'path':'ZX410.pdf','page':6},
+                                  active:{'spec':{**spec,'parameter':'I Quiescent current Q','limits':{'max':'10'},
+                                                  'conditions':'VON = 5 V'},'path':'ZX410.pdf','page':6}}}
+        request['blocks'] = evidence_blocks(question, request['sources'])
+        request['questions'] = [block['text'] for block in request['blocks']]
+        self.assertEqual(len(request['blocks']), 2)
+        for block, voltage in zip(request['blocks'], ('0','5')):
+            scoped = scoped_request(request, block)
+            self.assertEqual(question_conditions(scoped), condition_assignments(f'VDD=5 V, VON={voltage} V'))
+        result = assess_claims('{"checks":[]}', request)
+        self.assertFalse(result['gaps'])
+        self.assertEqual([claim['source'] for claim in result['kept']], [standby,active])
+
+        # The first item is still deliverable even if the second row is missing
+        # and a verifier tries to cite the first row for both states.
+        del request['source_info'][active]
+        receipt = {'block':2,'verdict':'table','source':standby,'columns':['max']}
+        result = assess_claims(json.dumps({'checks':[receipt]}), request)
+        self.assertEqual([claim['source'] for claim in result['kept']], [standby])
+        self.assertEqual([gap['block'] for gap in result['gaps']], [2])
+        self.assertIn('VON=5 V', deliver_claims(**result))
+
+    def test_alternative_supply_description_does_not_inherit_the_off_rail(self):
+        question = 'ZX410 的 VCC=0 V。请对比 Ioff 和有供电时的 IOZ 测试条件及含义。'
+        blocks = evidence_blocks(question, [])
+        self.assertEqual(len(blocks), 2)
+        self.assertIn('含义', blocks[0]['text'])
+        self.assertIn('含义', blocks[1]['text'])
+        self.assertIn('VCC', question_conditions(scoped_request({'question':question}, blocks[0])))
+        self.assertNotIn('VCC', question_conditions(scoped_request({'question':question}, blocks[1])))
+
+        question += '哪项原厂规格适合评估刚才的断电漏电？'
+        off, powered = 'a'*24, 'b'*24
+        row = {'section':'Electrical Characteristics','parameter':'Ioff','unit':'μA','defaults':'','footnotes':[],
+               'limits':{'max':'±10'},'conditions':'VCC = 0 V'}
+        sources = {off:'Ioff MAX ±10 μA', powered:'IOZ MAX 10 μA'}
+        blocks = evidence_blocks(question, sources)
+        request = {'question':question, 'sources':sources, 'blocks':blocks,'questions':[block['text'] for block in blocks],
+                   'source_info':{off:{'path':'ZX410.pdf','spec':row},
+                                  powered:{'path':'ZX410.pdf','spec':{**row,'parameter':'IOZ','conditions':'VCC = 3.6 V'}}}}
+        result = assess_claims('{"checks":[]}', request)
+        self.assertFalse(result['gaps'])
+        self.assertIn(f'应查手册的 Ioff 规格。 [{off}]', deliver_claims(**result))
+
+    def test_three_loads_with_an_implied_variable_are_independent(self):
+        question = 'ZX410 在 TA=25 °C。输出摆幅最大值在 RL=10 kΩ 和 2 kΩ 和 RL=1 kΩ 下分别是多少？'
+        blocks = evidence_blocks(question, [])
+        self.assertEqual(len(blocks), 3)
+        expected = [condition_assignments(f'TA=25 °C, RL={value} kΩ') for value in ('10','2','1')]
+        self.assertEqual([question_conditions(scoped_request({'question':question}, b)) for b in blocks],
+                         expected)
+
+    def test_separate_sentences_and_named_modes_both_preserve_each_branch(self):
+        question = 'ZX410，VCC=0 V 的 Ioff 最大值是多少？VCC=3 V 的 IOZ 最大值是多少？'
+        blocks = evidence_blocks(question, [])
+        self.assertEqual(len(blocks), 2)
+        self.assertTrue(all(block.get('scope') for block in blocks))
+        inherited = {'question':'沿用刚才的器件和条件。', 'previous_question':question}
+        self.assertNotIn('VCC', question_conditions(inherited))
+        phrased = 'ZX410，分别给出断电漏电和正常供电时的高阻态漏电最大值。'
+        blocks = evidence_blocks(phrased, [])
+        self.assertEqual(len(blocks), 2)
+        self.assertTrue(all(block.get('scope') for block in blocks))
+
+    def test_detached_pdf_subscripts_keep_conditions_on_the_correct_quantity(self):
+        self.assertEqual(restore_condition_symbols('V = 5 V, I = 0 A ON OUT, VIN = 5 V'),
+                         'VON = 5 V, IOUT = 0 A, VIN = 5 V')
+        self.assertEqual(restore_condition_symbols('V or V = 5.5V I O'), 'VI or VO = 5.5V')
+        self.assertEqual(restore_condition_symbols('V = 0 to 5.5V O'), 'VO = 0 to 5.5V')
+
+    def test_qualitative_guarantee_with_manual_test_conditions_can_be_delivered(self):
+        key = 'a'*24
+        q = '能只凭这条规格保证整条线的总漏电吗？'
+        spec = {'section':'Electrical Characteristics','parameter':'Ioff','unit':'μA',
+                'conditions':'VCC = 0 V, VO = 5.5 V','defaults':'','limits':{'max':'±10'},'footnotes':[]}
+        request = {'question':q,'questions':[q],'sources':{key:'PARAMETER: Ioff\nMAX ±10 μA'},
+                   'source_info':{key:{'spec':spec,'page':6}},
+                   'blocks':[{'block':1,'text':q,'ids':[key]}]}
+        receipt = {'block':1,'verdict':'conditional','quotes':[{'id':key,'line':1}],
+                   'answer':'不能。该规格只涵盖 VCC = 0 V、VO = 5.5 V 时这一个器件的漏电。'}
+        result = assess_claims(json.dumps({'checks':[receipt]}),request)
+        self.assertFalse(result['gaps'])
+        self.assertIn('不能', deliver_claims(**result))
+        receipt['answer'] = '不能。该规格涵盖的最大值是 5.5 V。'
+        self.assertFalse(assess_claims(json.dumps({'checks':[receipt]}),request)['kept'])
+
     def test_recovers_each_requested_column_from_the_matching_condition_row(self):
         room, hot, near_rail, other = ('a'*24,'b'*24,'c'*24,'d'*24)
         full = '全温最大值是多少'
