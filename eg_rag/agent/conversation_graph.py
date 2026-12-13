@@ -578,7 +578,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             saved_request = state.get('direct_request') if state.get('status')=='retry_support' else None
             request = manual or saved_request or support_request(state['question'], draft, hits, state.get('reviews', []))
             if not manual and not saved_request:
-                request['source_info'] = {key:{field:hits[key].get(field) for field in ('path','page','source_url')}
+                request['source_info'] = {key:{field:hits[key][field] for field in ('path','page','source_url','spec') if field in hits[key]}
                                           for key in request['sources']}
                 if state.get('turns'):
                     request['previous_question'] = state['turns'][-1]['question']
@@ -705,8 +705,13 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             if gap.get('key') in resolved:
                 continue
             part = gap['part'].upper().strip()
-            if part not in parts and len(requested_parts)==1 and models(gap['target']) <= requested_parts:
-                part = next(iter(requested_parts))
+            if part not in parts and len(requested_parts)==1:
+                requested = next(iter(requested_parts))
+                target_parts = models(gap['target'])
+                # Use the family document for a hyphenated variant, but keep
+                # the variant in the query so its values remain distinguished.
+                if all(p == requested or p.startswith(requested + '-') for p in target_parts | {part} - {''}):
+                    part = requested
             if not part and len(parts)==1:
                 part = next(iter(parts))
             query = gap['query'] or gap['missing']
@@ -725,7 +730,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                         entries = lookup('search_manufacturer', {'query':part, 'part':part}).get('sources', [])
                     for entry in entries[:1]:
                         reply = lookup('read_url', {'url':entry['url'],'query':query,'limit':3})
-                        hits = reply.get('evidence', []) or hits
+                        hits = list({hit['id']:hit for hit in [*reply.get('evidence', []), *hits]}.values())
                 looked_up[key] = hits[:3]
             ids = []
             for hit in looked_up.get(key, []):
@@ -737,7 +742,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                                'text':part+' '+gap['target']+'；'+gap['missing'], 'ids':ids})
         common = {'evidence':evidence, 'lookup_ids':list(dict.fromkeys([*state.get('lookup_ids',[]), *sources]))}
         if blocks and state['model_calls'] < knowledge.config.get('max_model_calls',6):
-            metadata = {key:{field:evidence[key].get(field) for field in ('title','heading','page')} for key in sources}
+            metadata = {key:{field:evidence[key][field] for field in ('title','heading','page','spec') if field in evidence[key]}
+                        for key in sources}
             return {**common, 'manual_request':{'manual':True,'question':state['question'],'blocks':blocks,
                                                  'sources':sources,'source_info':metadata,
                                                  'previous_question':(state.get('turns') or [{}])[-1].get('question','')},

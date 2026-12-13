@@ -1,0 +1,9 @@
+[
+  {"id":"SENSOR-1","group":"sensor","source":"TMP102","question":"查 TI TMP102 原厂手册。V+ 的推荐工作范围是多少？供电绝对最大额定是多少？分别标明，勿混用。","reference":"推荐 1.4–3.6 V；绝对最大 4 V，说明两者边界不同。"},
+  {"id":"SENSOR-2","group":"sensor","source":"TMP102","question":"沿用刚才的器件。本板 V+ 对 GND 实测最坏峰值 3.8 V。按上一轮两条规格判断是否仍在推荐范围内，且这能否保证功能正常？","reference":"3.8 V 超过推荐上限 3.6 V，低于绝对最大 4 V，不能据绝对最大额定保证功能。"},
+  {"id":"TIMER-1","group":"timer","source":"NE555定时与脉冲.md","question":"请查原厂电气特性表。在 VCC=5 V、室温，TI NE555 的 THRES 门限电压最小、典型、最大各是多少？","reference":"2.4 V、3.3 V、4.2 V，NE555、25 °C、5 V，不能把 SE555 限值混入。"},
+  {"id":"TIMER-2","group":"timer","source":"NE555定时与脉冲.md","question":"沿用刚才的 NE555，同样在室温，VCC 换成 15 V。THRES 还能沿用刚才的限值吗？请给 15 V 那一行的最小、典型、最大。","reference":"不能沿用。NE555 在 15 V、25 °C 时 8.8 V、10 V、11.2 V，不能混入 SE555。"},
+  {"id":"POWER-1","group":"power","source":"TPS62160同步降压.md","question":"查 TI TPS62160 电气特性表，在 25 °C、VIN=12 V 时，工作静态电流 IQ 的典型值是多少？注明 EN 状态、负载和开关状态。","reference":"17 µA 典型，25 °C、12 V、EN 高、输出无负载且器件不切换。"},
+  {"id":"POWER-2","group":"power","source":"TPS62160同步降压.md","question":"沿用该器件、同样 VIN=12 V 和 25 °C，现在 EN 拉低。能继续按刚才的工作静态电流作为关断典型值吗？请查关断电流典型值。","reference":"不可以。EN 低的关断电流典型 1.5 µA，25 °C、12 V，和使能时的 17 µA 区分。"},
+  {"id":"REG-1","source":"LM2596","question":"查 TI LM2596 固定 3.3 V 版。跨整个规定结温范围时，输出电压保证的最小和最大值是多少？同时给出这条规格的结温、输入电压和负载电流条件。","reference":"3.135–3.465 V，TJ −40 至 +125 °C，VIN 4.75–40 V，负载 0.2–3 A。区分 25 °C 的限值。"}
+]

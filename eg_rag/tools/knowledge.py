@@ -44,6 +44,13 @@ class Knowledge:
                 id TEXT PRIMARY KEY, path TEXT, title TEXT, heading TEXT,
                 page INTEGER, line INTEGER, text TEXT
             );
+            CREATE TABLE IF NOT EXISTS datasheet_index (
+                path TEXT PRIMARY KEY, hash TEXT NOT NULL, version INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS datasheet_rows (
+                id TEXT PRIMARY KEY, path TEXT NOT NULL, record TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS datasheet_rows_path ON datasheet_rows(path);
             CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(
                 id UNINDEXED, path UNINDEXED, title, body
             );
@@ -78,7 +85,7 @@ class Knowledge:
                 added.append(note.name)
         return {'added': added, 'existing': existing, 'index': self.index()}
 
-    def segments(self, path):
+    def segments(self, path, spec_rows=None):
         if path.suffix.lower() == ".pdf":
             try:
                 import pymupdf
@@ -89,6 +96,9 @@ class Knowledge:
                     content = page.get_text(sort=True).strip()
                     if not content:
                         raise ValueError(f"PDF 第 {number} 页没有可提取文字，需要 OCR 或人工补录：{path.name}")
+                    if spec_rows is not None:
+                        from ..integrations.datasheets import page_specs
+                        spec_rows.extend(page_specs(page, content))
                     yield f"PDF 第 {number} 页", number, 1, content
             return
         heading = path.stem
@@ -106,10 +116,10 @@ class Knowledge:
         if block:
             yield heading, None, start, "\n".join(block)
 
-    def chunks(self, path, digest):
+    def chunks(self, path, digest, spec_rows=None):
         relative = path.relative_to(self.vault).as_posix()
         ordinal = 0
-        for heading, page, start, content in self.segments(path):
+        for heading, page, start, content in self.segments(path, spec_rows):
             # Line-based windows retain source positions. Tables remain plain text.
             lines = content.splitlines()
             offset = 0
@@ -129,7 +139,25 @@ class Knowledge:
                     break
                 offset = max(offset + 1, end - 2)
 
+    @staticmethod
+    def index_datasheet(db, key, digest, title, records):
+        from ..integrations.datasheets import VERSION, evidence_text
+        db.execute('DELETE FROM datasheet_rows WHERE path=?', (key,))
+        for record in records:
+            locator = f"{record['page']}:{record['table']}:{record['row']}"
+            identity = f'{key}\n{digest}\nspec:{VERSION}:{locator}'
+            chunk_id = hashlib.sha256(identity.encode()).hexdigest()[:24]
+            text = evidence_text(record)
+            db.execute('INSERT INTO chunks VALUES (?,?,?,?,?,?,?)',
+                       (chunk_id, key, title, record['section'], record['page'], record['row'], text))
+            db.execute('INSERT INTO search_index VALUES (?,?,?,?)',
+                       (chunk_id, key, ' '.join(tokens(title)), ' '.join(tokens(text))))
+            db.execute('INSERT INTO datasheet_rows VALUES (?,?,?)',
+                       (chunk_id, key, json.dumps(record, ensure_ascii=False)))
+        db.execute('INSERT OR REPLACE INTO datasheet_index VALUES (?,?,?)', (key, digest, VERSION))
+
     def index(self):
+        from ..integrations.datasheets import VERSION
         if not self.vault.is_dir():
             raise ValueError(f"vault 目录不存在：{self.vault}")
         db = self.connect()
@@ -149,9 +177,14 @@ class Knowledge:
                     seen.add(key)
                     digest = hashlib.sha256(path.read_bytes()).hexdigest()
                     old = db.execute("SELECT hash FROM documents WHERE path=?", (key,)).fetchone()
-                    if old and old[0] == digest:
+                    is_pdf = path.suffix.lower() == '.pdf'
+                    parsed = not is_pdf or db.execute(
+                        'SELECT 1 FROM datasheet_index WHERE path=? AND hash=? AND version=?', (key, digest, VERSION)
+                    ).fetchone()
+                    if old and old[0] == digest and parsed:
                         continue
-                    chunks = list(self.chunks(path, digest))
+                    records = [] if is_pdf else None
+                    chunks = list(self.chunks(path, digest, records))
                     db.execute("DELETE FROM chunks WHERE path=?", (key,))
                     db.execute("DELETE FROM search_index WHERE path=?", (key,))
                     for chunk in chunks:
@@ -160,6 +193,8 @@ class Knowledge:
                             chunk[0], key, " ".join(tokens(chunk[2])),
                             " ".join(tokens(chunk[3] + " " + chunk[6]))))
                     db.execute("INSERT OR REPLACE INTO documents VALUES (?,?)", (key, digest))
+                    if is_pdf:
+                        self.index_datasheet(db, key, digest, path.stem, records)
                     changed += 1
                 remote = {r[0] for r in db.execute("SELECT path FROM remote_sources")}
                 deleted = {r[0] for r in db.execute("SELECT path FROM documents")} - seen - remote
@@ -167,6 +202,8 @@ class Knowledge:
                     db.execute("DELETE FROM chunks WHERE path=?", (key,))
                     db.execute("DELETE FROM search_index WHERE path=?", (key,))
                     db.execute("DELETE FROM documents WHERE path=?", (key,))
+                    db.execute('DELETE FROM datasheet_rows WHERE path=?', (key,))
+                    db.execute('DELETE FROM datasheet_index WHERE path=?', (key,))
                 count = db.execute("SELECT count(*) FROM chunks").fetchone()[0]
             return {"documents": len(seen) + len(remote), "updated": changed, "deleted": len(deleted), "chunks": count}
         finally:
@@ -236,6 +273,9 @@ class Knowledge:
         result = dict(row)
         source = db.execute("SELECT hash FROM documents WHERE path=?", (row["path"],)).fetchone()
         result["document_hash"] = source[0]
+        structured = db.execute('SELECT record FROM datasheet_rows WHERE id=?', (row['id'],)).fetchone()
+        if structured:
+            result['spec'] = json.loads(structured[0])
         remote = db.execute("SELECT metadata FROM remote_sources WHERE path=?", (row["path"],)).fetchone()
         if remote:
             metadata = json.loads(remote[0])
@@ -272,6 +312,7 @@ class Knowledge:
                 metadata = json.loads(previous[0])
             else:
                 metadata, segments = fetch_document(url)
+                records = metadata.pop('spec_rows', [])
                 if title:
                     metadata['title'] = title
                 digest = metadata['document_hash']
@@ -296,10 +337,29 @@ class Knowledge:
                     db.execute('INSERT OR REPLACE INTO documents VALUES (?,?)', (key, digest))
                     db.execute('INSERT OR REPLACE INTO remote_sources VALUES (?,?)',
                                (key, json.dumps(metadata, ensure_ascii=False)))
+                    if metadata['kind'] == 'pdf':
+                        self.index_datasheet(db, key, digest, metadata['title'], records)
+                    else:
+                        db.execute('DELETE FROM datasheet_rows WHERE path=?', (key,))
+                        db.execute('DELETE FROM datasheet_index WHERE path=?', (key,))
             if page is not None and (metadata['kind'] != 'pdf' or page > metadata['pages']):
                 raise ValueError('page 超出 PDF 页数范围，或该链接不是 PDF。')
             if query.strip():
-                evidence = self.search(query, limit=limit, path=key, page=page)
+                evidence = self.search(query, limit=max(limit, 16) if metadata['kind'] == 'pdf' else limit,
+                                       path=key, page=page)
+                if metadata['kind'] == 'pdf':
+                    terms = set(tokens(query)) - {'of','the','and','or','at','in','min','max','typ','test','conditions'}
+                    rows = [hit for hit in evidence if hit.get('spec')
+                            and terms.intersection(tokens(hit['spec']['parameter']))]
+                    def relevance(hit):
+                        spec = hit['spec']
+                        parameter = len(terms.intersection(tokens(spec['parameter'])))
+                        context = len(terms.intersection(tokens(f"{spec['section']} {spec['conditions']}")))
+                        return parameter * 2 + context
+                    preferred = sorted(rows, key=relevance, reverse=True)[:max(1, limit - 1)]
+                    selected = {hit['id'] for hit in preferred}
+                    evidence = preferred + [hit for hit in evidence if hit['id'] not in selected]
+                evidence = evidence[:limit]
             else:
                 rows = db.execute('SELECT * FROM chunks WHERE path=? AND (? IS NULL OR page=?) ORDER BY rowid LIMIT ?',
                                   (key, page, page, limit))

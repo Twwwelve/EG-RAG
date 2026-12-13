@@ -103,7 +103,7 @@ def download(url):
     raise ValueError('云端链接重定向次数超过限制。')
 
 
-def extract(data, content_type, base_url=''):
+def extract(data, content_type, base_url='', spec_rows=None):
     mime = content_type.split(';')[0].strip().lower()
     if data.startswith(b'%PDF-') or mime == 'application/pdf':
         try:
@@ -127,6 +127,9 @@ def extract(data, content_type, base_url=''):
                     if size > MAX_TEXT:
                         raise ValueError('提取文字超过 300 万字符限制。')
                     segments.append((f'PDF 第 {number} 页', number, 1, text))
+                    if spec_rows is not None:
+                        from .datasheets import page_specs
+                        spec_rows.extend(page_specs(page, text))
                 if not segments:
                     raise ValueError('PDF 无可提取文字，需要 OCR；当前未启用 OCR。')
                 warnings = [f'以下 PDF 页无可提取文字，未索引：{empty_pages}'] if empty_pages else []
@@ -177,8 +180,9 @@ def extract(data, content_type, base_url=''):
 
 def fetch_document(url):
     data, content_type, final_url = download(url)
-    title, segments, kind, pages, warnings = extract(data, content_type, final_url)
+    spec_rows = []
+    title, segments, kind, pages, warnings = extract(data, content_type, final_url, spec_rows)
     return {'source_url': url, 'url': final_url, 'title': title or urlsplit(final_url).path.rsplit('/', 1)[-1] or urlsplit(final_url).hostname,
             'document_title': title, 'content_type': content_type, 'kind': kind, 'pages': pages, 'warnings': warnings,
             'fetched_at': datetime.now(timezone.utc).isoformat(),
-            'document_hash': hashlib.sha256(data).hexdigest()}, segments
+            'document_hash': hashlib.sha256(data).hexdigest(), 'spec_rows': spec_rows}, segments

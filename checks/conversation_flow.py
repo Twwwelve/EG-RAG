@@ -73,7 +73,7 @@ class ConversationFlow(unittest.TestCase):
             if config.get('_claim_support'):
                 source = json.loads(messages[-1]['content'])['blocks'][0]['ids'][0]
                 return {'content':json.dumps({'checks':[{'block':1, 'verdict':'supported', 'span':'笔记列出 0.1 µF。',
-                       'quotes':[{'id':source, 'quote':'0.1'}]}]})}
+                       'quotes':[{'id':source, 'quote':'0.1 µF'}]}]})}
             self.assertEqual(messages[-1]["role"], "tool")
             self.assertIn("0.1", messages[-1]["content"])
             source = json.loads(messages[-1]['content'])[0]['id']
