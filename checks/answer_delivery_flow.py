@@ -119,6 +119,8 @@ class AnswerDeliveryFlow(unittest.TestCase):
     def test_manufacturer_rating_and_new_design_value_are_distinct(self):
         self.assertFalse(asks_for_candidate('电容容差未知，请查推荐工作电源电压范围。'))
         self.assertFalse(offers_candidate('推荐工作电源电压范围为 4.5 V 至 16 V。'))
+        self.assertFalse(offers_candidate('跨 -40 °C ≤ TJ ≤ 125 °C 时，输出最小 3.135 V，最大 3.465 V。'))
+        self.assertTrue(offers_candidate('负载温度为 25 °C，C ≤ 100 nF。'))
         self.assertTrue(offers_candidate('推荐工作范围内，建议把定时电阻换成 4.7 kΩ。'))
         self.assertTrue(offers_candidate('推荐供电 5 V。'))
 
@@ -205,8 +207,8 @@ class AnswerDeliveryFlow(unittest.TestCase):
             else:
                 rows = [
                     {'block':1,'verdict':'supported','span':claim,'quotes':[{'id':hit['id'],'quote':claim}]},
-                    {'block':1,'verdict':'gap','target':'推荐供电','missing':'供电范围','need':'spec','part':'NE555',
-                     'query':'operating voltage'},
+                    {'block':1,'verdict':'gap','target':'推荐供电','missing':'供电范围','need':'evidence','part':'TI NE555 datasheet electrical characteristics',
+                     'query':'datasheet operating voltage'},
                     {'block':1,'verdict':'gap','target':'实板误差','missing':['电阻容差','电容容差'],'need':'circuit'}]
             return {'content':json.dumps({'checks':rows})}
         for outcome in ('success','failure','offline'):

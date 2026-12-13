@@ -14,7 +14,8 @@ from ..memory.conditions import Conditions, FIELDS
 from .harness import DISPUTE, cad_target, design_enabled, needs_candidate_search, requested_cad, request_context, reconcile_citations, needs_engineering_context
 from ..tools.circuit_review import missing_review, requested_methods
 from ..tools.calculation_inputs import InputMismatch
-from .claim_support import CITATION, evidence_questions, assess_claims, deliver_claims, review_messages, support_request, unverified_answer
+from .claim_support import CITATION, changed_row_claim, evidence_questions, assess_claims, deliver_claims, review_messages, support_request, unverified_answer
+from .datasheet_delivery import FOLLOWUP
 from ..tools.engineering_retrieval import models
 from ..tools.answer_checks import ELECTRICAL_AMOUNT, LOOKUP, asks_for_candidate, offers_candidate, citation_gap, recommendation_text
 
@@ -252,6 +253,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             calls = next((m.get('tool_calls', []) for m in reversed(state['messages']) if m['role']=='assistant'), [])
             hits = [state['evidence'][key] for key in state.get('lookup_ids', [])]
             matching = [h for h in hits if parts & models(h.get('title','')+' '+h.get('path','')+' '+str(h.get('source_url',''))) and h.get('text')]
+            matching.sort(key=lambda hit: not bool(hit.get('spec')))
             if (len(parts)==1 and matching and calls and
                     all(c['function']['name'] in ({'search_knowledge','read_url','read_evidence'} if followup else {'search_knowledge','read_url'}) for c in calls)):
                 ids = ' '.join('['+h['id']+']' for h in matching[:4])
@@ -460,14 +462,15 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         hits = {k:state['evidence'][k] for k in state.get('lookup_ids', []) if k in state['evidence']}
         previous = (state.get('turns') or [{}])[-1]
         continued_manual = bool(
-            not LOOKUP.search(question)
-            and re.search(r'沿用|上一轮|刚才|接着|这档|该数值|该典型值', question)
+            FOLLOWUP.search(question)
             and not requested_cad(question)
             and any(item.get('page') for item in previous.get('evidence', []))
         )
         if continued_manual:
             cited = set(CITATION.findall(previous.get('answer', '')))
-            references = ' '.join(f'[{key}]' for key in dict.fromkeys(CITATION.findall(draft)) if key in cited)
+            prior_tables = [hit['id'] for hit in previous['evidence'] if hit.get('spec') and hit['id'] in cited]
+            legacy = (key for key in CITATION.findall(draft) if key in cited)
+            references = ' '.join(f'[{key}]' for key in dict.fromkeys([*prior_tables[:8], *legacy]))
             hits, missing = reconcile_citations(knowledge, references, hits)
             if references:
                 emit('citation_validation', missing=missing, reused=len(hits) - len(state.get('lookup_ids', [])))
@@ -570,19 +573,33 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         result = {'kept':[], 'gaps':[], 'rejected':[]}
         previous = state.get('claim_result') or {}
         manual = state.get('manual_request') or {}
+        previous_turn = (state.get('turns') or [{}])[-1]
+        if not manual and FOLLOWUP.search(state['question']) and not state.get('review_required'):
+            cited = set(CITATION.findall(previous_turn.get('answer','')))
+            refs = [hit['id'] for hit in previous_turn.get('evidence', []) if hit.get('spec') and hit['id'] in cited]
+            if refs:
+                hits, missing = reconcile_citations(knowledge, ' '.join(f'[{key}]' for key in refs[:8]), hits)
+                updates.update(evidence={**state['evidence'], **hits}, lookup_ids=list(hits))
+                emit('citation_validation', missing=missing, reused=len(hits)-len(state.get('lookup_ids', [])))
         findings = []
         decisions = []
         error = ''
         incomplete = False
         try:
             saved_request = state.get('direct_request') if state.get('status')=='retry_support' else None
-            request = manual or saved_request or support_request(state['question'], draft, hits, state.get('reviews', []))
+            table_lookup = not state.get('unchecked_proposal') and not state.get('reviews') and not state.get('review_required')
+            request = manual or saved_request or support_request(state['question'], draft, hits, state.get('reviews', []),
+                                                                 include_tables=table_lookup)
             if not manual and not saved_request:
                 request['source_info'] = {key:{field:hits[key][field] for field in ('path','page','source_url','spec') if field in hits[key]}
                                           for key in request['sources']}
                 if state.get('turns'):
-                    request['previous_question'] = state['turns'][-1]['question']
+                    prior = state['turns'][-1]
+                    request['previous_question'] = prior['question']
                     request['user_conditions'] = [turn['question'] for turn in state['turns'][-4:-1]]
+                    if FOLLOWUP.search(state['question']):
+                        request['previous_specs'] = [key for key in dict.fromkeys(CITATION.findall(prior['answer']))
+                                                     if request['source_info'].get(key, {}).get('spec')]
             questions = evidence_questions(state['question'])
             long_lookup = (state.get('lookup_ids') and not state.get('reviews') and
                            not state.get('unchecked_proposal') and not state.get('review_required') and
@@ -651,6 +668,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 gap = previous['gaps'][manual['blocks'][item['block']-1]['gap_index']]
                 if gap.get('key'):
                     item['resolves'].append(gap['key'])
+                item['block'] = gap['block']
             return finish_claims({'kept':previous['kept'] + result['kept'],
                                   'gaps':[g for i,g in enumerate(previous['gaps']) if i not in resolved],
                                   'rejected':previous['rejected']})
@@ -681,6 +699,10 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                                     r'(?:笔记|本地|知识库)|不(?:要|得)?联网|禁止联网|offline only', state['question'], re.I))
         parts = models(state['question'])
         requested_parts = parts.copy()
+        prior = (state.get('turns') or [{}])[-1]
+        prior_citations = set(CITATION.findall(prior.get('answer', '')))
+        if FOLLOWUP.search(state['question']):
+            parts.update(models(prior.get('question', '')))
         for key in state.get('lookup_ids', []):
             parts.update(models(evidence[key].get('title', '')))
 
@@ -705,12 +727,15 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             if gap.get('key') in resolved:
                 continue
             part = gap['part'].upper().strip()
+            named = models(part)
+            if part not in parts and len(named & parts) == 1:
+                part = next(iter(named & parts))
             if part not in parts and len(requested_parts)==1:
                 requested = next(iter(requested_parts))
                 target_parts = models(gap['target'])
                 # Use the family document for a hyphenated variant, but keep
                 # the variant in the query so its values remain distinguished.
-                if all(p == requested or p.startswith(requested + '-') for p in target_parts | {part} - {''}):
+                if all(p == requested or p.startswith(requested + '-') for p in (target_parts | named)):
                     part = requested
             if not part and len(parts)==1:
                 part = next(iter(parts))
@@ -719,7 +744,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 continue
             key = (part, query)
             if key not in looked_up and len(looked_up)<3:
-                local = lookup('search_knowledge', {'query':query,'limit':5, **({'part':part} if part in parts else {})})
+                local = lookup('search_knowledge', {'query':query,'limit':8, **({'part':part} if part in parts else {})})
                 hits = [h for h in local if isinstance(h,dict) and (h.get('kind')=='pdf' or h.get('page'))] if isinstance(local,list) else []
                 if gap['need']=='evidence' and isinstance(local,list):
                     hits = local[:3]
@@ -729,24 +754,48 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                     if not entries:
                         entries = lookup('search_manufacturer', {'query':part, 'part':part}).get('sources', [])
                     for entry in entries[:1]:
-                        reply = lookup('read_url', {'url':entry['url'],'query':query,'limit':3})
+                        reply = lookup('read_url', {'url':entry['url'],'query':query,'limit':7})
                         hits = list({hit['id']:hit for hit in [*reply.get('evidence', []), *hits]}.values())
-                looked_up[key] = hits[:3]
+                looked_up[key] = hits[:7]
             ids = []
             for hit in looked_up.get(key, []):
                 evidence[hit['id']] = hit
                 sources[hit['id']] = hit['text']
                 ids.append(hit['id'])
             if ids:
+                if FOLLOWUP.search(state['question']):
+                    for key in state.get('lookup_ids', []):
+                        hit = evidence[key]
+                        if key in prior_citations and hit.get('spec'):
+                            sources[key] = hit['text']
+                            if key not in ids:
+                                ids.append(key)
                 blocks.append({'block':len(blocks)+1, 'gap_index':i, 'target':gap['target'], 'need':gap['need'],
                                'text':part+' '+gap['target']+'；'+gap['missing'], 'ids':ids})
         common = {'evidence':evidence, 'lookup_ids':list(dict.fromkeys([*state.get('lookup_ids',[]), *sources]))}
+        metadata = {key:{field:evidence[key][field] for field in ('title','heading','path','page','spec') if field in evidence[key]}
+                    for key in sources}
+        previous_specs = [key for key in sources if key in prior_citations and metadata[key].get('spec')]
+        if previous_specs and not state.get('unchecked_proposal'):
+            questions = evidence_questions(state['question'])
+            check = {'question':state['question'], 'questions':questions, 'previous_question':prior.get('question',''),
+                     'sources':sources, 'source_info':metadata, 'previous_specs':previous_specs,
+                     'blocks':[{'block':i, 'text':q, 'ids':list(sources)} for i,q in enumerate(questions, 1)]}
+            selected = changed_row_claim(check)
+            if selected:
+                verified = assess_claims(json.dumps({'checks':[selected]}), check)
+                unresolved = {gap['block'] for gap in verified['gaps']}
+                remaining = [gap for gap in result['gaps'] if gap['block'] in unresolved or gap['need']=='circuit']
+                if verified['kept'] and not any(gap['need'] in ('spec','evidence') for gap in remaining):
+                    answer = deliver_claims(result['kept'] + verified['kept'], remaining, result['rejected'])
+                    emit('datasheet_reuse_verified', source=selected['source'], previous=selected['previous'])
+                    return {**common,'messages':[*state['messages'][:-1],{'role':'assistant','content':answer}],
+                            'status':'validated'}
         if blocks and state['model_calls'] < knowledge.config.get('max_model_calls',6):
-            metadata = {key:{field:evidence[key][field] for field in ('title','heading','page','spec') if field in evidence[key]}
-                        for key in sources}
             return {**common, 'manual_request':{'manual':True,'question':state['question'],'blocks':blocks,
                                                  'sources':sources,'source_info':metadata,
-                                                 'previous_question':(state.get('turns') or [{}])[-1].get('question','')},
+                                                 'previous_question':prior.get('question',''),
+                                                 'previous_specs':previous_specs},
                     'status':'retry_support'}
         answer = deliver_claims(result['kept'],result['gaps'],result['rejected'])
         return {**common, 'messages':[*state['messages'][:-1],{'role':'assistant','content':answer}], 'status':'validated'}

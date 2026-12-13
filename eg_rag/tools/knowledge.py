@@ -345,18 +345,9 @@ class Knowledge:
             if page is not None and (metadata['kind'] != 'pdf' or page > metadata['pages']):
                 raise ValueError('page 超出 PDF 页数范围，或该链接不是 PDF。')
             if query.strip():
-                evidence = self.search(query, limit=max(limit, 16) if metadata['kind'] == 'pdf' else limit,
-                                       path=key, page=page)
+                evidence = self.search(query, limit=limit, path=key, page=page)
                 if metadata['kind'] == 'pdf':
-                    terms = set(tokens(query)) - {'of','the','and','or','at','in','min','max','typ','test','conditions'}
-                    rows = [hit for hit in evidence if hit.get('spec')
-                            and terms.intersection(tokens(hit['spec']['parameter']))]
-                    def relevance(hit):
-                        spec = hit['spec']
-                        parameter = len(terms.intersection(tokens(spec['parameter'])))
-                        context = len(terms.intersection(tokens(f"{spec['section']} {spec['conditions']}")))
-                        return parameter * 2 + context
-                    preferred = sorted(rows, key=relevance, reverse=True)[:max(1, limit - 1)]
+                    preferred = self.rank_datasheet_rows(db, key, page, query, max(1, limit - 1))
                     selected = {hit['id'] for hit in preferred}
                     evidence = preferred + [hit for hit in evidence if hit['id'] not in selected]
                 evidence = evidence[:limit]
@@ -370,6 +361,40 @@ class Knowledge:
                     'note': '返回选中的片段；全文文字已索引，可继续检索或按 PDF 页序读取。'}
         finally:
             db.close()
+
+    def rank_datasheet_rows(self, db, path, page, query, limit):
+        from .datasheet_values import condition_assignments
+        from .engineering_retrieval import models
+
+        terms = set(tokens(query)) - {'of','the','and','or','at','in','min','max','typ','test','conditions',
+                                     'characteristics','electrical','datasheet','range','typical'}
+        explicit = condition_assignments(query)
+        parts = models(query)
+        full_temp = re.search(r'full.{0,35}temperature|over.{0,35}(?:junction )?temperature range|全温|整个.{0,8}温度', query, re.I)
+        matches = []
+        for row in db.execute('''SELECT c.*, s.record FROM datasheet_rows s JOIN chunks c ON s.id=c.id
+                                 WHERE s.path=? AND (? IS NULL OR c.page=?) ORDER BY c.rowid''', (path, page, page)):
+            spec = json.loads(row['record'])
+            parameter = len(terms.intersection(tokens(spec['parameter'])))
+            if not parameter:
+                continue
+            context = len(terms.intersection(tokens(f"{spec['section']} {spec['conditions']}")))
+            applicable = condition_assignments(spec['defaults']) | condition_assignments(spec['conditions'])
+            matches_condition = applicable.keys() & explicit.keys()
+            mismatch = sum(applicable[key] != explicit[key] for key in matches_condition)
+            variants = models(spec['parameter'] + ' ' + spec['conditions'])
+            if parts and variants and parts.isdisjoint(variants):
+                mismatch += 1
+            if full_temp and spec['conditions'].count('°C') >= 2:
+                context += 3
+            matches.append(((-mismatch, parameter, context, len(matches_condition)), row))
+        matches.sort(key=lambda pair: pair[0], reverse=True)
+        evidence = []
+        for _, row in matches[:limit]:
+            hit = self.evidence(db, row)
+            del hit['record']
+            evidence.append(hit)
+        return evidence
 
     def list_sources(self):
         db = self.connect()

@@ -6,6 +6,7 @@ import re
 from ..tools.engineering_retrieval import models
 from ..tools.answer_checks import citation_gap, offers_candidate
 from ..tools.datasheet_values import amount, condition_assignments, quantities, supported_quantities, tagged_limits
+from .datasheet_delivery import DECISION, REUSE, changed_row, deliver_table, reuse_decision, selected_id
 
 CITATION = re.compile(r'\[([a-f0-9]{24})\]')
 SCOPE_TYPES = {
@@ -38,7 +39,7 @@ CONDITION_PROMPT = """
 追问前核对 question、previous_question、user_conditions 及已验证原文。每个独立缺量一条 gap，key 用一致的英文参数名，missing 只填该量。有查明数值的结论附 resolves=[对应 key]。题设提供的值可附 supplied=[{"key":对应 key,"quote":用户陈述的原句}]。手册规格或测试条件用 manual_*，实际板级条件用 board_*。手册条件有缺口只列 spec，circuit 只列当前问题尚缺的决定性实板条件。已能用现有值判断超限或典型值无法作最坏保证时，最多询问下一步验证真正缺的量，勿重问给定值、另列通用检查表或追加设计需求。"""
 
 
-def support_request(question, draft, hits, reviews):
+def support_request(question, draft, hits, reviews, *, include_tables=False):
     paragraphs = re.split(r'\n\s*\n|\n(?=\s*(?:[-*] |\d+[.)、] ))', draft.strip())
     sources = {}
     blocks = []
@@ -50,6 +51,12 @@ def support_request(question, draft, hits, reviews):
     if not sources:
         for key, hit in list(hits.items())[:4]:
             sources[key] = hit['text']
+    if include_tables:
+        tables = [(key, hit['text']) for key, hit in hits.items() if hit.get('spec')]
+        # Independent of which passages the draft happened to cite.
+        for key, text in tables[-12:]:
+            if key not in sources and sum(map(len, sources.values())) + len(text) <= 20000:
+                sources[key] = text
     if not sources or len(blocks) > 32 or len(draft) > 12000 or sum(map(len, sources.values())) > 24000:
         raise ValueError('请缩短回答，并引用本轮直接支持关键结论的资料。')
     calculations = [
@@ -59,9 +66,20 @@ def support_request(question, draft, hits, reviews):
 
 
 def evidence_questions(question):
-    clauses = [s.strip() for s in re.split(r'[。！？?；;]|[，,](?=(?:另外|以及|并且|还要|是否|能否))', question) if s.strip()]
-    asks = [s for s in clauses if re.search(r'能|是否|怎么|如何|什么|多少|哪|吗|请补查|请查|\b(?:can|does|what|how)\b', s, re.I)]
-    return [s for s in asks if not re.fullmatch(r'请?查(?:资料|原厂资料|手册)',s)] or [question]
+    clauses = [s.strip() for s in re.split(
+        r'[。！？?；;]|[，,]\s*(?=(?:(?:并且|而且|另外|以及|且)\s*(?:这|它)?\s*)?(?:是否|能否|能不能|可否))',
+        question
+    ) if s.strip()]
+    asks = [s for s in clauses if re.search(
+        r'能|是否|怎么|如何|什么|多少|哪|吗|请补查|请查|请给|给出|注明|\b(?:can|does|what|how)\b', s, re.I
+    ) and not re.fullmatch(r'请?(?:先)?查(?:资料|手册|原厂(?:资料|手册|电气特性表)|原厂数据手册)', s)]
+    grouped = []
+    for clause in asks:
+        if grouped and re.match(r'(?:请)?注明|(?:同时|并)?(?:请)?(?:列出|给出)(?:这条|该项|该值|对应|.{0,24}条件)', clause):
+            grouped[-1] += '，' + clause
+        else:
+            grouped.append(clause)
+    return grouped or [question]
 
 
 def source_lines(text):
@@ -83,6 +101,13 @@ def review_messages(request, *, compact=False):
 每个问题至少一项，block 是 questions 的 1 起始序号。同一 block 可以有多项。对能否类问题，先给一条不带具体数字的定性结论（型号可省略），明确哪些因素决定答案并附依据；具体数值、温度和负载必须分为另一项且原句直接支持，不能让数值缺证据影响定性回答。先答能否及原因，再区分未知的实际量。未知实测值不妨碍回答原理上的必要条件。
 有直接证据或简单定性推论时返回 verdict="conditional", answer=一句中文结论和必要条件, quotes=[{"id":来源序号,"line":句序}]。只选足以推出 answer 的原句，表格带上行列及工况。禁止推测数字和给新设计值；仅能复述题设及所引原文中的数值。
 仍缺内容另列 verdict="gap", target=待判断内容, missing=缺什么, need="spec"（另填 part、英文 query）、"evidence"（缺原理或依据）或 "circuit"（缺实板量）。不要用实板条件回避可以定性回答的子问题。每项尽量简短。"""
+    if any(info.get('spec') for info in request.get('source_info', {}).values()):
+        prompt += """
+source_info 中 spec=true 的来源已解析为独立表格行。规格数值优先用 {"block":序号,"verdict":"table","source":来源序号,"columns":["min","typical","max"]}，columns 只列行中实际存在且需要的列。无需重写数值、scope、quotes 或条件，只需选正确型号、参数和工况的行，行内条件覆盖表头。
+超限问题用 verdict=table 加 operation="compare" 和 value=题设中带单位的实测数值原文。推荐范围与绝对最大额定都问到时分两条核验。此前规格能否沿用，用 verdict=table 加 operation="reuse"，source 选当前适用行，previous 选 previous_specs 中曾交付的旧行。无法用此协议时，另给一条有出处的简短 answer，直接写能否和原因，省略已经单列的数字。
+比较、能否保证、能否沿用等子问题必须分别给出判断。表格数值和参数名本身没有回答能否问题。不要把当前和上轮工况混为一条，也不要因为一项不确定就撤掉其它已查明的行。"""
+    if request.get('manual'):
+        prompt += '补查需要回答 block.target 的原始问题。target 是判断题时直接给判断和原因。原缺口文字中的报错只是上次失败原因。'
     visible = {**request, 'sources': indexed}
     if 'source_info' in request:
         visible['source_info'] = {key:{k:(True if k == 'spec' else v) for k,v in info.items()}
@@ -263,6 +288,10 @@ def assess_claims(content, request, *, quote_only=False):
     rows = json.loads(content)['checks']
     if not isinstance(rows, list) or not 1 <= len(rows) <= 64:
         raise ValueError('关键结论核验未完成。')
+    if not quote_only and request.get('questions'):
+        fallback = changed_row_claim(request)
+        if fallback:
+            rows.append(fallback)
     kept, gaps, rejected = [], [], []
     for row in rows:
         try:
@@ -271,16 +300,39 @@ def assess_claims(content, request, *, quote_only=False):
                 raise ValueError('结论位置无效。')
             block = request['blocks'][index - 1]
             verdict = row['verdict']
+            if verdict == 'table':
+                if quote_only:
+                    raise ValueError('候选未复算，仅可交付已引用的原文')
+                try:
+                    text = deliver_table(row, block, request)
+                except ValueError as exc:
+                    if request.get('manual'):
+                        continue
+                    gaps.append(spec_gap(index, block, request, str(exc)))
+                    continue
+                kept.append({'block': index, 'verdict':'conditional', 'text':text,
+                             'resolves':condition_names(row, request), 'decision':bool(row.get('operation')),
+                             'source':selected_id(row['source'], request['sources']), 'operation':row.get('operation'),
+                             'columns':row.get('columns')})
+                continue
             if verdict == 'gap':
                 if request.get('manual'):
                     continue
                 need = row['need']
                 target, missing = row['target'].strip(), row['missing']
+                part = str(row.get('part', ''))[:160]
+                query = str(row.get('query', ''))[:200]
                 if isinstance(missing, list):
                     missing = '、'.join(missing)
                 missing = missing.strip().strip('。？?')
                 if need not in ('spec', 'circuit', 'evidence') or not target or not missing:
                     raise ValueError('缺口分类或内容无效。')
+                known_models = models(request['question']) or models(request.get('previous_question', ''))
+                if (need == 'evidence' and len(known_models) == 1 and
+                        re.search(r'\bdatasheet\b|原厂手册|Absolute Maximum Ratings|Recommended Operating Conditions',
+                                  query + ' ' + missing, re.I) and
+                        not (models(part) - known_models)):
+                    need = 'spec'
                 gaps.append(
                     {
                         'block': index,
@@ -288,8 +340,8 @@ def assess_claims(content, request, *, quote_only=False):
                         'target': target[:220],
                         'missing': missing[:180],
                         'key': condition_key(row.get('key') or missing),
-                        'part': str(row.get('part', ''))[:40],
-                        'query': str(row.get('query', ''))[:200],
+                        'part': part,
+                        'query': query,
                     }
                 )
                 continue
@@ -317,32 +369,104 @@ def assess_claims(content, request, *, quote_only=False):
                 )
             answer = row.get('answer')
             if (request.get('questions') or request.get('manual')) and not quote_only and isinstance(answer,str) and answer.strip():
-                if not offers_candidate(answer, request['question']) and '[' not in answer and 'http' not in answer:
+                assesses_existing = DECISION.search(block['text']) and not re.search(
+                    r'推荐采用|建议|可选用|改用.{0,12}(?:电阻|电容|电感)|改为\s*\d', answer
+                )
+                if (assesses_existing or not offers_candidate(answer, request['question'])) and '[' not in answer and 'http' not in answer:
                     text = answer.strip()+' '+' '.join(f'[{key}]' for key in quotes)
                     paraphrased = True
             try:
                 text = apply_scope(text, row, block, request, quotes, paraphrased=paraphrased)
             except ValueError as exc:
                 if not request.get('manual'):
-                    target = request['questions'][index - 1] if request.get('questions') else request['question']
-                    parts = models(target) or models(request['question']) or models(request.get('previous_question', ''))
-                    gaps.append({'block': index, 'need': 'spec', 'target': target[:220], 'missing': str(exc),
-                                 'part': next(iter(parts)) if len(parts) == 1 else '',
-                                 'query': f'{target[:160]} test conditions'})
+                    gaps.append(spec_gap(index, block, request, str(exc)))
                 continue
             if request.get('manual'):
                 label = '补查资料' if block.get('need') == 'evidence' else '手册原文'
                 text = block.get('target', block['text']) + f'（{label}）\n' + text
-            kept.append({'block': index, 'verdict': verdict, 'text': text, 'resolves': condition_names(row, request)})
+            decision = paraphrased and bool(re.search(
+                r'不能|可以|不可以|不适用|超出|超过|低于|不在.{0,12}内|落在.{0,12}内|不符合|符合|未超过|不足以保证|无法保证',
+                text.split(' [', 1)[0]
+            ))
+            kept.append({'block': index, 'verdict': verdict, 'text': text, 'resolves': condition_names(row, request),
+                         'decision':decision})
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             rejected.append({'verdict': 'invalid', 'reason': str(exc)[:160]})
+    if request.get('questions') and request.get('previous_question'):
+        table_ids = {item['source'] for item in kept if item.get('source')}
+        if len(table_ids) == 1:
+            source, = table_ids
+            answered = {item['block'] for item in kept if item.get('decision')}
+            for block in request['blocks']:
+                if not (DECISION.search(block['text']) and REUSE.search(block['text'])) or block['block'] in answered:
+                    continue
+                old = [key for key in request.get('previous_specs', []) if key != source]
+                try:
+                    text = reuse_decision(request, source, old[0] if len(old) == 1 else None)
+                except ValueError:
+                    continue
+                kept.append({'block':block['block'], 'verdict':'conditional', 'text':text, 'decision':True, 'resolves':[]})
+                gaps = [gap for gap in gaps if gap['block'] != block['block'] or gap['need'] == 'circuit']
     if request.get('questions'):
-        covered = {item['block'] for item in kept + gaps}
+        tables = [item for item in kept if item.get('source')]
+        reused = [item for item in tables if item.get('operation') == 'reuse']
+        shared = set()
         for block in request['blocks']:
-            if block['block'] not in covered:
-                gaps.append(dict(block=block['block'], need='evidence', target=block['text'],
-                                 missing=block['text'], part='', query=block['text']))
+            if DECISION.search(block['text']):
+                continue
+            needed = {kind for kind, label in [('min','最小|下限'), ('typical','典型'), ('max','最大|上限')]
+                      if re.search(label, block['text'])}
+            eligible = [item for item in tables if item['block'] == block['block'] and not item.get('operation')]
+            if len(reused) == 1 and re.search(r'那一行|该行|同一行|这一行', block['text']):
+                eligible.extend(reused)
+            displayed = {
+                kind for claim in eligible
+                for kind in (claim['columns'] if claim['columns'] and claim.get('operation') != 'reuse'
+                             else request['source_info'][claim['source']]['spec']['limits'])
+            }
+            if needed and needed <= displayed:
+                shared.add(block['block'])
+        absolute = [item['source'] for item in kept if item.get('operation') == 'compare'
+                    and 'absolute maximum' in request['source_info'][item['source']]['spec']['section'].lower()]
+        if len(set(absolute)) == 1:
+            for block in request['blocks']:
+                if re.search(r'(?:能否|能不能|是否).{0,8}保证.{0,8}(?:正常|功能)', block['text']) and not any(
+                    item['block'] == block['block'] and item.get('decision') for item in kept
+                ):
+                    kept.append({'block':block['block'], 'verdict':'conditional', 'decision':True, 'resolves':[],
+                                 'text':f'无法据此保证功能正常。绝对最大额定仅用于判断应力边界。 [{absolute[0]}]'})
+        decided = {item['block'] for item in kept if item.get('decision')}
+        gaps = [gap for gap in gaps if not (gap.get('verification_error') and gap['block'] in decided | shared)]
+        covered = {item['block'] for item in kept + gaps} | shared
+        decisions = {item['block'] for item in kept if item.get('decision')}
+        unresolved = {item['block'] for item in gaps}
+        strict_decisions = any(info.get('spec') for info in request.get('source_info', {}).values())
+        for block in request['blocks']:
+            index, question = block['block'], block['text']
+            if strict_decisions and DECISION.search(question) and index not in decisions | unresolved:
+                gaps.append(spec_gap(index, block, request, '还需明确判断及原因'))
+            elif index not in covered:
+                gaps.append(dict(block=index, need='evidence', target=question, missing=question, part='', query=question))
     return {'kept': kept, 'gaps': gaps, 'rejected': rejected}
+
+
+def spec_gap(index, block, request, missing):
+    target = block['text'] if request.get('questions') else request['question']
+    parts = models(target) or models(request['question']) or models(request.get('previous_question', ''))
+    return {'block':index, 'need':'spec', 'target':target[:220], 'missing':missing.rstrip('。'), 'verification_error':True,
+            'part':next(iter(parts)) if len(parts) == 1 else '', 'query':f'{target[:160]} test conditions'}
+
+
+def changed_row_claim(request):
+    targets = [block for block in request['blocks'] if DECISION.search(block['text']) and REUSE.search(block['text'])]
+    if len(targets) != 1 or not request.get('previous_specs'):
+        return None
+    selection = changed_row(request)
+    if selection:
+        current, previous = selection
+        return {'block':targets[0]['block'], 'verdict':'table', 'source':current,
+                'operation':'reuse', 'previous':previous}
+    return None
 
 
 def check_verdict(content, request):
@@ -356,7 +480,8 @@ def deliver_claims(kept, gaps, rejected=()):
     resolved = {key for item in kept for key in item.get('resolves', [])}
     manual = {gap.get('key') or condition_key(gap['missing']) for gap in gaps if gap['need'] == 'spec'}
     asked = set()
-    lines = [c['text'] for c in kept]
+    ordered = sorted(kept, key=lambda claim: (claim.get('block', 0), not claim.get('decision')))
+    lines = [c['text'] for c in ordered]
     for gap in gaps:
         target, missing = gap['target'], gap['missing']
         key = gap.get('key') or condition_key(missing)

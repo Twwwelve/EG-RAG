@@ -36,8 +36,9 @@ def offers_candidate(answer, question=''):
     for clause in re.split(r'[。；;！？]', answer):
         if not AMOUNT.search(clause):
             continue
+        component_clause = re.sub(r'[+−-]?\d+(?:\.\d+)?\s*(?:°\s*[CF]|℃|℉)', '', clause)
         if ADVICE.search(re.sub(r'可用(?=的?(?:闭环)?带宽)', '', RATING.sub('',clause))) or re.search(
-            r'(?:电阻|电容|电感|上拉|阻值|\b[RC]\d*)\s*(?:宜|应|可)?(?:取|设为|至少|至多|[<>≤≥])', clause, re.I
+            r'(?:电阻|电容|电感|上拉|阻值|\b[RC]\d*)\s*(?:宜|应|可)?(?:取|设为|至少|至多|[<>≤≥])', component_clause, re.I
         ):
             return True
     return False

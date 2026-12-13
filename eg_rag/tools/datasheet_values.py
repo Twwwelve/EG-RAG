@@ -27,8 +27,9 @@ LABELED_LIMIT = re.compile(
     rf'(?<![A-Za-z])((?i:{"|".join(LIMIT_LABELS)}))\s*(?:值\s*)?(?:为|是|=|:)?\s*'
     rf'({NUMBER})\s*({UNIT}){BOUNDARY}'
 )
-ASSIGNED = re.compile(rf'(?<![\w])(?i:(VIN|VCC|VDD|V\+|VOUT|TA|TJ|IOUT|ILOAD|CL|RL|RP|PGA|EN))'
-                      rf'\s*(?:=|:|为)\s*(?:({NUMBER})\s*({UNIT}){BOUNDARY}|(High|Low|/\d+|÷\s*\d+)\b)')
+ASSIGNED = re.compile(rf'(?<![A-Za-z0-9_])(?i:(VIN|VCC|VDD|V\+|VOUT|TA|TJ|IOUT|ILOAD|CL|RL|RP|PGA|EN))'
+                      rf'\s*(?:=|:|为|换成|改为|设为|拉(?=高|低))\s*'
+                      rf'(?:({NUMBER})\s*({UNIT}){BOUNDARY}|((?i:High|Low)|高|低|/\d+|÷\s*\d+))')
 
 
 def normalize(text):
@@ -71,6 +72,8 @@ def condition_assignments(text):
     """Read explicit equalities. Ranges and unspecified values are handled as source text."""
     values = {}
     text = normalize(text)
+    # PDF text extraction can place the subscript after a numeric cell.
+    text = re.sub(rf'\b([VTI])\s*(=\s*{NUMBER}\s*{UNIT})\s+(CC|DD|IN|OUT|A|J)\b', r'\1\3 \2', text)
     for match in ASSIGNED.finditer(text):
         key, number, unit, state = match.groups()
         suffix = key.upper()
@@ -80,7 +83,7 @@ def condition_assignments(text):
                 continue
             value = amount(number, unit)
         else:
-            value = state.casefold().replace('÷', '/').replace(' ', '')
+            value = {'高':'high','低':'low'}.get(state, state.casefold().replace('÷', '/').replace(' ', ''))
         values[suffix] = value
     return values
 
