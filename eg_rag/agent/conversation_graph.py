@@ -11,6 +11,8 @@ from langgraph.graph import END, START, StateGraph
 
 from ..tools.registry import KICAD_PROJECT_NAMES, execute_tool, tool_failed
 from ..memory.conditions import Conditions, FIELDS
+from .application_checks import check_application, topic_for
+from .cad_capabilities import cad_kind, check_revision_inputs, check_topology_inputs, topology_family
 from .harness import DISPUTE, cad_target, design_enabled, needs_candidate_search, requested_cad, request_context, reconcile_citations, needs_engineering_context
 from ..tools.circuit_review import missing_review, requested_methods
 from ..tools.calculation_inputs import InputMismatch
@@ -149,10 +151,21 @@ def kicad_project_turn(state):
 
 
 def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, domain_prompt=None, cad_prompt=None):
+    def project_turn(state):
+        kind = knowledge.config.get('_task_kind')
+        return kind == 'kicad_revision' if kind else kicad_project_turn(state)
+
+    def family_for(state):
+        if knowledge.config.get('_task_kind'):
+            return knowledge.config.get('_task_family') if knowledge.config['_task_kind']=='topology_pcb' else None
+        if cad_kind(state['question']) == 'topology_pcb':
+            return topology_family(state['question'])
+        return None
+
     def can_design(state):
         if '_task_cad_enabled' in knowledge.config:
             return knowledge.config['_task_cad_enabled']
-        return design_enabled(state)
+        return cad_kind(state['question']) != 'kicad_revision' and design_enabled(state)
 
     def emit(kind, **details):
         if record is not None:
@@ -276,7 +289,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         selected_prompt = domain_prompt if domain_prompt and engineering else system_prompt
         if cad and cad_prompt:
             selected_prompt += '\n' + cad_prompt
-        imported = bool(directory and kicad_project_turn(state))
+        imported = bool(directory and project_turn(state) and not (cad or family_for(state)))
         if imported:
             context += ('\n已有 KiCad 工程用 import_kicad_project、inspect_kicad_project、edit_kicad_project。'
                         '用户点名已导入工程时先获取当前修订。按用户指示修改后实际运行检查并报告结果。'
@@ -292,7 +305,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             context += ('\n本轮承接同一会话的 TMP117 设计。按用户本轮交付要求调用生成工具，'
                         '沿用未变更的设计条件，必要时按新条件重新计算上拉。已有 PCB 且本轮要求重新生成工程时，使用 PCB 生成工具。\n'
                         + json.dumps(prior_data, ensure_ascii=False))
-        elif not cad and requested_cad(state['question']):
+        elif family_for(state):
             context += '\n可用 build_topology_project 生成指定范围内的同相放大器、3.3V LDO、I²C 温度外设。无法确定目标时先询问具体器件和所需产物。'
         if state.get('review_required'):
             context += '\n先检索并逐项调用 review_circuit_claim。按用户指定的数值和单位复算，比较方案时分别调用，标明仍缺的输入。'
@@ -360,7 +373,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         emit('model_started', final_answer=final_answer)
         try:
             message = chat(compact_evidence(messages, references), {**knowledge.config, '_engineering': engineering, '_cad_enabled': cad,
-                                      '_kicad_project': imported, '_budget_context': True, '_final_answer': final_answer,
+                                      '_kicad_project': imported, '_topology_family':family_for(state), '_budget_context': True, '_final_answer': final_answer,
                                       '_verify_before_display': engineering or lookup or bool(state.get('lookup_ids'))})
         except Exception:
             emit("model_error", metrics={"stage":stage,"latency_ms": round((time.monotonic() - started) * 1000, 2)})
@@ -463,17 +476,22 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                     if result.get('design_id'):designs.append(result)
                     evidence.update({item['id']:item for item in result.get('evidence',[])})
                 elif name == 'build_topology_project':
-                    if not requested_cad(state['question']):
-                        raise ValueError('请明确要求生成 KiCad 工程、原理图或 PCB。')
+                    if not isinstance(arguments,dict) or not family_for(state) or arguments.get('family') != family_for(state):
+                        raise ValueError('生成器与用户要求的器件或拓扑不匹配，不能改用另一种电路。')
                     if review_required and missing_review(state['question'], reviews):
                         raise ValueError('请先核查有争议的设计条件。')
+                    check_topology_inputs(knowledge.config.get('_task_request') or state['question'], arguments)
                     ran_design=True
                     result=execute_tool(knowledge,name,arguments,context={'session_id':state.get('session_id')})
                     designs.append(result)
                     evidence.update({item['id']:item for item in result['evidence']})
                 elif name in KICAD_PROJECT_NAMES:
-                    if not kicad_project_turn(state):
+                    if not project_turn(state) or can_design(state) or family_for(state):
                         raise ValueError('本轮需要先明确要操作的 KiCad 工程。')
+                    if name == 'edit_kicad_project':
+                        if not isinstance(arguments,dict) or not isinstance(arguments.get('operations'),list):
+                            raise ValueError('请提供工程名称、当前修订和操作列表。')
+                        check_revision_inputs(knowledge.config.get('_task_request') or state['question'], arguments)
                     action_id = f'{state.get("session_id")}:{state.get("turn_id")}:{call["id"]}'
                     result = execute_tool(knowledge, name, arguments, context={'session_id': state.get('session_id'),
                                                                              'action_id': action_id})
@@ -548,7 +566,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         )
         if continued_manual:
             cited = set(CITATION.findall(previous.get('answer', '')))
-            prior_tables = [hit['id'] for hit in previous['evidence'] if hit.get('spec') and hit['id'] in cited]
+            prior_tables = [hit['id'] for hit in previous['evidence'] if (hit.get('spec') or (hit.get('page') and topic_for(state['question']))) and hit['id'] in cited]
             legacy = (key for key in CITATION.findall(draft) if key in cited)
             references = ' '.join(f'[{key}]' for key in dict.fromkeys([*prior_tables[:8], *legacy]))
             hits, missing = reconcile_citations(knowledge, references, hits)
@@ -657,7 +675,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         previous_turn = (state.get('turns') or [{}])[-1]
         if not manual and FOLLOWUP.search(state['question']) and not state.get('review_required'):
             cited = set(CITATION.findall(previous_turn.get('answer','')))
-            refs = [hit['id'] for hit in previous_turn.get('evidence', []) if hit.get('spec') and hit['id'] in cited]
+            refs = [hit['id'] for hit in previous_turn.get('evidence', []) if (hit.get('spec') or (hit.get('page') and topic_for(state['question']))) and hit['id'] in cited]
             if refs:
                 hits, missing = reconcile_citations(knowledge, ' '.join(f'[{key}]' for key in refs[:8]), hits)
                 updates.update(evidence={**state['evidence'], **hits}, lookup_ids=list(hits))
@@ -670,6 +688,16 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         try:
             saved_request = state.get('direct_request') if state.get('status')=='retry_support' else None
             table_lookup = not state.get('unchecked_proposal') and not state.get('reviews') and not state.get('review_required')
+            if table_lookup and not (manual or saved_request or state.get('designs') or knowledge.config.get('goal_mode')):
+                verified = check_application(knowledge,state['question'],previous_turn.get('question',''),hits,emit)
+                updates.update(evidence={**state['evidence'], **hits},lookup_ids=list(hits))
+                if verified:
+                    emit('claim_support',stage='application',passed=not verified['gaps'],findings=verified['gaps'],
+                         checks=[],retained=verified['kept'],draft=draft)
+                    if verified['gaps']:
+                        return {**updates,'claim_result':verified,'status':'find_manual'}
+                    return {**updates,'messages':[*state['messages'][:-1],{'role':'assistant',
+                            'content':deliver_claims(**verified)}],'status':'validated'}
             request = manual or saved_request or support_request(state['question'], draft, hits, state.get('reviews', []),
                                                                  include_tables=table_lookup)
             if not manual and not saved_request:

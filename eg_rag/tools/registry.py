@@ -114,7 +114,9 @@ TOOLS = KNOWLEDGE_TOOLS + [REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH, TOP
 def tools_for_turn(config):
     selected = list(KNOWLEDGE_TOOLS)
     if config.get('_engineering'):
-        selected.extend([REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH, TOPOLOGY_TOOL])
+        selected.extend([REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH])
+    if config.get('_topology_family'):
+        selected.append(TOPOLOGY_TOOL)
     if config.get('project_directory'):
         selected.extend(PROJECT_TOOLS)
         if config.get('_kicad_project'):

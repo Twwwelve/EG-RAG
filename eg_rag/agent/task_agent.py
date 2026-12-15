@@ -7,8 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .conversation import conversation_history, run_query, resume_query
 from ..integrations.llm import api_chat
-from ..tools.engineering_retrieval import models
-from .harness import requested_cad, tmp117_only
+from .cad_capabilities import CAD_KINDS, MODIFY, cad_kind, topology_family
+from ..design.acceptance import verify_delivery
 from ..memory.conversations import Conversations, session_lock
 from ..memory.tasks import ACTIVE, TaskYield, Tasks, limits
 
@@ -133,10 +133,14 @@ class TaskAgent:
     def plan(self, task, kb):
         request = '\n'.join([task['goal'], task['acceptance'], *task.get('feedback', [])])
         explicit = task['deliverable']
-        supported = (requested_cad(request) and tmp117_only(request)) or (
-            explicit.startswith('tmp117_') and (not models(request) or tmp117_only(request)))
-        kinds = 'text|project_files' + ('|tmp117_schematic|tmp117_pcb' if supported else '')
-        capability = '本任务支持 TMP117 原理图、PCB 及网表、ERC、DRC 核验。' if supported else '本任务可做电路分析和选型。'
+        target = cad_kind(request, explicit)
+        kinds = 'text|project_files' + ('|' + target if target in CAD_KINDS else '')
+        capability = {
+            'topology_pcb':'只可用 build_topology_project 交付 ' + str(topology_family(request)) + '。缺参数先问。',
+            'kicad_revision':'只对绑定项目进行导入、检查和修订，验收网表和 ERC、DRC。',
+            'tmp117_schematic':'可生成 TMP117 原理图并核对网表和 ERC。',
+            'tmp117_pcb':'可生成 TMP117 PCB 并核对网表和 ERC、DRC。'
+        }.get(target,'本任务可做电路分析和选型。')
         value = self.json_call(task['task_id'], kb,
             '将用户目标拆为可执行步骤与验收条件。只输出JSON：'
             '{"steps":["步骤"],"criteria":["额外验收条件"],"deliverable":"' + kinds + '"}。'
@@ -151,20 +155,16 @@ class TaskAgent:
         if not isinstance(extra, list) or len(extra) > 8 or not all(isinstance(s, str) and 0 < len(s) <= 1500 for s in extra):
             raise ValueError('任务验收条件格式无效。')
         kind = task['deliverable'] if task['deliverable'] != 'auto' else value.get('deliverable')
-        if not isinstance(kind, str) or kind not in {'text', 'tmp117_schematic', 'tmp117_pcb', 'project_files'}:
+        if not isinstance(kind, str) or kind not in CAD_KINDS | {'text','project_files','unsupported_cad'}:
             raise ValueError('任务交付类型无效。')
-        if explicit.startswith('tmp117_') and models(request) and not tmp117_only(request):
-            kind = 'unsupported_cad'
-        elif explicit == 'auto':
-            if requested_cad(request):
-                if tmp117_only(request):
-                    kind = 'tmp117_pcb' if re.search(r'PCB|电路板|布线|板图|DRC', request, re.I) else 'tmp117_schematic'
-                else:
-                    kind = 'unsupported_cad'
-            elif kind.startswith('tmp117_'):
-                kind = 'text'
+        kind = target or (kind if kind in {'text','project_files'} else 'text')
+        details = {}
+        if kind == 'topology_pcb':
+            details['family'] = topology_family(request)
+        if kind == 'kicad_revision':
+            details['requires_edit'] = bool(MODIFY.search(request))
         criteria = [task['goal']] + ([task['acceptance']] if task['acceptance'] else []) + extra
-        return {'steps': steps, 'criteria': [{'id': str(i + 1), 'text': text} for i, text in enumerate(criteria)], 'deliverable': kind}
+        return {'steps': steps, 'criteria': [{'id': str(i + 1), 'text': text} for i, text in enumerate(criteria)], 'deliverable': kind, **details}
 
     def record(self, identifier, number, kind, **details):
         if kind in {'prepared', 'model_started', 'tool_started'}:
@@ -227,34 +227,10 @@ class TaskAgent:
                 if ProjectFiles(kb).read(path)['sha256'] != sha:
                     return {'passed': False, 'reason': '项目文件已改变：' + path}
             return {'passed': True, 'method': '实际文件读取与 SHA256', 'files': list(files)}
-        from ..design.chat import DesignArtifacts
-        designs = [d for turn in task['rounds'] for d in (turn.get('result') or {}).get('designs', [])]
-        if not designs:
-            return {'passed': False, 'reason': '尚无实际设计产物，不能以文字宣称完成。'}
-        store = DesignArtifacts(kb)
-        design = store.get(designs[-1]['design_id'])
-        if design.get('session_id') != task['session_id']:
-            return {'passed': False, 'reason': '设计产物不属于本任务。'}
-        if design['status'] != 'verified' or (kind == 'tmp117_pcb' and design.get('kind') != kind):
-            return {'passed': False, 'reason': '最新设计没有通过要求的核验。'}
-        keys = ['schematic', 'netlist', 'validation', 'erc', 'comparison', 'requirements', 'bundle']
-        if kind == 'tmp117_pcb':
-            keys += ['pcb', 'pcb_validation', 'drc', 'pcb_parity']
-        reports = {}
-        for key in keys:
-            path, mime = store.file(design['design_id'], key)
-            if mime == 'application/json':
-                reports[key] = json.loads(path.read_text(encoding='utf-8'))
-        for key in ('validation', 'comparison', 'requirements', 'pcb_validation', 'pcb_parity'):
-            if key in reports and reports[key].get('passed') is not True:
-                return {'passed': False, 'reason': key + ' 未通过。'}
-        erc = [v for sheet in reports['erc'].get('sheets', []) for v in sheet.get('violations', [])]
-        drc = reports.get('drc', {})
-        if erc or any(drc.get(k) for k in ('violations', 'unconnected_items', 'schematic_parity')):
-            return {'passed': False, 'reason': '实际 ERC / DRC 存在未解决项。'}
-        return {'passed': True, 'method': '注册产物哈希与实际 ERC/DRC/网表报告',
-                'design_id': design['design_id'], 'requirements': design.get('requirements'),
-                'ignored_checks': drc.get('ignored_checks', [])}
+        try:
+            return verify_delivery(task, kb)
+        except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+            return {'passed':False,'reason':str(exc) or '缺少核验数据。'}
 
     def review(self, task, kb, gate):
         turn = task['rounds'][-1]
@@ -325,10 +301,22 @@ class TaskAgent:
                     self._set(identifier, plan=plan, error_count=0)
                     continue
                 request = '\n'.join([task['goal'], task['acceptance'], *task.get('feedback', [])])
-                cad_plan = task['plan']['deliverable'].startswith('tmp117_')
-                kb.config['_task_cad_enabled'] = cad_plan and (tmp117_only(request) or
-                    (task['deliverable'].startswith('tmp117_') and not models(request)))
-                if task['plan']['deliverable'] == 'unsupported_cad' or (cad_plan and not kb.config['_task_cad_enabled']):
+                plan = task['plan']
+                kind = plan['deliverable']
+                target = cad_kind(request, task['deliverable'])
+                kb.config['_task_cad_enabled'] = kind.startswith('tmp117_')
+                kb.config['_task_kind'] = kind
+                kb.config['_task_family'] = plan.get('family')
+                kb.config['_task_request'] = request
+                if kind == 'kicad_revision' and MODIFY.search(request) and not plan.get('requires_edit'):
+                    self.store.update(identifier, lambda t: t['plan'].update(requires_edit=True))
+                    continue
+                if kind == 'kicad_revision' and not kb.config.get('project_directory'):
+                    self._set(identifier, status='waiting_user', phase='需要绑定项目',
+                              summary='请在绑定了 KiCad 工程文件夹的项目中创建任务。')
+                    return
+                if kind == 'unsupported_cad' or (kind in CAD_KINDS and kind != target) or (
+                        kind == 'topology_pcb' and plan['family'] != topology_family(request)):
                     self._set(identifier, status='waiting_user', phase='核对设计目标',
                               summary='当前计划与支持的 CAD 目标不匹配，请补充目标器件或重新建立分析任务。')
                     return
@@ -359,6 +347,10 @@ class TaskAgent:
                 except (ValueError, OSError, KeyError) as exc:
                     gate = {'passed': False, 'reason': str(exc)}
                 review = self.review(task, kb, gate)
+                if review['passed'] and task['plan']['deliverable'] in CAD_KINDS:
+                    gate = self.gate(task, kb)
+                    if not gate['passed']:
+                        review.update(passed=False, next_action=gate['reason'])
                 # Completion is committed only if neither pause nor cancel raced the review.
                 def commit(t):
                     if t['status'] != 'running':

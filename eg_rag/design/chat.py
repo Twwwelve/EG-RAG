@@ -172,15 +172,16 @@ class DesignArtifacts:
                                    cwd=ROOT,stdout=log,stderr=log,timeout=540)
         path=directory/'result.json'
         result=json.loads(path.read_text(encoding='utf8')) if path.exists() else {}
-        passed=result.get('passed') is True and process.returncode==0
-        record=dict(design_id=identifier,kind='topology_pcb',title=spec['name'],session_id=session_id,
+        passed=(result.get('passed') is True and result.get('pcb',{}).get('passed') is True
+                and result.get('netlist_passed') is True and process.returncode==0)
+        record=dict(design_id=identifier,kind='topology_pcb',family=arguments['family'],title=spec['name'],session_id=session_id,
                     status='verified' if passed else 'failed',directory=str(directory),files=[],
                     checks={k:v for k,v in result.items() if k!='pcb'},pcb=result.get('pcb',{}),
                     assumptions=[spec['drawing_notes']],requirements=spec['requirements'],evidence=source['evidence'],
                     elapsed_seconds=round(time.monotonic()-started,2),not_validated=['实物功能、热性能和制造验收'])
         record['checks']['passed']=passed
         if not passed:record['error']='EDA 生成或核验失败，见工程目录内的 build.log 和 reports。'
-        entries={k:v for k,v in FILES.items() if k in ('pdf','netlist','erc','comparison','pcb_top','pcb_bottom','drc','pcb_parity')}
+        entries={k:v for k,v in FILES.items() if k in ('pdf','netlist','erc','comparison','validation','pcb_top','pcb_bottom','drc','pcb_parity')}
         for key,suffix in [('pcb','kicad_pcb'),('schematic','kicad_sch')]:
             entries[key]=(spec['name']+'.'+suffix, FILES[key][1], FILES[key][2])
         preview=next((directory/'rendered-svg').glob('*.svg'),None)

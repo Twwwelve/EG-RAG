@@ -334,7 +334,7 @@
       <form id="task-form" class="task-form">
         <label for="task-goal">目标</label><textarea id="task-goal" rows="3" maxlength="12000" required placeholder="例如：比较 12 V 转 3.3 V 的电源方案，按负载选择器件"></textarea>
         <label for="task-acceptance">验收条件</label><textarea id="task-acceptance" rows="2" maxlength="12000" placeholder="可选：给出输入范围、输出电流和电感选型依据"></textarea>
-        <label for="task-deliverable">交付内容</label><select id="task-deliverable"><option value="auto">自动判断</option><option value="text">分析与文字</option><option value="tmp117_schematic">TMP117 原理图</option><option value="tmp117_pcb">TMP117 PCB</option><option value="project_files">项目文本文件</option></select>
+        <label for="task-deliverable">交付内容</label><select id="task-deliverable"><option value="auto">自动判断</option><option value="text">分析与文字</option><option value="tmp117_schematic">TMP117 原理图</option><option value="tmp117_pcb">TMP117 PCB</option><option value="topology_pcb">电路工程（原理图和 PCB）</option><option value="kicad_revision">导入或修改 KiCad 工程</option><option value="project_files">项目文本文件</option></select>
         <details><summary>执行限额</summary><div class="task-limits"><label>最多迭代<input id="task-max-iterations" type="number" min="0" max="100000000" value="0"></label><label>Token 软限额<input id="task-max-tokens" type="number" min="0" max="100000000" value="0"></label></div><p class="task-muted">0 表示不限。持续调用 API；可随时请求暂停，当前调用结束后生效。</p></details>
         <p id="task-form-error" class="reference-warning" role="alert"></p>
         <button type="submit" class="primary-button" id="start-task">开始任务</button>

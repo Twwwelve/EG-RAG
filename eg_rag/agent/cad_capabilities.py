@@ -1,0 +1,125 @@
+"""Match real CAD capabilities against the user's words, never the planner's draft."""
+import re
+
+from .harness import NO_CAD, requested_cad, tmp117_only
+from ..tools.engineering_retrieval import models
+from ..tools.calculation_inputs import matches
+from ..tools.datasheet_values import AMOUNT, INTERVAL, amount, normalize
+
+FAMILIES = {
+    'amplifier': (r'(?<!反)同相放大|非反相放大|non[- ]?inverting', {'MCP6001R'}),
+    'ldo': (r'\bLDO\b|低压差|线性稳压', {'TLV755P','TLV75533PDBV','TLV75533PDBVR'}),
+    'i2c_temperature': (r'I[²2]C.{0,10}(?:温度|测温)|(?:温度|测温).{0,10}I[²2]C', {'TMP102','TMP102AIDRLR'}),
+}
+CAD_KINDS = {'tmp117_schematic','tmp117_pcb','topology_pcb','kicad_revision'}
+MODIFY = re.compile(r'修改|改线|重布线|重新布线|替换|移动|改为|改成|调整|编辑|更改|更新|改到|换成|改接|改阻值|重连|reroute|edit|modify', re.I)
+
+
+def topology_family(request):
+    parts = models(request)
+    named = {family for family,(pattern,_) in FAMILIES.items() if re.search(pattern,request,re.I|re.ASCII)}
+    candidates = [family for family,(_,aliases) in FAMILIES.items()
+                  if (not parts or parts <= aliases) and (not named or family in named)]
+    if len(candidates) != 1 or re.search(r'(?<!非)反相放大|开关稳压|降压型开关|buck|boost|排除|不要用|不用这个', request, re.I):
+        return None
+    return candidates[0]
+
+
+def existing_project(request):
+    return bool(re.search(r'KiCad|原理图|PCB|电路板|网表|DRC|ERC|改线|布线|续做.{0,12}工程|导入.{0,8}工程',request,re.I)
+                and re.search(r'导入|续做|已有|现有|原工程|已绑定|\.kicad_(?:sch|pcb|pro)|(?:修改|编辑|继续).{0,12}(?:KiCad|工程)', request,re.I))
+
+
+def cad_kind(request, explicit='auto'):
+    if explicit in {'text','project_files'}:
+        return None
+    if NO_CAD.search(request):
+        return 'unsupported_cad' if explicit != 'auto' else None
+    revision = existing_project(request) and (MODIFY.search(request) or
+                re.search(r'导入|续做|重跑|重新跑|核验|运行|检查|校验|import|rerun', request, re.I))
+    if explicit == 'kicad_revision' or revision:
+        return 'kicad_revision' if explicit in {'auto','kicad_revision'} else 'unsupported_cad'
+    if explicit.startswith('tmp117_'):
+        return explicit if not models(request) or tmp117_only(request) else 'unsupported_cad'
+    if explicit == 'auto' and not requested_cad(request):
+        return None
+    if explicit == 'auto' and tmp117_only(request):
+        return 'tmp117_pcb' if re.search(r'PCB|电路板|布线|板图|DRC',request,re.I) else 'tmp117_schematic'
+    return 'topology_pcb' if topology_family(request) else 'unsupported_cad'
+
+
+def check_topology_inputs(request, arguments):
+    """Compare unambiguous physical values before launching EDA, independent of planner text."""
+    text = normalize(request)
+    family = arguments['family']
+    expected = {}
+    def bind(key,value):
+        if key in expected and expected[key] != value:
+            raise ValueError(f'{key} 有多组条件，请先确认本次使用的数值。')
+        expected[key] = value
+    if family == 'amplifier':
+        for interval in INTERVAL.finditer(text):
+            if re.search(r'输入(?:信号|范围|电压)*\s*[=:为]?\s*$',text[:interval.start()]):
+                a,u,b,v = interval.groups()
+                low,high = amount(a,u or v),amount(b,v)
+                if low[0]==high[0]=='V':
+                    bind('input_min_v',float(low[1]))
+                    bind('input_max_v',float(high[1]))
+        for gain in re.findall(r'(?:增益|放大)\s*[=:为]?\s*(\d+(?:\.\d+)?)\s*倍?',text):
+            bind('gain',float(gain))
+    for m in AMOUNT.finditer(text):
+        unit,n,symmetric = amount(*m.groups())
+        if symmetric:
+            continue
+        left,right = text[:m.start()],text[m.end():]
+        if unit=='V':
+            if re.search(r'(?:供电|电源|VDD|VCC|VS)\s*[=:为]?\s*$',left,re.I) or re.match(r'\s*(?:供电|电源)',right):
+                bind('supply_v',float(n))
+            elif family=='ldo':
+                if re.search(r'(?:输入|VIN)\s*[=:为]?\s*$',left,re.I) or re.match(r'\s*(?:转|降到|降至|→|->)',right):
+                    bind('supply_v',float(n))
+                elif re.search(r'(?:输出|VOUT|转|降到|降至|→|->)\s*[=:为]?\s*$',left,re.I) or re.match(r'\s*输出',right):
+                    bind('output_v',float(n))
+        elif family=='ldo' and unit=='A':
+            bind('load_ma',float(n*1000))
+        elif family=='i2c_temperature' and unit in {'F','Hz'}:
+            if unit=='Hz':
+                bind('speed_khz',float(n/1000))
+            elif re.search(r'总线电容|Cb',left[-12:],re.I):
+                bind('bus_pf',float(n*10**12))
+    if family=='i2c_temperature' and any(int(address,16)!=0x48 for address in re.findall(r'0x[\da-f]+',text,re.I)):
+        raise ValueError('当前温度外设生成器的地址固定为 0x48。')
+    for field,value in expected.items():
+        if not matches(arguments.get(field),value):
+            raise ValueError(f'工具参数 {field} 与题设不符，要求 {value:g}。')
+
+
+SET_VALUE = re.compile(
+    r'(?<![A-Za-z0-9])([RCL]\d+)\s*(?:阻值|容值|的值)?\s*(?:改为|改成|换成|调整为|设为|设置为|=)\s*'
+    r'(\d+(?:\.\d+)?\s*[pnuμmkKM]?(?:Ω|F|H|欧姆)?)(?![A-Za-z0-9.])')
+
+
+def component_value(ref, text):
+    raw = normalize(text).replace('欧姆','Ω').replace(' ','')
+    if ref.startswith('R') and re.fullmatch(r'\d+(?:\.\d+)?[mkKM]?',raw):
+        raw += 'Ω'
+    match = AMOUNT.fullmatch(raw)
+    return amount(*match.groups()) if match else raw
+
+
+def check_revision_inputs(request, arguments):
+    """Block an unrelated component edit before an incorrect revision can be promoted."""
+    values = {ref:component_value(ref,value) for ref,value in SET_VALUE.findall(normalize(request))}
+    if not values:
+        return
+    changed = {}
+    for operation in arguments.get('operations',[]):
+        if not isinstance(operation,dict):
+            raise ValueError('修改操作格式不正确。')
+        if operation.get('op')=='set_value':
+            ref = operation['ref']
+            if not isinstance(ref,str) or not isinstance(operation.get('value'),str):
+                raise ValueError('位号和元件值必须为文本。')
+            changed[ref] = component_value(ref,operation['value'])
+    if changed != values:
+        raise ValueError('元件位号或新值与要求不符，请检查 '+'、'.join(values)+'。')

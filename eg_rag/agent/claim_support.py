@@ -4,6 +4,7 @@ import json
 import re
 
 from ..tools.engineering_retrieval import models
+from ..tools.application_evidence import verify_limit_direction
 from ..tools.answer_checks import citation_gap, offers_candidate
 from ..tools.datasheet_values import AMOUNT, ASSIGNED, amount, condition_assignments, condition_covers, normalize, quantities, supported_quantities, tagged_limits
 from .datasheet_delivery import (
@@ -444,6 +445,8 @@ def apply_scope(text, row, block, request, quotes, *, paraphrased):
         required = question_conditions(request, target)
         if any(not condition_covers(stated[k], required[k]) for k in stated.keys() & required.keys()):
             raise ValueError('手册摘录中的测试工况无法覆盖本子问题')
+    if paraphrased and not specs:
+        verify_limit_direction(raw, prose, kind)
     if paraphrased and not supported_quantities(prose, raw, context, request['question']):
         if raw_row is None:
             raise ValueError('回答数值、单位、符号或范围与引用不符')

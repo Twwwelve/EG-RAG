@@ -266,7 +266,7 @@ class ImportedProjects(DesignArtifacts):
             prefix = 'sheet' if path.suffix == '.kicad_sch' else 'library'
             files[key or f'{prefix}_{index}'] = path
         record = {'design_id': identifier, 'kind': 'kicad_revision', 'title': f'{name} · {identifier[:8]}',
-                  'revision': identifier, 'parent_revision': parent, 'operations': operations,
+                  'project': name, 'revision': identifier, 'parent_revision': parent, 'operations': operations,
                   'session_id': session_id, 'directory': str(directory), 'evidence': [], 'status': 'failed',
                   'not_validated': ['功能仿真及实物性能'], 'files': []}
         try:
