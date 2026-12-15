@@ -6,7 +6,7 @@ import unicodedata
 from .calculation_inputs import FIELDS
 
 
-LOOKUP = re.compile(r'(?:查(?:一下|下|阅|找|询)?|找找|给出|提供|参照|搜索|检索|回读|核对|根据|依据|引用|参考|读取).{0,22}(?:知识库|资料|笔记|手册|文献|来源|原文|数据表)|(?:知识库|手册|资料).{0,12}(?:查|检索)|(?:look\s*up|search|consult|cite|according to).{0,32}(?:source|datasheet|knowledge base|notes?|manual)', re.I)
+LOOKUP = re.compile(r'(?:查(?:一下|下|阅|找|询)?|找找|(?:自己|自行|请|帮我)找|给出|提供|参照|搜索|检索|回读|核对|根据|依据|引用|参考|读取).{0,22}(?:知识库|资料|笔记|手册|文献|来源|原文|数据表)|(?:知识库|手册|资料).{0,12}(?:查|检索)|(?:look\s*up|search|consult|cite|according to).{0,32}(?:source|datasheet|knowledge base|notes?|manual)', re.I)
 ADVICE = re.compile(r'建议|推荐|可改|改[成为]|调整[为到]|选[用择取]|换[成为]|可用|宜取|应取|可取|设为|替换|减[小至到]|增[大至到]|不妨|recommend|suggest|replace|choose|change to|use\s+(?:a\s+)?\d', re.I)
 AMOUNT = re.compile(r'\d\s*(?:[mkMnuµμp千兆]?(?:Ω|欧|ohms?\b|Hz|[FVAHs](?![a-z]))|k\b|倍|%)', re.I)
 ELECTRICAL_AMOUNT = re.compile(r'\d\s*[mkMnuµμp千兆]?(?:Ω|欧|ohms?\b|[FVH](?![a-z]))', re.I)
@@ -18,6 +18,8 @@ RATING = re.compile(r'推荐(?:的)?(?:(?:工作|操作|运行)(?:条件|范围|
 def asks_for_candidate(question):
     # A request to check a handbook recommendation is a baseline calculation.
     text = re.sub(r'(?:手册|资料|厂商)(?:中|的)?(?:建议|推荐)(?:值)?|(?:建议|推荐)值', '', RATING.sub('',question))
+    if LOOKUP.search(question) and re.search(r'区分|区别|分清|差异', question):
+        text = re.sub(r'推荐的?(?=标称|典型|最小|最大|工作范围)', '', text)
     # "如何选择器件和电阻" requests selection criteria; a numeric offer is still checked on delivery.
     text = re.sub(r'(?:如何|怎样|怎么)选择', '', text)
     supplied_change = re.search(r'如果|假设|现(?:在)?把|已经|换成|改为|设为|调整为', text)

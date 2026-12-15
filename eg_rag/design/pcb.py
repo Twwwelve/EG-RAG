@@ -85,7 +85,10 @@ def build_board(root,directory,options):
         record={'command':list(map(str,command)),'exit_code':result.returncode,
             'stdout':result.stdout.decode('utf-8',errors='replace'),'stderr':result.stderr.decode('utf-8',errors='replace')}
         write_json(reports/(name+'.json'),record)
-        if result.returncode:raise ValueError('PCB 阶段失败：'+name+'，见阶段日志。')
+        if result.returncode:
+            stage = {'pcb-placement-command':'KiCad 布局与 DSN 导出',
+                     'autorouter-command':'自动布线', 'pcb-import-command':'KiCad 布线回读'}[name]
+            raise ValueError(f'{stage}失败，退出码 {result.returncode}。详见 reports/{name}.json。')
         return record
     worker=root/'scripts/pcb_worker.py'
     project_path=next(directory.glob('*.kicad_pro'));project=json.loads(project_path.read_text(encoding='utf-8'))

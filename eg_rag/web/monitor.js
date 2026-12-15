@@ -53,9 +53,10 @@
     for(const turn of run.circuit_trace||[]) {
       const panel=element('details','case-hits');
       const lookups=turn.steps.filter(s=>s.name==='search_knowledge').length;
+      const online=turn.steps.filter(s=>s.name==='read_url').length;
       const reads=turn.steps.filter(s=>s.name==='read_evidence').length;
       const title=turn.round ? `模型第 ${turn.round} 轮${turn.final_answer?' · 最终答复':''}` : '编排预检';
-      panel.append(element('summary','',[title,turn.model,`检索 ${lookups} 次`,`回读 ${reads} 次`].filter(Boolean).join(' · ')));
+      panel.append(element('summary','',[title,turn.model,lookups && `知识库 ${lookups} 次`,online && `在线读取 ${online} 次`,reads && `回读 ${reads} 次`].filter(Boolean).join(' · ')));
       for(const step of turn.steps) {
         if(step.name==='review_circuit_claim') {
           panel.append(element('strong','',step.method||'电路核查'));
@@ -72,9 +73,13 @@
             panel.append(element('pre','quality-answer',fields.join('\n')));
           }
         } else {
-          panel.append(element('strong','',step.query||step.chunk_id||step.name));
+          const action={search_knowledge:'知识库',read_url:'在线读取',read_evidence:'回读'}[step.name];
+          panel.append(element('strong','',[action||step.name,step.query||step.chunk_id].filter(Boolean).join(' · ')));
           if(step.part) panel.append(element('p','',`型号条件 · ${step.part}`));
-          for(const hit of step.hits) panel.append(element('p','',`${hit.path} · ${hit.heading} [${hit.id}]`),element('pre','quality-answer',hit.excerpt));
+          for(const hit of step.hits) {
+            const location=[hit.path,hit.heading,hit.page && `第 ${hit.page} 页`,hit.id && `[${hit.id}]`].filter(Boolean).join(' · ');
+            panel.append(element('p','',location),element('pre','quality-answer',hit.excerpt));
+          }
           if(!step.hits.length&&!step.error) panel.append(element('p','monitor-note','未命中片段'));
         }
         if(step.error) panel.append(element('p','quality-alert',step.error));

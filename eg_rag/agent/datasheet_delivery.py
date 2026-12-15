@@ -9,7 +9,7 @@ from .operating_questions import VOLTAGE_RAIL, power_state, question_groups, sco
 LABELS = {'min':'最小值', 'typical':'典型值', 'nominal':'标称值', 'max':'最大值'}
 DECISION = re.compile(r'能否|能不能|是否|还能|可否|能继续|能(?:直接|据此|保证)|'
                       r'(?:能|可以).{0,14}吗|(?<!使)能[^，。；！？]{0,24}(?:保证|覆盖)[^，。；！？]{0,12}吗|'
-                      r'\b(?:can|does)\b', re.I)
+                      r'(?:能|可以|可)沿用[^，。；！？]{0,50}吗|\b(?:can|does)\b', re.I)
 REUSE = re.compile(r'沿用|继续用|继续按|套用|同一(?:限值|规格)|reuse', re.I)
 COMPARISON = re.compile(r'范围内|超(?:限|过|出)|低于|高于|达标|满足.{0,8}(?:范围|限值)|within|exceed', re.I)
 FOLLOWUP = re.compile(r'沿用|上(?:一|次)轮?|刚才|接着|换成|改为|扩到|这档|该数值|该典型值|该器件|不变|同一(?:款|个)')
@@ -36,7 +36,11 @@ PARAMETER_NAMES = {
     'output voltage': ('输出电压',),
     'reference voltage': ('基准电压', '参考电压'),
     'input offset voltage': ('输入失调电压', '输入偏移电压'),
-    'common-mode input voltage': ('输入共模电压', '共模输入电压'),
+    'common-mode input voltage': ('输入共模电压', '共模输入电压', '输入共模范围', '共模输入范围'),
+    'common-mode input range': ('输入共模范围', '共模输入范围'),
+    'common-mode voltage range': ('输入共模范围', '共模输入范围'),
+    'output capacitor': ('输出电容',),
+    'input capacitor': ('输入电容',),
     'high level output voltage': ('高电平输出电压', '输出高电平'),
     'low level output voltage': ('低电平输出电压', '输出低电平'),
     'voltage output swing': ('输出距电源轨', '输出摆幅', '输出余量'),
@@ -129,8 +133,8 @@ def parameter_query(text):
 
 
 def requested_columns(text):
-    return {kind for kind, label in [('min', '最小|下限|\bmin(?:imum)?\b'), ('typical', '典型|\btypical\b'),
-                                      ('nominal', '标称|\bnominal\b'), ('max', '最大|上限|\bmax(?:imum)?\b')]
+    return {kind for kind, label in [('min', r'最小|下限|\bmin(?:imum)?\b'), ('typical', r'典型|\btypical\b'),
+                                      ('nominal', r'标称|\bnominal\b'), ('max', r'最大|上限|\bmax(?:imum)?\b')]
             if re.search(label, text, re.I)}
 
 
@@ -169,6 +173,11 @@ def available_columns(spec, request, target):
 
 
 def scoped_request(request, block):
+    if block.get('part'):
+        ids = block['ids']
+        request = {**request, 'sources':{key:request['sources'][key] for key in ids},
+                   'source_info':{key:request['source_info'][key] for key in ids},
+                   'previous_specs':[key for key in request.get('previous_specs', ()) if key in ids]}
     return {**request, 'operating_scope':block['scope']} if block.get('scope') else request
 
 
@@ -481,6 +490,11 @@ def changed_row(request, target=''):
 
 def deliver_table(check, block, request):
     """Validate the selected columns and return them separately from any judgment."""
+    if block.get('part'):
+        check = dict(check)
+        for field in ('source', 'previous'):
+            if field in check:
+                check[field] = selected_id(check[field], request['sources'])
     request = scoped_request(request, block)
     sources = request['sources']
     source = selected_id(check['source'], sources)

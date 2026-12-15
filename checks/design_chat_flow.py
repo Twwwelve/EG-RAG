@@ -48,6 +48,21 @@ class DesignChatFlow(unittest.TestCase):
         with patch('eg_rag.integrations.llm.urllib.request.urlopen',side_effect=response):
             api_chat([{'role':'user','content':'生成 TMP117 原理图'}],{**self.kb.config, '_cad_enabled': True})
 
+    def test_schematic_success_alone_does_not_verify_a_board(self):
+        from types import SimpleNamespace
+        def schematic_only(command, **kwargs):
+            reports = Path(command[-1])/'reports'
+            reports.mkdir()
+            (reports/'validation-summary.json').write_text(json.dumps({
+                'passed':True,'netlist_passed':True,'requirements_passed':True}),encoding='utf-8')
+            return SimpleNamespace(returncode=0,stdout=b'',stderr=b'')
+        with patch('eg_rag.design.chat.subprocess.run',side_effect=schematic_only):
+            design = DesignArtifacts(self.kb).build({},generate_pcb=True)
+        self.assertEqual(design['status'],'failed')
+        self.assertFalse(design['checks']['passed'])
+        self.assertIn('未生成核验报告',design['error'])
+        self.assertNotIn('bundle',[item['key'] for item in design['files']])
+
     def test_tool_failure_is_retained_without_pass_claim(self):
         from types import SimpleNamespace
         with patch('eg_rag.design.chat.subprocess.run',return_value=SimpleNamespace(returncode=2,stdout=b'failure',stderr=b'')):

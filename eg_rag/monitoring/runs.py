@@ -40,7 +40,7 @@ def circuit_trace(events):
         if event["kind"] != "tool_result":
             continue
         name = event.get("name")
-        if name not in {"search_knowledge", "read_evidence", "review_circuit_claim"}:
+        if name not in {"search_knowledge", "read_evidence", "read_url", "review_circuit_claim"}:
             continue
         args = event.get("arguments")
         args = args if isinstance(args, dict) else {}
@@ -61,6 +61,8 @@ def circuit_trace(events):
                     step[key] = args[key]
         else:
             hits = result if isinstance(result, list) else [receipt] if "id" in receipt else []
+            if name == 'read_url':
+                hits = receipt.get('evidence') or []
             step.update(query=args.get("query"), part=args.get("part"), chunk_id=args.get("chunk_id"),
                         hits=[{**{k: hit.get(k) for k in ("id", "path", "heading", "line", "page")},
                                "excerpt": str(hit.get("text", ""))[:240]} for hit in hits if isinstance(hit, dict)])
@@ -115,8 +117,12 @@ class Monitor:
                 "model_calls": len(models), "reported_calls": len(usage),
                 "usage": {k: total(k) for k in ("prompt_tokens", "completion_tokens", "total_tokens", "cache_hit_tokens", "reasoning_tokens")},
                 "tool_calls": len(tools), "tool_failures": sum(tool_failed(e.get('result')) for e in tools),
-                "retrieval_calls": sum(e.get("name") == "search_knowledge" for e in tools),
-                "empty_retrievals": sum(e.get("name") == "search_knowledge" and e.get("result") == [] for e in tools),
+                "retrieval_calls": sum(e.get("name") in {"search_knowledge","read_url"} for e in tools),
+                "empty_retrievals": sum(
+                    (e.get("name") == "search_knowledge" and e.get("result") == [])
+                    or (e.get("name") == "read_url" and isinstance(e.get("result"), dict)
+                        and e["result"].get("evidence") == [] and not e["result"].get("error"))
+                    for e in tools),
                 "citations": len(citations), "valid_citations": len(citations & available)}
         data['circuit_trace'] = circuit_trace(events)
         data['support_checks'] = [{k: e[k] for k in ('passed','findings','error','stage','retained') if k in e} for e in events

@@ -120,9 +120,22 @@ class DesignArtifacts:
                 record['status']='verified' if record['checks']['passed'] else 'failed'
             if generate_pcb and (directory/'reports/pcb-validation.json').is_file():
                 record['pcb']=json.loads((directory/'reports/pcb-validation.json').read_text(encoding='utf-8'))
-                record.setdefault('checks',{})['pcb_passed']=record['pcb']['passed']
-                if record['pcb']['passed']:record['not_validated']=['功能仿真','EMC、热设计及测温精度','制造与组装验收','实物功能']
-            if record['status']=='failed':record['error']='PCB 生成或核验未通过，原理图结果见报告。' if generate_pcb else '原理图生成或核验未通过，请查看已产生的报告。'
+                record.setdefault('checks',{})['pcb_passed']=record['pcb'].get('passed') is True
+                if record['checks']['pcb_passed']:record['not_validated']=['功能仿真','EMC、热设计及测温精度','制造与组装验收','实物功能']
+            if generate_pcb:
+                pcb = record.get('pcb', {})
+                if pcb.get('passed') is not True:
+                    record['status'] = 'failed'
+                    record.setdefault('checks', {}).update(passed=False, pcb_passed=False)
+                    if pcb.get('stage_error'):
+                        record['error'] = pcb['stage_error']
+                    elif pcb:
+                        record['error'] = (f"PCB 核验未通过。DRC 错误 {pcb.get('drc_errors', '未知')}，"
+                                           f"警告 {pcb.get('drc_warnings', '未知')}，未连接 {pcb.get('unconnected_count', '未知')}。")
+                    else:
+                        record['error'] = 'PCB 工具未生成核验报告，请检查工程目录中的 build.log。'
+            if record['status']=='failed':
+                record.setdefault('error', '原理图生成或核验未通过，请查看已产生的报告。')
             if record['status']=='verified':
                 with zipfile.ZipFile(directory/'tmp117-kicad.zip','w',zipfile.ZIP_DEFLATED) as archive:
                     for path in sorted(directory.rglob('*')):

@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from eg_rag.agent.claim_support import assess_claims, deliver_claims, evidence_blocks, evidence_questions, support_request
+from eg_rag.agent.claim_support import assess_claims, bind_parallel_devices, deliver_claims, evidence_blocks, evidence_questions, support_request
 from eg_rag.agent.datasheet_delivery import available_columns, question_conditions, scoped_request
 from eg_rag.tools.datasheet_values import condition_assignments, condition_covers, restore_condition_symbols, supported_quantities
 from eg_rag.tools.knowledge import Knowledge
@@ -17,6 +17,68 @@ except ImportError:
 
 
 class DatasheetClaims(unittest.TestCase):
+    def test_missing_second_manual_cannot_inherit_first_devices_value(self):
+        question = 'ZX410 和 ZX420 各自的地电流最大值是多少？'
+        key = 'c'*24
+        spec = {'section':'Electrical Characteristics','parameter':'Ground current','unit':'µA',
+                'conditions':'','limits':{'max':'8'},'defaults':'','footnotes':[]}
+        sources = {key:'Ground current maximum 8 µA'}
+        request = {'question':question, 'sources':sources, 'blocks':evidence_blocks(question,sources),
+                   'source_info':{key:{'path':'ZX410.pdf','spec':spec}}}
+        bind_parallel_devices(request)
+        result = assess_claims('{"checks":[]}',request)
+        self.assertEqual([item['source'] for item in result['kept']], [key])
+        self.assertEqual([(gap['need'],gap['part']) for gap in result['gaps']], [('spec','ZX420')])
+        self.assertIn('ZX420',deliver_claims(**result))
+
+    def test_measured_points_are_compared_against_each_devices_recommended_range(self):
+        question = '比较 ZX410 和 ZX420。分别给出推荐输入共模范围。实测 −200 mV 与 +4 V 每款是否覆盖？'
+        spec = {'section':'Recommended Operating Conditions','parameter':'Common-mode input range',
+                'unit':'V','limits':{'min':'-0.1','max':'3.6'},'conditions':'','defaults':'','footnotes':[]}
+        first, second = 'a'*24, 'b'*24
+        sources = {first:'device A', second:'device B'}
+        request = {'question':question, 'sources':sources, 'blocks':evidence_blocks(question,sources),
+                   'source_info':{first:{'path':'ZX410.pdf','spec':spec},
+                                  second:{'path':'ZX420.pdf','spec':{**spec,'limits':{'min':'-1','max':'5'}}}}}
+        bind_parallel_devices(request)
+        result = assess_claims('{"checks":[]}',request)
+        self.assertFalse(result['gaps'])
+        self.assertEqual([item['source'] for item in result['kept']], [first,first,second,second])
+        answer = deliver_claims(**result)
+        self.assertEqual(answer.count('超出该规格'), 2)
+        self.assertEqual(answer.count('范围内。'), 2)
+        self.assertIn('**ZX410** -200 mV 低于',answer)
+        self.assertIn('**ZX420** +4 V 落在',answer)
+        request['source_info'][second]['spec']['section'] = 'Absolute Maximum Ratings'
+        result = assess_claims('{"checks":[]}',request)
+        self.assertEqual(len(result['gaps']),2)
+        self.assertEqual({item['source'] for item in result['kept']},{first})
+
+    def test_multiple_devices_reuse_only_their_own_prior_limits(self):
+        question = '还是刚才两款。结温覆盖 −20 °C 至 +60 °C。各自地电流最大值是多少？可以沿用刚才的室温最大值做整个温区的预算吗？'
+        info = {}
+        for part, maximum in [('ZX410','7'),('ZX420','9')]:
+            for temp, value in [('25°C','7'),('-20°C to 60°C',maximum)]:
+                spec = {'section':'Electrical Characteristics','parameter':'Ground current','unit':'µA',
+                        'conditions':'TJ = '+temp,'limits':{'max':value},'defaults':'','footnotes':[]}
+                info[str(len(info)+1)*24] = {'path':part+'.pdf','spec':spec}
+        sources = {key:'table row' for key in info}
+        request = {'question':question, 'previous_question':'ZX410 和 ZX420，TJ=25°C',
+                   'previous_specs':['1'*24,'3'*24], 'source_info':info, 'sources':sources,
+                   'blocks':evidence_blocks(question,sources)}
+        bind_parallel_devices(request)
+        result = assess_claims('{"checks":[]}',request)
+        self.assertFalse(result['gaps'])
+        answer = deliver_claims(**result)
+        self.assertIn('**ZX410** 可以沿用', answer)
+        self.assertIn('**ZX420** 不能直接沿用', answer)
+
+    def test_decision_keeps_application_paragraph_after_numeric_rows(self):
+        hits = {str(i):{'page':1,'text':'row','spec':{'parameter':'Input voltage'}} for i in range(6)}
+        hits['detail'] = {'page':8, 'text':'Output swing depends on load current.'}
+        request = support_request('是否能保证输出摆幅？','[draft]',hits,[],include_tables=True)
+        self.assertIn('detail',request['sources'])
+
     def test_parallel_requests_keep_shared_rails_but_bind_each_state_and_parameter(self):
         standby, active = 'a'*24, 'b'*24
         question = ('查 ZX410。保持 VDD=5 V，分别给 VON=0 V 时的 ISD 和 '

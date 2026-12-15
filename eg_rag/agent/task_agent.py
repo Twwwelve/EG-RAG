@@ -198,6 +198,7 @@ class TaskAgent:
             answers = [m for m in last if m['role'] == 'assistant']
             if answers:
                 return {'answer': answers[-1]['content'], 'designs': answers[-1].get('designs', []),
+                        'delivery_error':answers[-1].get('delivery_error',''),
                         'evidence': answers[-1].get('evidence', []), 'recovered': True}
             raise ValueError('无法确定上一轮执行状态，请检查会话。')
         if history['status'] == 'pending':
@@ -209,6 +210,9 @@ class TaskAgent:
         if kind == 'unsupported_cad':
             return {'passed': False, 'reason': '目标尚无对应的 CAD 生成工具。'}
         if kind == 'text':
+            result = task['rounds'][-1].get('result') or {}
+            if result.get('delivery_error') or not result.get('answer', '').strip():
+                return {'passed': False, 'reason': result.get('delivery_error') or '本轮尚未交付回答。'}
             return {'passed': True, 'method': '模型按验收条件评估；并非工程验证'}
         if kind == 'project_files':
             from ..tools.project_files import ProjectFiles
@@ -271,6 +275,8 @@ class TaskAgent:
             not isinstance(report.get('next_action'), str) or not isinstance(report.get('blocked_reason'), str)):
             raise ValueError('验收结果未完整覆盖验收条件。')
         report['passed'] = gate['passed'] and all(c['passed'] for c in checks) and not report['blocked_reason']
+        if not gate['passed'] and not report['next_action'].strip():
+            report['next_action'] = gate['reason']
         return report
 
     def _work(self, identifier):

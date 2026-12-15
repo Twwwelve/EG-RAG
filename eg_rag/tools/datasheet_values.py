@@ -81,7 +81,8 @@ def condition_assignments(text):
     """Read explicitly named operating points and closed intervals."""
     values = {}
     text = restore_condition_symbols(normalize(text))
-    text = re.sub(r'(环境温度|结温)\s*(?=[+\-\d])', r'\1 = ', text)
+    text = re.sub(r'(环境温度|结温|(?<![A-Za-z0-9_])T[AJ])\s*(?:范围\s*)?(?:覆盖|扩展到|扩展至|从)?\s*(?=[+\-\d])',
+                  r'\1 = ', text)
     # PDF text extraction can place the subscript after a numeric cell.
     text = re.sub(rf'\b([VTI])\s*(=\s*{NUMBER}\s*{UNIT})\s+(CC|DD|IN|ON|EN|OUT|OH|OL|A|J)\b', r'\1\3 \2', text)
     # Equal supply pins are common in enable tests.

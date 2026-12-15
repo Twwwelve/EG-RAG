@@ -6,7 +6,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 from eg_rag.agent import run_query
-from eg_rag.tools.answer_checks import asks_for_candidate, candidate_receipt, citation_gap, offers_candidate
+from eg_rag.tools.answer_checks import LOOKUP, asks_for_candidate, candidate_receipt, citation_gap, offers_candidate
 from eg_rag.tools.circuit_review import calculate
 from eg_rag.agent.claim_support import assess_claims, check_verdict, deliver_claims, support_request
 from eg_rag.tools.knowledge import Knowledge
@@ -26,6 +26,38 @@ class AnswerDeliveryFlow(unittest.TestCase):
         config.write_text(json.dumps({'vault': 'notes', 'database': 'kb.db'}), encoding='utf8')
         self.kb = Knowledge(config)
         self.kb.install_circuit_notes()
+
+    def test_manual_recommendation_lookup_is_distinct_from_a_new_value(self):
+        question = '请自行找原厂手册，区分推荐的标称电容和最小有效电容。'
+        self.assertTrue(LOOKUP.search(question))
+        self.assertFalse(asks_for_candidate(question))
+        self.assertTrue(asks_for_candidate(question + '再建议一个新的电容取值。'))
+
+    def test_supplementary_search_keeps_each_manual_with_its_own_device(self):
+        from eg_rag.integrations.datasheets import evidence_text
+        def manual(part, key, maximum):
+            spec = {'section':'Electrical Characteristics','parameter':'Ground current','unit':'µA',
+                    'conditions':'','limits':{'max':maximum},'defaults':'','footnotes':[]}
+            return {'id':key*24,'path':part+'.pdf','title':part,'page':4,'text':evidence_text(spec),'spec':spec}
+        first, second = manual('ZX410','a','7'), manual('ZX420','b','9')
+        searches = []
+        def tool(_kb, name, args):
+            self.assertEqual(name,'search_knowledge')
+            searches.append(args.get('part'))
+            return [first] if len(searches)==1 else [first,second]
+        def client(messages, config):
+            if config.get('_claim_support'):
+                return {'content':'{"checks":[]}'}
+            if messages[-1]['role']=='tool':
+                return {'content':'['+first['id']+']'}
+            return call('search_knowledge',query='地电流')
+        with patch('eg_rag.agent.conversation_graph.execute_tool',side_effect=tool):
+            result = run_query(self.kb,'只查本地知识库。ZX410 和 ZX420 各自的地电流最大值是多少？',chat=client)
+        self.assertEqual(searches,[None,'ZX420'])
+        self.assertIn('**ZX410',result['answer'])
+        self.assertIn('**ZX420',result['answer'])
+        self.assertIn(second['id'], result['answer'])
+        self.assertNotIn('尚未核实', result['answer'])
 
     def test_exact_part_lookup_moves_directly_to_verification(self):
         stages = []

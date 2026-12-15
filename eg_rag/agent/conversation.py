@@ -102,6 +102,8 @@ def _run_session(knowledge, question, session_id, chat, resume, record=None):
             state = graph.invoke(None if resume else {"question": question, 'session_id': session_id,
                                                       'turn_id': uuid4().hex}, settings, durability="sync")
             result = {"answer": state["answer"], "evidence": list(state["evidence"].values()), "usage": state.get("usage", []),'designs':state.get('designs',[])}
+            if state.get('delivery_error'):
+                result['delivery_error'] = state['delivery_error']
     except (Exception, KeyboardInterrupt) as exc:
         log.finish("interrupted" if isinstance(exc, KeyboardInterrupt) or getattr(exc, 'agent_control', False) else "failed",
                    error_type=type(exc).__name__, error=str(exc))
@@ -127,6 +129,8 @@ def conversation_history(knowledge, session_id):
                 continue
             entry = {"role": item["role"], "content": item["content"]}
             if item["role"] == "assistant":
+                if error := turns.get(index, {}).get('delivery_error'):
+                    entry['delivery_error'] = error
                 entry["evidence"] = turns.get(index, {}).get("evidence", [])
                 entry["usage"] = turns.get(index, {}).get("usage", [])
                 entry['designs'] = [mark_outdated(design, conditions) for design in turns.get(index, {}).get('designs', [])]

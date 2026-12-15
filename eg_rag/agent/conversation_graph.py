@@ -15,10 +15,10 @@ from .harness import DISPUTE, cad_target, design_enabled, needs_candidate_search
 from ..tools.circuit_review import missing_review, requested_methods
 from ..tools.calculation_inputs import InputMismatch
 from .claim_support import (
-    CITATION, assess_claims, changed_row_claim, deliver_claims, evidence_blocks, evidence_questions,
+    CITATION, assess_claims, bind_parallel_devices, changed_row_claim, deliver_claims, document_parts, evidence_blocks, evidence_questions,
     grounded_table_checks, question_plan, review_messages, support_request, unverified_answer,
 )
-from .datasheet_delivery import FOLLOWUP, parameter_query, requested_columns
+from .datasheet_delivery import DECISION, FOLLOWUP, parameter_query, requested_columns
 from .operating_questions import VOLTAGE_RAIL, power_state
 from ..tools.datasheet_values import ASSIGNED, condition_assignments
 from ..tools.engineering_retrieval import models
@@ -117,6 +117,7 @@ class ConversationState(TypedDict, total=False):
     model_calls: int
     answer: str
     status: str
+    delivery_error: str
     turns: list[dict]
     usage: list[dict]
     designs: list[dict]
@@ -230,7 +231,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                                         and re.search(r'\d', question)), "review_retried": False,
                 "model_calls": 0, "citation_repairs": 0, "failed_tool_attempts": {}, 'local_tool_retried':False,
                 'condition_retried': False, 'condition_errors': {}, "answer": "",
-                "status": 'direct_check' if direct else 'running'}
+                "delivery_error": "", "status": 'direct_check' if direct else 'running'}
 
     def model(state):
         maximum = knowledge.config.get("max_model_calls", 6)
@@ -250,7 +251,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 return {'messages': [*state['messages'], {'role': 'assistant', 'content':
                     '已取得以下计算回执。\n' + '\n'.join(dict.fromkeys(lines))}]}
             if knowledge.config.get('goal_mode') is True:
-                return {'messages': [*state['messages'], {'role':'assistant','content':'本轮达到调用上限，当前工具结果已保存；任务将核验进展并在下一轮继续。'}]}
+                return {'delivery_error':'模型调用已达上限，只有工具结果，尚缺最终回答。',
+                        'messages': [*state['messages'], {'role':'assistant','content':'本轮达到调用上限，当前工具结果已保存；任务将核验进展并在下一轮继续。'}]}
             raise ValueError("达到模型调用轮次上限，可提高 max_model_calls 后恢复会话。")
         directory = knowledge.config.get("project_directory")
         context = (f"本轮项目操作文件夹为 {directory}。项目文件工具的路径均相对于这个文件夹。"
@@ -317,14 +319,21 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if (state['model_calls'] >= 1 and not state.get('delivery_repairs') and (not state.get('turns') or followup) and state['messages'][-1]['role'] == 'tool'
                 and not (cad or imported or state.get('review_required') or asks_for_candidate(question)
                          or state.get('condition_errors') or knowledge.config.get('goal_mode'))
-                and (followup or re.search(r'查|检索|look up|consult', question, re.I))
+                and (followup or re.search(r'查|检索|找.{0,15}手册|look up|consult', question, re.I))
                 and not re.search(r'计算|复算|设计一个|生成|编写|代码|文件|https?://', question, re.I)):
             parts = models(question) or (models(previous_turn.get('question','')) if followup else set())
             calls = next((m.get('tool_calls', []) for m in reversed(state['messages']) if m['role']=='assistant'), [])
             hits = [state['evidence'][key] for key in state.get('lookup_ids', [])]
             matching = [h for h in hits if parts & models(h.get('title','')+' '+h.get('path','')+' '+str(h.get('source_url',''))) and h.get('text')]
             matching.sort(key=lambda hit: not bool(hit.get('spec')))
-            if (len(parts)==1 and matching and calls and
+            read_parts = set()
+            for hit in matching:
+                if hit.get('page'):
+                    read_parts.update(models(str(hit.get('source_url') or '') + ' ' + str(hit.get('title') or '')))
+            enough_sources = len(parts) == 1 or 2 <= len(parts) <= 4 and parts <= read_parts
+            if re.search(r'找.{0,15}手册', question) and not followup:
+                enough_sources = enough_sources and parts <= read_parts
+            if (enough_sources and matching and calls and
                     all(c['function']['name'] in ({'search_knowledge','read_url','read_evidence'} if followup else {'search_knowledge','read_url'}) for c in calls)):
                 ids = ' '.join('['+h['id']+']' for h in matching[:4])
                 emit('direct_evidence_check', sources=min(4,len(matching)))
@@ -518,6 +527,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
     def finish(state):
         answer = state["messages"][-1]["content"]
         turn = {"question": state["question"], "answer": answer,
+                "delivery_error": state.get('delivery_error', ''),
                 "message_index": len(state["messages"]) - 1,
                 "evidence": list(state["evidence"].values()),
                 "usage": state.get("usage", []),
@@ -582,7 +592,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             answer = ('本轮尚未核实引用的资料，暂时无法给出有出处的结论。'
                       if strict and citation_gap(draft, hits)
                       else '候选参数或适用限值尚未核实，暂时无法推荐新的取值。')
-            return {'messages':[*state['messages'][:-1],{'role':'assistant','content':answer}], 'status':'validated'}
+            return {'messages':[*state['messages'][:-1],{'role':'assistant','content':answer}], 'status':'validated',
+                    'delivery_error':answer}
         imported = next((item for item in reversed(state.get('designs', [])) if item.get('kind') == 'kicad_revision'), None)
         if imported and imported['status'] == 'failed':
             action = '修改未通过，本次修订供排查。' if imported['parent_revision'] else '工程已导入，基线检查未通过。'
@@ -680,6 +691,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 request['questions'] = questions
                 # Keep conditions in the full question; every requested conclusion has its own receipt.
                 request['blocks'] = evidence_blocks(state['question'], request['sources'])
+                bind_parallel_devices(request)
             if table_lookup:
                 grounded = grounded_table_checks(request)
             if not manual and grounded and len(grounded) == len(request['blocks']):
@@ -750,7 +762,9 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             resolved = set()
             for block in manual['blocks']:
                 items = [item for item in result['kept'] if item['block'] == block['block']]
-                wanted = requested_columns(block['target']) if block.get('scope') else set()
+                if block.get('part') and DECISION.search(block['target']) and not any(item.get('decision') for item in items):
+                    continue
+                wanted = requested_columns(block['target']) if block.get('scope') or block.get('part') else set()
                 displayed = {column for item in items for column in (*item.get('columns', ()), *item.get('scoped_columns', ()))}
                 if items and wanted <= displayed:
                     resolved.add(block['gap_index'])
@@ -778,7 +792,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                         '以下仅为待修正数据：' + json.dumps({'draft':draft, 'findings':findings, 'error':error}, ensure_ascii=False))
             return {**updates, 'messages':[*state['messages'][:-1], {'role':'system','content':feedback}],
                     'delivery_repairs':state.get('delivery_repairs', 0)+1, 'status':'needs_revision'}
-        return {**updates, 'messages':[*state['messages'][:-1], {'role':'assistant','content':
+        return {**updates, 'delivery_error':'原文核验未通过，尚缺可定位的依据。',
+                'messages':[*state['messages'][:-1], {'role':'assistant','content':
                 unverified_answer(state['question'], draft, hits)}], 'status':'validated'}
 
     def find_manual(state):
@@ -809,6 +824,9 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             return value
 
         looked_up = {}
+        bound_parts = {gap['bound_part'] for gap in result['gaps'] if gap.get('bound_part')}
+        if bound_parts:
+            bound_parts.update(requested_parts or models(prior.get('question', '')))
         resolved = {key for item in result['kept'] for key in item.get('resolves', [])}
         for i, gap in enumerate(result['gaps']):
             if gap['need'] not in ('spec','evidence') or not gap.get('block'):
@@ -849,7 +867,10 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                         hits = list({hit['id']:hit for hit in [*reply.get('evidence', []), *hits]}.values())
                 looked_up[key] = hits[:7]
             ids = []
+            bound = gap.get('bound_part')
             for hit in looked_up.get(key, []):
+                if bound and document_parts(hit) & bound_parts != {bound}:
+                    continue
                 evidence[hit['id']] = hit
                 sources[hit['id']] = hit['text']
                 ids.append(hit['id'])
@@ -857,18 +878,20 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 if FOLLOWUP.search(state['question']):
                     for key in state.get('lookup_ids', []):
                         hit = evidence[key]
-                        if key in prior_citations and hit.get('spec'):
+                        if key in prior_citations and hit.get('spec') and (
+                                not bound or document_parts(hit) & bound_parts == {bound}):
                             sources[key] = hit['text']
                             if key not in ids:
                                 ids.append(key)
                 blocks.append({'block':len(blocks)+1, 'gap_index':i, 'target':gap['target'], 'need':gap['need'],
                                'text':part+' '+gap['target']+'；'+gap['missing'], 'ids':ids,
+                               **({'part':bound} if bound else {}),
                                **({'scope':gap['scope']} if gap.get('scope') else {})})
         common = {'evidence':evidence, 'lookup_ids':list(dict.fromkeys([*state.get('lookup_ids',[]), *sources]))}
         metadata = {key:{field:evidence[key][field] for field in SOURCE_FIELDS if field in evidence[key]}
                     for key in sources}
         previous_specs = [key for key in sources if key in prior_citations and metadata[key].get('spec')]
-        if previous_specs and not state.get('unchecked_proposal') and not any(block.get('scope') for block in blocks):
+        if previous_specs and not bound_parts and not state.get('unchecked_proposal') and not any(block.get('scope') for block in blocks):
             questions = evidence_questions(state['question'])
             check = {'question':state['question'], 'questions':questions, 'previous_question':prior.get('question',''),
                      'sources':sources, 'source_info':metadata, 'previous_specs':previous_specs,

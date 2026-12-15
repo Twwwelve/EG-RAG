@@ -196,8 +196,16 @@ class TaskModeFlow(unittest.TestCase):
         with patch('eg_rag.agent.conversation_graph.execute_tool',return_value={'id':'fixture','text':'evidence'}):
             identifier=self.agent.create('default',{'goal':'Explain evidence','max_iterations':2})['task_id']
             task=self.wait(identifier)
-            self.assertEqual(task['status'],'completed');self.assertEqual(len(task['rounds']),2)
+            self.assertEqual(task['status'],'limit_reached')
+            self.assertFalse(task['gate']['passed'])
+            self.assertEqual(len(task['rounds']),2)
             self.assertIn('下一轮继续',task['rounds'][0]['result']['answer'])
+            self.wait_idle()
+            self.agent.chat = original
+            self.agent.action(identifier, 'default', {'action':'resume','max_iterations':3})
+            task = self.wait(identifier)
+            self.assertEqual(task['status'],'completed')
+            self.assertIn('Actual round', task['rounds'][-1]['result']['answer'])
 
 
 if __name__=='__main__':unittest.main()

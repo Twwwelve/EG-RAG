@@ -72,6 +72,18 @@ class ObservabilityFlow(unittest.TestCase):
         self.assertEqual(dashboard['summary']['runs'], 1)
         self.assertEqual([r['run_id'] for r in dashboard['runs']], [result['run_id']])
 
+    def test_datasheet_read_counts_evidence_and_distinguishes_empty_from_error(self):
+        events = [{'kind':'tool_result','name':'read_url','result':result,'time':'2026-01-01T10:00:00'}
+                  for result in [{'evidence':[{'id':'a'*24,'page':6,'text':'spec'}]},
+                                 {'evidence':[]}, {'error':'HTTP 404'}]]
+        self.monitor.record_run({'run_id':'manual','status':'completed','events':events})
+        data = self.monitor.run('manual')
+        self.assertEqual(data['retrieval_calls'],3)
+        self.assertEqual(data['empty_retrievals'],1)
+        steps = data['circuit_trace'][0]['steps']
+        self.assertEqual(steps[0]['hits'][0]['page'],6)
+        self.assertEqual(steps[2]['error'],'HTTP 404')
+
     def test_rejected_calculation_and_automatic_search_remain_distinct(self):
         trace = circuit_trace([
             {'kind': 'tool_result', 'name': 'search_knowledge', 'result': []},
