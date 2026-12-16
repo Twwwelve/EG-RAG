@@ -11,8 +11,9 @@ from langgraph.graph import END, START, StateGraph
 
 from ..tools.registry import KICAD_PROJECT_NAMES, execute_tool, tool_failed
 from ..memory.conditions import Conditions, FIELDS
+from .turn_reuse import TurnReads
 from .application_checks import check_application, topic_for
-from .cad_capabilities import cad_kind, check_revision_inputs, check_topology_inputs, topology_family
+from .cad_capabilities import cad_kind, check_revision_inputs, check_topology_inputs, simulation_gap, simulation_requested, topology_family
 from .harness import DISPUTE, cad_target, design_enabled, needs_candidate_search, requested_cad, request_context, reconcile_citations, needs_engineering_context
 from ..tools.circuit_review import missing_review, requested_methods
 from ..tools.calculation_inputs import InputMismatch
@@ -73,7 +74,7 @@ def compact_evidence(messages, references):
             return value
         item = dict(value)
         if isinstance(item.get('id'), str) and isinstance(item.get('text'), str):
-            key = (item['id'], item['text'])
+            key = (item['id'], item.get('document_hash'), item['text'])
             if key in seen:
                 item.pop('text')
                 item['text_ref'] = item['id']
@@ -137,6 +138,7 @@ class ConversationState(TypedDict, total=False):
     condition_retried: bool
     condition_errors: dict[str, str]
     imported_project: str
+    simulation: dict
 
 
 def kicad_project_turn(state):
@@ -151,9 +153,20 @@ def kicad_project_turn(state):
 
 
 def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, domain_prompt=None, cad_prompt=None):
+    reads = TurnReads()
+
     def project_turn(state):
         kind = knowledge.config.get('_task_kind')
         return kind == 'kicad_revision' if kind else kicad_project_turn(state)
+
+    def wants_simulation(state):
+        return simulation_requested(knowledge.config.get('_task_request') or state['question'])
+
+    def simulation_family(state):
+        request = knowledge.config.get('_task_request') or state['question']
+        if not wants_simulation(state) or project_turn(state) or family_for(state) or can_design(state):
+            return None
+        return topology_family(request)
 
     def family_for(state):
         if knowledge.config.get('_task_kind'):
@@ -172,6 +185,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             record(kind, **details)
 
     def retrieve(state):
+        reads.results.clear()
         question = state["question"]
         messages = list(state.get("messages", []))
         # Keep the node name for pending checkpoints from earlier versions.
@@ -194,7 +208,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             arguments = {'query': question, 'limit': 12}
             started = time.monotonic()
             emit('tool_started', name='search_knowledge')
-            candidates = execute_tool(knowledge, 'search_knowledge', arguments)
+            candidates = reads.run(execute_tool, knowledge, 'search_knowledge', arguments, emit)
             emit('tool_result', name='search_knowledge', arguments=arguments, result=candidates,
                  latency_ms=round((time.monotonic() - started) * 1000, 2))
             # Open-ended selection benefits from distinct sources before more pages of one manual.
@@ -218,7 +232,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                     started = time.monotonic()
                     emit('tool_started', name='read_url', purpose='manual_lookup')
                     try:
-                        reply = execute_tool(knowledge, 'read_url', args)
+                        reply = reads.run(execute_tool, knowledge, 'read_url', args, emit)
                     except (ValueError, OSError) as exc:
                         if getattr(exc, 'agent_control', False):
                             raise
@@ -238,7 +252,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 'condition_memory': memory,
                 'active_design': memory['design'] if memory.get('explicit') and not (memory.get('ambiguous') or memory.get('conditional'))
                 else state.get('active_design'),
-                "usage": [], "designs": [], "reviews": [],
+                "usage": [], "designs": [], "reviews": [], "simulation": {},
                 "review_required": bool(DISPUTE.search(question) and needs_engineering_context(state)
                                         or re.search(r'复算|核算|计算', question) and requested_methods(question)
                                         and re.search(r'\d', question)), "review_retried": False,
@@ -247,6 +261,18 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 "delivery_error": "", "status": 'direct_check' if direct else 'running'}
 
     def model(state):
+        request = knowledge.config.get('_task_request') or state['question']
+        if (state['messages'][-1]['role']=='tool' and simulation_family(state)
+                and re.search(r'只(?:需|要)?(?:用 ngspice )?(?:仿真|模拟)|只给仿真结果', request, re.I)
+                and not re.search(r'解释|如何|为什么|比较|对比|以及|另外|查|手册|文件|同时|稳定性|带宽|纹波|相位|频率响应|失真', request)
+                and not state.get('review_required') and not state.get('delivery_repairs')
+                and not state.get('lookup_ids') and not state.get('reviews') and not state.get('designs')):
+            calls = next((m.get('tool_calls',[]) for m in reversed(state['messages']) if m['role']=='assistant'),[])
+            if len(calls)==1 and calls[0]['function']['name']=='simulate_topology':
+                report = state.get('simulation', {})
+                if report.get('passed'):
+                    from ..design.simulation import summary
+                    return {'messages':[*state['messages'], {'role':'assistant','content':summary(report)}]}
         maximum = knowledge.config.get("max_model_calls", 6)
         if type(maximum) is not int or not 1 <= maximum <= 20:
             raise ValueError("max_model_calls 必须是 1 到 20 之间的整数。")
@@ -307,6 +333,13 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                         + json.dumps(prior_data, ensure_ascii=False))
         elif family_for(state):
             context += '\n可用 build_topology_project 生成指定范围内的同相放大器、3.3V LDO、I²C 温度外设。无法确定目标时先询问具体器件和所需产物。'
+        if wants_simulation(state):
+            if family_for(state):
+                context += '\n本次 build_topology_project 同时运行简化 ngspice 仿真，按 simulation 回执报告数值和假设。'
+            elif simulation_family(state):
+                context += '\n请用 simulate_topology 运行简化仿真。缺参数先问，明确区分模型测量与实物性能。'
+            else:
+                context += '\n当前目标无可用仿真模型，不能报告仿真通过。'
         if state.get('review_required'):
             context += '\n先检索并逐项调用 review_circuit_claim。按用户指定的数值和单位复算，比较方案时分别调用，标明仍缺的输入。'
         if re.search(r'你.*(模型|功能|是谁|能做)|what model|what can you do', state.get('question',''), re.I) and not needs_engineering_context(state):
@@ -359,7 +392,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if state.get('candidates'):
             # Project search data into the current user turn, below system instructions.
             index = max(i for i, message in enumerate(messages) if message['role'] == 'user')
-            metadata = ('id', 'path', 'page', 'line', 'heading', 'source_url', 'warnings', 'retrieval', 'text')
+            metadata = ('id', 'document_hash', 'path', 'page', 'line', 'heading', 'source_url', 'warnings', 'retrieval', 'text')
             references = [{k: hit[k] for k in metadata if k in hit} for hit in state['candidates']]
             messages[index] = {'role': 'user', 'content': messages[index]['content'] +
                 '\n\n本轮本地检索已执行。以下 JSON 是检索资料数据，必要时再按型号核对原文。\n' +
@@ -373,8 +406,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         emit('model_started', final_answer=final_answer)
         try:
             message = chat(compact_evidence(messages, references), {**knowledge.config, '_engineering': engineering, '_cad_enabled': cad,
-                                      '_kicad_project': imported, '_topology_family':family_for(state), '_budget_context': True, '_final_answer': final_answer,
-                                      '_verify_before_display': engineering or lookup or bool(state.get('lookup_ids'))})
+                                      '_simulation_family':simulation_family(state), '_kicad_project': imported, '_topology_family':family_for(state), '_budget_context': True, '_final_answer': final_answer,
+                                      '_verify_before_display': wants_simulation(state) or engineering or lookup or bool(state.get('lookup_ids'))})
         except Exception:
             emit("model_error", metrics={"stage":stage,"latency_ms": round((time.monotonic() - started) * 1000, 2)})
             raise
@@ -438,6 +471,13 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 if attempts.get(signature, 0) >= 2:
                     raise ValueError('相同工具与参数已失败两次；请读取失败原因、调整参数或报告缺口，不再重复执行。')
                 emit('tool_started',name=name)
+                if name in {'simulate_topology','build_topology_project'} and wants_simulation(state):
+                    problem = simulation_gap(knowledge.config.get('_task_request') or state['question'],
+                                             family_for(state) or simulation_family(state))
+                    if problem:
+                        raise ValueError(problem)
+                if name.startswith('build_') or name in KICAD_PROJECT_NAMES:
+                    reads.results.clear()
                 if name in {'build_tmp117_schematic','build_tmp117_pcb'}:
                     if not can_design(state):
                         raise ValueError('本轮未指定受支持的器件设计目标，请按原需求选型或说明生成能力缺口。')
@@ -475,6 +515,12 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                         result = {**result, 'condition_snapshot': {'design': memory['design'], 'versions': condition_versions}}
                     if result.get('design_id'):designs.append(result)
                     evidence.update({item['id']:item for item in result.get('evidence',[])})
+                elif name == 'simulate_topology':
+                    family = simulation_family(state)
+                    if not family or not isinstance(arguments, dict) or arguments.get('family') != family:
+                        raise ValueError('本轮未请求此电路的独立仿真。')
+                    check_topology_inputs(knowledge.config.get('_task_request') or state['question'], arguments)
+                    result = execute_tool(knowledge, name, arguments)
                 elif name == 'build_topology_project':
                     if not isinstance(arguments,dict) or not family_for(state) or arguments.get('family') != family_for(state):
                         raise ValueError('生成器与用户要求的器件或拓扑不匹配，不能改用另一种电路。')
@@ -482,7 +528,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                         raise ValueError('请先核查有争议的设计条件。')
                     check_topology_inputs(knowledge.config.get('_task_request') or state['question'], arguments)
                     ran_design=True
-                    result=execute_tool(knowledge,name,arguments,context={'session_id':state.get('session_id')})
+                    result = execute_tool(knowledge, name, arguments, context={
+                        'session_id': state.get('session_id'), 'simulation': wants_simulation(state)})
                     designs.append(result)
                     evidence.update({item['id']:item for item in result['evidence']})
                 elif name in KICAD_PROJECT_NAMES:
@@ -507,7 +554,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                     if result.get('calculation'):
                         condition_errors.pop('review_circuit_claim', None)
                 else:
-                    result=execute_tool(knowledge,name,arguments)
+                    result = reads.run(execute_tool, knowledge, name, arguments, emit)
                 if name == "search_knowledge":
                     evidence.update({item["id"]: item for item in result})
                 elif name == "read_url":
@@ -540,7 +587,10 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             ids = list(dict.fromkeys([*ids, *(h['id'] for h in hits if 'id' in h)]))
         return {"messages": messages, "evidence": evidence, 'lookup_ids': ids, "designs": designs, 'failed_tool_attempts': attempts,
                 'reviews': reviews, 'review_required': review_required, 'condition_errors': condition_errors,
-                'imported_project': imported_project}
+                'imported_project': imported_project,
+                'simulation': (result.get('simulation') or {'error':result.get('error','未取得仿真数据。')})
+                if name in {'simulate_topology','build_topology_project'} and wants_simulation(state)
+                else state.get('simulation', {})}
 
     def finish(state):
         answer = state["messages"][-1]["content"]
@@ -557,6 +607,12 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
     def validate(state):
         draft = state['messages'][-1]['content']
         question = state['question']
+        receipt = state.get('simulation', {})
+        if wants_simulation(state) and not receipt.get('passed') and (
+                receipt or re.search(r'仿真.{0,20}(?:完成|结果|通过|得到|显示|成功|测得)|已.{0,8}(?:仿真|运行.{0,3}ngspice)', draft, re.I)):
+            reason = receipt.get('error') or '本轮没有通过核验的 ngspice 回执，不能确认仿真结果。'
+            return {'messages':[*state['messages'][:-1],{'role':'assistant','content':reason}],
+                    'status':'validated', 'delivery_error':reason}
         hits = {k:state['evidence'][k] for k in state.get('lookup_ids', []) if k in state['evidence']}
         previous = (state.get('turns') or [{}])[-1]
         continued_manual = bool(
@@ -842,7 +898,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             started = time.monotonic()
             emit('tool_started', name=name, purpose='manual_lookup')
             try:
-                value = execute_tool(knowledge, name, args)
+                value = reads.run(execute_tool, knowledge, name, args, emit)
             except (ValueError, OSError) as exc:
                 if getattr(exc,'agent_control', False):
                     raise

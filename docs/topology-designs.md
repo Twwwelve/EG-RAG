@@ -1,10 +1,42 @@
-# Qualified topology examples
+# 电路模板与仿真
 
-MCP6001R SOT-23-5: output, positive supply, noninverting input, inverting input, negative supply (pins 1–5). Gain = 1 + Rfeedback/Rground. Low-frequency signals, high impedance load; nominal gain only. Source: Microchip DS20001733L, package drawings and typical applications.
+聊天和任务模式共用三种可生成原理图及 PCB 的模板。另有独立的 [TMP117 设计工具](tmp117-design.md)与[已有工程编辑工具](kicad-project-editing.md)。下列约束是本项目支持的设计范围，不等同于器件的全部能力。
 
-TLV75533PDBVR: IN, GND, EN, NC, OUT. EN follows input. Use ceramic capacitors retaining at least 1 µF under bias. Dissipation estimate excludes ground current. Source: TI TLV755P, Pin Configuration and Application Information.
+| 功能 | 接入的型号与封装 | 工具条件 |
+| --- | --- | --- |
+| 低频同相放大 | MCP6001R，SOT-23-5 | 供电 1.8–5.5 V。输入下限至少 0.1 V，上限乘以增益后需比电源低至少 0.2 V。支持增益 2、3、11 倍，高阻负载 |
+| 固定输出 LDO | TLV75533PDBVR，SOT-23-5 | 输入 3.6–5.5 V，输出 3.3 V，负载大于 0 且不超过 100 mA，压差与负载电流之积不超过 180 mW。输入和输出各用标称 2.2 μF，需另查偏压降额 |
+| I²C 温度外设 | TMP102AIDRLR，SOT-563 | 供电 1.4–3.6 V，速率 100 或 400 kHz，电容大于 0 且不超过 400 pF。还须能在 ±5% 公差下选出合适上拉。地址 0x48，ALERT 未用 |
 
-TMP102AIDRLR: SCL, GND, ALERT, ADD0, V+, SDA. Address 0x48, ALERT unused. Assume an open-drain host with matching supply, VOL <=0.4 V at 3 mA, no other pull-ups. Select pull-ups allowing 5% tolerance for the rise-time and sink-current limits. Source: TI TMP102, Pin Configuration and Serial Interface. Functional, thermal and hardware performance require separate validation.
+[放大器手册](https://ww1.microchip.com/downloads/en/DeviceDoc/MCP6001-1R-1U-2-4-1-MHz-Low-Power-Op-Amp-DS20001733L.pdf)、[稳压器手册](https://www.ti.com/lit/ds/symlink/tlv755p.pdf)和[温度外设手册](https://www.ti.com/lit/ds/symlink/tmp102.pdf)的入口与生成器一致。放大器使用反馈电阻和接地电阻设定增益，LDO 的 EN 随输入电源，功耗估算不计地电流。温度外设假设主机开漏、同电平且无并联上拉，低电平按 3 mA 时不超过 0.4 V 检查。
+
+### 生成器采用的引脚映射
+
+表中按引脚编号从 1 开始排列。仅适用于上表的具体封装，经手册核对后再用于其他订货号。
+
+| 器件 | 引脚顺序 | 核对章节 |
+| --- | --- | --- |
+| MCP6001R | OUT、V+、同相输入、反相输入、V− | Microchip DS20001733L 封装图和典型应用 |
+| TLV75533PDBVR | IN、GND、EN、NC、OUT | TI TLV755P 引脚配置与应用说明。输出电容在偏压下应保留至少 1 μF |
+| TMP102AIDRLR | SCL、GND、ALERT、ADD0、V+、SDA | TI TMP102 引脚配置与串行接口 |
+
+## 简化电路仿真
+
+在 Windows x64 上使用项目 KiCad 10.0 目录内的 `bin/ngspice.dll`。程序通过 [ngspice 共享库接口](https://ngspice.sourceforge.io/shared.html)在独立子进程中运行固定电路，仅读取模板数值，超时为 12 秒。工具不接受自由编写的 SPICE 指令。未请求仿真时保留原有生成流程。
+
+- 对话中发送“只仿真同相放大器，供电 5 V，输入 0.2 V 到 1 V，增益 3 倍”。工具直接返回计算对照和模型假设，不生成 PCB。
+- 需要工程和波形时，发送“生成 5 V 转 3.3 V 的 LDO 电路板，负载 50 mA，同时仿真输出电容短时压降”。工具先核对 KiCad 导出的元件值和网络，再按同一规格建立简化电路。项目 ZIP 内含 `simulation.cir`、`waveform.csv` 和 `reports/simulation.json`。波形两列是时间（秒）和输出电压（伏）。
+- 仿真任务验收时检查本轮工具实测结果。若同时要求出图，还会核对仿真报告、回读网表的 SHA256、电路文件和波形。缺少 DLL、波形不完整或报告与工程不一致时，不能判定仿真通过。
+
+### 2026-12-16 本机仿真结果
+
+| 输入 | ngspice 测量 | 模型与边界 |
+| --- | --- | --- |
+| 同相放大器，5 V，0.2–1 V，目标增益 3 | 增益 2.999991，输出约 0.600–3.000 V | 高阻负载，受控源开环增益 10⁶。未模拟带宽、摆率、饱和 |
+| LDO 输出端初始 3.3 V，2.2 μF，50 mA | 1 μs 后压降 22.73 mV，余 3.2773 V | 假定这段时间没有补充电流。只模拟电容放电，未建模稳压反馈、ESR 或实际容量变化 |
+| I²C 温度外设，3.3 V，400 kHz，100 pF | 30%–70% 上升时间 293.59 ns | 单线集总 RC，3.3 kΩ 上拉取 +5% 公差。未模拟协议和芯片时序 |
+
+三项均与独立理想公式比较，允许相对误差 0.1% 或绝对误差 1e-9，I²C 还要满足所选速率的上升时间上限。此处用的是简化等效电路。没有使用厂商芯片宏模型，不能据此确认真实稳压精度、环路稳定性、完整板级性能或制造可行性。已有工程和 TMP117 专用生成器暂未接入仿真。
 
 ## 实测与复现
 

@@ -3,6 +3,7 @@ import json
 import tempfile
 import time
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -88,11 +89,22 @@ class EngineeringGoals(unittest.TestCase):
             return result
 
         with patch.object(Knowledge,'read_url',return_value={'evidence':[{'id':'c'*24,'text':'isolated fixture'}]}):
-            build = task('生成 5V 转 3.3V 的 LDO 电路板，负载 50 mA',[
+            with_simulation = (ROOT/'tools/kicad/10.0/bin/ngspice.dll').is_file()
+            goal = '生成 5V 转 3.3V 的 LDO 电路板，负载 50 mA' + ('，同时仿真输出电容压降' if with_simulation else '')
+            build = task(goal,[
                 ('build_topology_project',dict(family='ldo',supply_v=5,output_v=3.3,load_ma=50))])
         store = DesignArtifacts(kb)
         design = store.get(build['gate']['design_id'])
         self.assertEqual(design['family'],'ldo')
+        if with_simulation:
+            report = build['gate']['simulation']
+            self.assertAlmostEqual(report['measured']['drop_mv'], 50/2.2, places=4)
+            with zipfile.ZipFile(store.file(design['design_id'],'bundle')[0]) as archive:
+                self.assertTrue({'simulation.cir','waveform.csv','reports/simulation.json'} <= set(archive.namelist()))
+            waveform = store.file(design['design_id'],'waveform')[0]
+            self.assertIn('time_s,output_v',waveform.read_text())
+            waveform.write_text('truncated')
+            self.assertFalse(agent.gate(build,kb)['passed'])
         self.assertEqual(design['pcb']['unconnected_count'],0)
         source = store.file(design['design_id'],'schematic')[0]
         kb.config['project_directory'] = str(source.parent)

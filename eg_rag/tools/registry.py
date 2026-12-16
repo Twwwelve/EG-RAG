@@ -108,7 +108,12 @@ TOPOLOGY_TOOL = {"type":"function","function":{
         **{key:{"type":"number"} for key in ("supply_v","gain","input_min_v","input_max_v","output_v","load_ma","speed_khz","bus_pf")}},
         "required":["family","supply_v"],"additionalProperties":False}}}
 
-TOOLS = KNOWLEDGE_TOOLS + [REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH, TOPOLOGY_TOOL] + PROJECT_TOOLS + KICAD_PROJECT_TOOLS + DESIGN_TOOLS
+SIMULATION_TOOL = {"type":"function","function":{
+    "name":"simulate_topology",
+    "description":"运行 ngspice 简化仿真。amplifier 同相增益及输出端点需 gain,input_min_v,input_max_v；ldo 输出电容独立供电 1μs 压降需 output_v,load_ma；i2c_temperature 上升时间需 speed_khz,bus_pf。均需 supply_v。缺参数先询问，无法验证真实芯片动态。",
+    "parameters":TOPOLOGY_TOOL["function"]["parameters"]}}
+
+TOOLS = KNOWLEDGE_TOOLS + [REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH, TOPOLOGY_TOOL, SIMULATION_TOOL] + PROJECT_TOOLS + KICAD_PROJECT_TOOLS + DESIGN_TOOLS
 
 
 def tools_for_turn(config):
@@ -117,6 +122,8 @@ def tools_for_turn(config):
         selected.extend([REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH])
     if config.get('_topology_family'):
         selected.append(TOPOLOGY_TOOL)
+    if config.get('_simulation_family'):
+        selected.append(SIMULATION_TOOL)
     if config.get('project_directory'):
         selected.extend(PROJECT_TOOLS)
         if config.get('_kicad_project'):
@@ -135,9 +142,15 @@ def execute_tool(knowledge, name, arguments, *, context=None):
     """Validate model-supplied arguments before invoking a local tool."""
     if not isinstance(arguments, dict):
         raise ValueError("工具参数必须是 JSON 对象。")
+    if name == 'simulate_topology':
+        from ..design.simulation import simulate
+        report = simulate(arguments)
+        return {'status':'verified' if report['passed'] else 'failed', 'simulation':report}
     if name == 'build_topology_project':
         from ..design.chat import DesignArtifacts
-        return DesignArtifacts(knowledge).build_topology(arguments,(context or {}).get('session_id'))
+        context = context or {}
+        return DesignArtifacts(knowledge).build_topology(arguments, context.get('session_id'),
+                                                         simulation=context.get('simulation', False))
     if name == 'search_manufacturer':
         from ..integrations.manufacturer import discover
         if 'query' not in arguments or set(arguments) - {'query', 'part'}:

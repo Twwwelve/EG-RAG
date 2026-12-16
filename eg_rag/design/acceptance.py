@@ -4,7 +4,7 @@ import json
 from .chat import DesignArtifacts
 
 
-def verify_delivery(task, knowledge):
+def verify_delivery(task, knowledge, *, simulation=False):
     kind = task['plan']['deliverable']
     turn = task['rounds'][-1]
     designs = (turn.get('result') or {}).get('designs') or []
@@ -51,12 +51,14 @@ def verify_delivery(task, knowledge):
         if design.get('parent_revision'):
             keys.update({'before_netlist','comparison'})
         keys.update(item['key'] for item in design['files'])
+    if simulation:
+        keys.update({'simulation','waveform','spice_deck'})
     reports = {}
     checked_files = {}
     for key in keys:
         path, _ = store.file(identifier, key)
         checked_files[key] = path
-        if key in {'validation','comparison','requirements','pcb_validation','pcb_parity','erc','drc'}:
+        if key in {'simulation','validation','comparison','requirements','pcb_validation','pcb_parity','erc','drc'}:
             reports[key] = json.loads(path.read_text(encoding='utf-8'))
             if not isinstance(reports[key], dict):
                 raise ValueError('检查报告格式错误。')
@@ -71,6 +73,15 @@ def verify_delivery(task, knowledge):
         raise ValueError('DRC 报告不完整或存在未解决项。')
     proof = {'passed':True, 'method':'产物 SHA256、网表、ERC' + ('、DRC' if board else ''),
              'design_id':identifier, 'requirements':design.get('requirements'), 'ignored_checks':drc.get('ignored_checks',[])}
+    if simulation:
+        from ..integrations.kicad import digest
+        report = reports['simulation']
+        if (report != design.get('simulation') or not report.get('measured')
+                or report.get('family') != design.get('family')
+                or report.get('requirements') != design.get('requirements')
+                or report.get('netlist_sha256') != digest(checked_files['netlist'])):
+            raise ValueError('仿真报告与本轮工程不匹配。')
+        proof.update(simulation=report, method=proof['method']+'、ngspice 简化仿真')
     if revision:
         proof.update(project=name, parent_revision=design.get('parent_revision'))
         if design.get('parent_revision'):

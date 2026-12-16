@@ -15,6 +15,26 @@ CAD_KINDS = {'tmp117_schematic','tmp117_pcb','topology_pcb','kicad_revision'}
 MODIFY = re.compile(r'修改|改线|重布线|重新布线|替换|移动|改为|改成|调整|编辑|更改|更新|改到|换成|改接|改阻值|重连|reroute|edit|modify', re.I)
 
 
+def simulation_requested(request):
+    """An execution request, not an explanation of SPICE or a negative constraint."""
+    if re.search(r'(?:不需要|无需|不用|不要|不做|不再|不要求|如何|怎么|什么是|解释)\s*(?:做|进行|运行|用)?\s*(?:ngspice|仿真)|仿真(?:原理|是什么|方法)', request, re.I):
+        return False
+    return bool(re.search(r'仿真|(?:运行|用|跑)\s*ngspice|\bsimulate\b', request, re.I))
+
+
+def simulation_gap(request, family):
+    if re.search(r'环路|稳定性|相位|纹波|频响|带宽|失真|噪声|PSRR|ESR|厂商模型|温漂|饱和|过冲|降额|摆率|时序',request,re.I):
+        return '当前简化仿真只核对同相增益、输出电容短时压降或总线上升时间，无法验证要求的器件动态特性。'
+    if family == 'ldo':
+        for m in AMOUNT.finditer(normalize(request)):
+            unit,n,symmetric = amount(*m.groups())
+            if unit=='F' and (symmetric or not matches(float(n)*1e6,2.2)):
+                return '当前 LDO 模板采用 2.2 μF 标称电容，无法用它验证指定的其他容值。'
+            if unit=='s' and (symmetric or not matches(float(n)*1e6,1)):
+                return '当前 LDO 模板只模拟输出电容独立供电 1 μs。'
+    return ''
+
+
 def topology_family(request):
     parts = models(request)
     named = {family for family,(pattern,_) in FAMILIES.items() if re.search(pattern,request,re.I|re.ASCII)}

@@ -2,9 +2,9 @@
 
 # EG-RAG
 
-**面向电子电路原理、器件选型与设计核查的本地 Agent**
+**面向电子电路的本地 Agent，支持器件选型、设计复算和 KiCad 工程交付**
 
-Obsidian 知识库 · 可追溯证据 · 多轮对话 · KiCad 核验
+Obsidian 知识库 · 手册核验 · 多轮对话与任务 · KiCad · ngspice
 
 [快速部署](#快速部署) · [使用方法](#使用方法) · [文档导航](#文档导航) · [项目维护](docs/maintenance.md)
 
@@ -23,9 +23,21 @@ Obsidian 知识库 · 可追溯证据 · 多轮对话 · KiCad 核验
 | 多轮问答 | LangGraph + SQLite 检查点，支持历史、恢复和证据引用 |
 | 本地网页界面 | 会话、项目文件夹、引用预览、任务模式及质量监控 |
 | 云端资料 | 读取公开网页与文字 PDF，提取正文并缓存 |
-| TMP117 设计 | 参数化原理图、PCB 布局布线，以及真实网表、ERC / DRC 检查 |
+| 电路设计与出图 | 同相放大器、固定输出 LDO、I²C 温度外设和可配置温度采集板。生成 KiCad 原理图、双层 PCB，核对网表、ERC 和 DRC |
+| 已有工程编辑 | 导入层级原理图和 PCB，跨会话修改器件值、移动封装、修改指定网络或用过孔跨层重新布线，比较前后网表 |
+| 简化电路仿真 | 按需用 ngspice 核对低频增益、输出电容短时压降或 I²C 上升时间 |
+| 目标任务 | 规划、执行、核验和修正，检查实际交付文件和工程版本，缺少必要条件时等待补充 |
 
-> KiCad 从零生成目前有经过验证的 TMP117 拓扑。已有的其他器件工程可使用受支持的导入、编辑和局部布线操作。器件问答、选型、复算与这些生成器独立。[工程编辑范围](docs/kicad-project-editing.md)
+### 哪些电路可以直接生成
+
+| 电路 | 已接入的器件 | 可以指定的主要条件 |
+| --- | --- | --- |
+| 低频同相放大器 | MCP6001R | 供电、输入上下限、增益 2 / 3 / 11 倍 |
+| 固定输出线性稳压器 | TLV75533PDBVR | 输入 3.6–5.5 V，输出固定 3.3 V，负载与功耗须满足模板约束 |
+| I²C 温度外设 | TMP102AIDRLR | 供电、速率、总线电容，地址固定 0x48 |
+| 可配置温度采集板 | TMP117AIDRVR | 供电、速率、地址、ALERT、阈值及板框，可单独生成原理图 |
+
+新建工程限于这些模板。[已有工程编辑](docs/kicad-project-editing.md)可处理其他器件，受位号、页结构和布线规则限制。器件问答和选型覆盖面更广。ERC / DRC 检查工程规则，简化仿真只验证指定的等效电路，实物性能仍需单独验证。
 
 知识包安装、器件手册来源和本机检索结果见 [电路知识与核查](docs/circuit-knowledge.md)。
 
@@ -75,6 +87,7 @@ New-Item -ItemType Directory -Force vault | Out-Null
 | 本地 PDF 提取 | `python -m pip install -r requirements/pdf.txt`（使用项目虚拟环境） |
 | 向量、混合检索与重排序 | [检索升级](docs/retrieval-upgrade.md)；依赖 `requirements/retrieval.txt` |
 | 原理图生成 | 独立 `.venv-eda`、`requirements/eda.txt` 与 KiCad，见 [M0 部署](docs/m0-tmp117.md) |
+| 简化电路仿真 | Windows x64，使用项目内 KiCad 的 `tools/kicad/10.0/bin/ngspice.dll`，见 [模型与限制](docs/topology-designs.md#简化电路仿真) |
 | PCB 布线 | KiCad 10.0.8、Freerouting 2.6.0，见 [PCB 工具链](docs/tmp117-pcb.md) |
 
 EDA 工具二进制不随源码同步。新电脑需按专项文档准备 `tools/kicad/10.0` 和 `tools/freerouting/2.6.0`；普通知识问答无需安装它们。
@@ -85,8 +98,14 @@ EDA 工具二进制不随源码同步。新电脑需按专项文档准备 `tools
 
 1. 打开左下角设置，配置 API 基础地址、账户可用模型和密钥。
 2. 新建会话，输入如“12 V 输入、3.3 V 输出、0.5 A 负载，该选哪种降压方案？”。
-3. 在右侧查看证据原文；切换项目可绑定操作文件夹。
+3. 生成工程后，在右侧预览原理图、PCB 和关键文件。要修改已有工程，先为项目绑定文件夹。
 4. 长任务可使用“任务模式”填写目标和验收条件，并查看生成文件及核验报告。
+
+可直接发送以下请求。
+
+- “生成 5 V 转 3.3 V 的 LDO 电路板，负载 50 mA，同时仿真输出电容短时压降。”
+- “只仿真同相放大器，供电 5 V，输入 0.2 V 到 1 V，增益 3 倍。”
+- “导入 boards/power.kicad_sch 为 KiCad 工程稳压板，运行 ERC 和 DRC。”在同项目的新会话可以继续说“续做 KiCad 工程稳压板，把 C2 改成 4.7 uF，再检查前后网表、ERC 和 DRC。”
 
 会话历史、模型上下文及工具结果可能发送给所配置的模型服务。密钥设置仅由使用者在本机操作。
 
@@ -148,7 +167,8 @@ CLI 从 `__main__.py` 进入 `api/cli.py`。网页请求经过 `api/web.py` 和 
 | 任务与监控 | [任务模式](docs/task-mode.md) · [Harness](docs/agent-harness.md) · [质量监控](docs/online-quality.md) |
 | 知识与资料 | [云端资料](docs/cloud-sources.md) · [检索升级](docs/retrieval-upgrade.md) |
 | 设计建议核验 | [候选参数复算、本轮引用与 DeepSeek 实测](docs/verified-design-advice.md) |
-| 电路设计 | [固定样例](docs/m0-tmp117.md) · [参数设计](docs/tmp117-design.md) · [PCB](docs/tmp117-pcb.md) |
+| 电路设计与仿真 | [三类电路模板与 ngspice](docs/topology-designs.md) · [导入、编辑与局部布线](docs/kicad-project-editing.md) |
+| TMP117 专用工具 | [固定样例](docs/m0-tmp117.md) · [参数设计](docs/tmp117-design.md) · [PCB](docs/tmp117-pcb.md) |
 | 开发维护 | [缓存、验证与 GitHub 同步](docs/maintenance.md) |
 | 项目审查 | [问题清单与修复结果](docs/project-audit.md) · [逐文件范围](docs/audit-inventory.md) |
 

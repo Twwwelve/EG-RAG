@@ -154,7 +154,7 @@ class DesignArtifacts:
         self.save(record)
         return self.public(record)
 
-    def build_topology(self, arguments, session_id):
+    def build_topology(self, arguments, session_id, *, simulation=False):
         import time
         from .topologies import specification, URLS
         started=time.monotonic()
@@ -187,6 +187,22 @@ class DesignArtifacts:
         preview=next((directory/'rendered-svg').glob('*.svg'),None)
         if preview:entries['preview']=(preview.relative_to(directory).as_posix(),'原理图预览','image/svg+xml')
         entries['pcb_validation']=FILES['pcb_validation']
+        if simulation and passed:
+            from .simulation import simulate
+            try:
+                report = simulate(arguments, directory)
+            except (ValueError, OSError) as exc:
+                report = {'passed':False, 'error':str(exc)}
+            record['simulation'] = report
+            (directory/'reports/simulation.json').write_text(
+                json.dumps(report, ensure_ascii=False, indent=2), encoding='utf8')
+            entries.update(simulation=('reports/simulation.json','简化仿真','application/json'),
+                           spice_deck=('simulation.cir','仿真电路','text/plain'),
+                           waveform=('waveform.csv','仿真波形','text/csv'))
+            if not report['passed']:
+                record['error'] = 'CAD 核验已完成，所需简化仿真未通过。' + report.get('error','')
+                record['status'] = 'failed'
+        record['elapsed_seconds'] = round(time.monotonic()-started, 2)
         violations=result.get('erc_violations',[])
         for severity in ('error','warning'):
             record['checks']['erc_'+severity+'s']=sum(v.get('severity')==severity for v in violations)
