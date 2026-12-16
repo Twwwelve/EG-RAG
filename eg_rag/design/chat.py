@@ -179,13 +179,24 @@ class DesignArtifacts:
                     checks={k:v for k,v in result.items() if k!='pcb'},pcb=result.get('pcb',{}),
                     assumptions=[spec['drawing_notes']],requirements=spec['requirements'],evidence=source['evidence'],
                     elapsed_seconds=round(time.monotonic()-started,2),not_validated=['实物功能、热性能和制造验收'])
+        if spec.get('blocks'):
+            record.update(title='模拟信号链 · '+spec['name'],blocks=spec['blocks'],
+                          calculations=spec['calculations'],
+                          component_values={p['ref']:p['value'] for p in spec['components']},
+                          assumptions=['理想输入源、高阻负载，使用标称阻容。分压比计入前级滤波电阻。'],
+                          not_validated=['元件容差、带宽、驱动能力、实物性能与制造验收'])
         record['checks']['passed']=passed
-        if not passed:record['error']='EDA 生成或核验失败，见工程目录内的 build.log 和 reports。'
+        if not passed:
+            record['error'] = record['pcb'].get('stage_error') or (
+                f'EDA 生成或核验未通过，退出码 {process.returncode}。详见工程内的 build.log 和 reports。')
         entries={k:v for k,v in FILES.items() if k in ('pdf','netlist','erc','comparison','validation','pcb_top','pcb_bottom','drc','pcb_parity')}
         for key,suffix in [('pcb','kicad_pcb'),('schematic','kicad_sch')]:
             entries[key]=(spec['name']+'.'+suffix, FILES[key][1], FILES[key][2])
         preview=next((directory/'rendered-svg').glob('*.svg'),None)
         if preview:entries['preview']=(preview.relative_to(directory).as_posix(),'原理图预览','image/svg+xml')
+        if spec.get('blocks'):
+            entries['circuit']=('circuit.json','电路连接表','application/json')
+            entries['bom']=FILES['bom']
         entries['pcb_validation']=FILES['pcb_validation']
         if simulation and passed:
             from .simulation import simulate
@@ -206,7 +217,7 @@ class DesignArtifacts:
         violations=result.get('erc_violations',[])
         for severity in ('error','warning'):
             record['checks']['erc_'+severity+'s']=sum(v.get('severity')==severity for v in violations)
-        if passed:
+        if record['status']=='verified':
             entries['bundle']=('project.zip','下载完整项目','application/zip')
             with zipfile.ZipFile(directory/'project.zip','w',zipfile.ZIP_DEFLATED) as archive:
                 for file in directory.rglob('*'):

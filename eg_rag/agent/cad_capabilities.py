@@ -35,9 +35,37 @@ def simulation_gap(request, family):
     return ''
 
 
+CHAIN_PATTERNS = {
+    'divider':r'分压|衰减到|voltage divider',
+    'lowpass':r'低通|low[- ]?pass|RC\s*滤波',
+    'amplifier':r'同相放大|非反相放大|跟随器?|缓冲器?|non[- ]?inverting|follower',
+}
+
+
+def chain_stages(text):
+    order = []
+    for stage,pattern in CHAIN_PATTERNS.items():
+        match = re.search(pattern,text,re.I)
+        if match:
+            order.append((match.start(),stage))
+    if not any(stage=='amplifier' for _,stage in order):
+        part = re.search(r'MCP6001R',text,re.I)
+        if part:
+            order.append((part.start(),'amplifier'))
+    return [stage for _,stage in sorted(order)]
+
+
 def topology_family(request):
     parts = models(request)
     named = {family for family,(pattern,_) in FAMILIES.items() if re.search(pattern,request,re.I|re.ASCII)}
+    stages = chain_stages(request)
+    if re.search(r'高通|带通|带阻|二阶|多阶|差分放大|(?<!非)反相放大|high[- ]?pass|band[- ]?pass',request,re.I):
+        return None
+    if 'divider' in stages or 'lowpass' in stages:
+        if ('amplifier' in stages and parts <= FAMILIES['amplifier'][1] and not named-{'amplifier'}
+                and not re.search(r'排除|不要用|不用这个|不要分压|不要低通|不要放大|buck|boost|开关稳压',request,re.I)):
+            return 'signal_chain'
+        return None
     candidates = [family for family,(_,aliases) in FAMILIES.items()
                   if (not parts or parts <= aliases) and (not named or family in named)]
     if len(candidates) != 1 or re.search(r'(?<!非)反相放大|开关稳压|降压型开关|buck|boost|排除|不要用|不用这个', request, re.I):
@@ -77,7 +105,23 @@ def check_topology_inputs(request, arguments):
         if key in expected and expected[key] != value:
             raise ValueError(f'{key} 有多组条件，请先确认本次使用的数值。')
         expected[key] = value
-    if family == 'amplifier':
+    if family == 'signal_chain':
+        order = chain_stages(text)
+        proposed = arguments.get('stages')
+        if (not isinstance(proposed,list) or not all(isinstance(s,str) for s in proposed)
+                or sorted(order)!=sorted(proposed)):
+            raise ValueError('工具模块与要求不一致，请逐项核对分压、低通和运放。')
+        if proposed != order:
+            raise ValueError('模块连接顺序与题设不符，请按信号从输入到输出的顺序列出各级。')
+        if re.search(r'跟随|缓冲|follower',text,re.I):
+            bind('gain',1)
+        if re.search(r'总增益|整体增益|全链路增益',text) and 'divider' in order:
+            raise ValueError('分压比和运放级增益需要分别确认，请标出运放级增益。')
+        for value,percent in re.findall(r'(?:分压(?:比|到|至|为)?|衰减到)\s*(?:为|=|:)?\s*(\d+(?:\.\d+)?)\s*(%?)',text):
+            bind('ratio',float(value)/(100 if percent else 1))
+        if re.search(r'分压.{0,4}一半|二分之一',text):
+            bind('ratio',.5)
+    if family in {'amplifier','signal_chain'}:
         for interval in INTERVAL.finditer(text):
             if re.search(r'输入(?:信号|范围|电压)*\s*[=:为]?\s*$',text[:interval.start()]):
                 a,u,b,v = interval.groups()
@@ -100,6 +144,12 @@ def check_topology_inputs(request, arguments):
                     bind('supply_v',float(n))
                 elif re.search(r'(?:输出|VOUT|转|降到|降至|→|->)\s*[=:为]?\s*$',left,re.I) or re.match(r'\s*输出',right):
                     bind('output_v',float(n))
+        elif family=='signal_chain' and unit=='Hz':
+            if 'lowpass' in order and (re.search(r'(?:截止(?:频率)?|低通(?:滤波器?)?|f_?c)\s*[=:为]?\s*$',left,re.I)
+                                       or re.match(r'\s*(?:截止|低通)',right)):
+                bind('cutoff_hz',float(n))
+        elif family=='signal_chain' and unit in {'Ω','F'}:
+            raise ValueError('当前组合电路自动选取阻容值，不能保证指定的元件值或外接负载。')
         elif family=='ldo' and unit=='A':
             bind('load_ma',float(n*1000))
         elif family=='i2c_temperature' and unit in {'F','Hz'}:
@@ -109,6 +159,17 @@ def check_topology_inputs(request, arguments):
                 bind('bus_pf',float(n*10**12))
     if family=='i2c_temperature' and any(int(address,16)!=0x48 for address in re.findall(r'0x[\da-f]+',text,re.I)):
         raise ValueError('当前温度外设生成器的地址固定为 0x48。')
+    if family=='signal_chain':
+        required = {'supply_v','input_min_v','input_max_v','gain'}
+        if 'divider' in order:
+            required.add('ratio')
+        if 'lowpass' in order:
+            required.add('cutoff_hz')
+        missing = required-set(expected)
+        if missing:
+            labels = dict(supply_v='供电',input_min_v='输入下限',input_max_v='输入上限',
+                          ratio='分压比',gain='运放级增益',cutoff_hz='截止频率')
+            raise ValueError('请明确组合电路的'+'、'.join(labels[k] for k in sorted(missing))+'，不使用推测值。')
     for field,value in expected.items():
         if not matches(arguments.get(field),value):
             raise ValueError(f'工具参数 {field} 与题设不符，要求 {value:g}。')

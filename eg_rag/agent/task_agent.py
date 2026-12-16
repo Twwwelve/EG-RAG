@@ -143,7 +143,7 @@ class TaskAgent:
             'tmp117_pcb':'可生成 TMP117 PCB 并核对网表和 ERC、DRC。'
         }.get(target,'本任务可做电路分析和选型。')
         if simulation_requested(request) and topology_family(request) and target in {None,'topology_pcb'}:
-            capability += '可运行简化 ngspice 验证同相增益、输出电容独立供电 1 μs 压降或 I²C 上升时间。'
+            capability += '可运行简化 ngspice 验证组合信号链增益与截止频率、同相增益、输出电容独立供电 1 μs 压降或 I²C 上升时间。'
         value = self.json_call(task['task_id'], kb,
             '将用户目标拆为可执行步骤与验收条件。只输出JSON：'
             '{"steps":["步骤"],"criteria":["额外验收条件"],"deliverable":"' + kinds + '"}。'

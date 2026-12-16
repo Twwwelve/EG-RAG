@@ -20,10 +20,16 @@ URLS = {
     'i2c_temperature':'https://www.ti.com/lit/ds/symlink/tmp102.pdf',
 }
 
+URLS['signal_chain'] = URLS['amplifier']
+
+
 def numbered(values):
     return {str(i):v for i,v in enumerate(values,1)}
 
 def specification(family, **req):
+    if family == 'signal_chain':
+        from .signal_chain import compose
+        return compose(req, CARDS['amplifier'], URLS[family])
     fields={'amplifier':{'gain','input_min_v','input_max_v'},'ldo':{'output_v','load_ma'},
             'i2c_temperature':{'speed_khz','bus_pf'}}
     if family not in CARDS or set(req)!=fields[family]|{'supply_v'}:
@@ -79,7 +85,10 @@ def run(directory, request):
     spec=specification(**request); path=directory/'design-input.json';write_json(path,spec)
     result=build(ROOT,path,directory)
     if result['passed']:
-        result['pcb']=build_board(ROOT,directory,{})
+        try:
+            result['pcb']=build_board(ROOT,directory,{})
+        except (ValueError, OSError) as exc:
+            result['pcb']={'passed':False, 'stage_error':str(exc)}
         result['passed']=result['pcb']['passed']
     return result
 

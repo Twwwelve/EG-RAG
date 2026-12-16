@@ -16,6 +16,19 @@ class Vector(c.Structure):
 def fixture(family, values):
     if not all(type(n) in (float, int) and math.isfinite(n) and 0 <= n <= 1e7 for n in values):
         raise ValueError('Unsupported simulation inputs')
+    if family == 'signal_chain':
+        low,high,supply,tau,out,positive,negative,*passives = values
+        if not 1e-7 <= tau <= .1 or len(passives)%4 or not 4 <= len(passives) <= 28:
+            raise ValueError('Invalid signal chain')
+        nodes = ['0','vin','out','vdd','sig1','sig2','fb']
+        lines = [f'Vin vin 0 PWL(0 {low} {tau} {low} {tau*1.001} {high} {16*tau} {high})',
+                 f'Vdd vdd 0 {supply}',
+                 f'Eamp {nodes[out]} 0 {nodes[positive]} {nodes[negative]} 1e6']
+        for offset in range(0,len(passives),4):
+            cap,a,b,value = passives[offset:offset+4]
+            kind,suffix = ('C','n') if cap else ('R','')
+            lines.append(f'{kind}{offset+1} {nodes[a]} {nodes[b]} {value}{suffix}')
+        return [*lines, f'.tran {tau/150} {16*tau}']
     if family == 'amplifier':
         low, high, rg, rf = values
         # Static endpoints of a non-inverting stage, high impedance load.

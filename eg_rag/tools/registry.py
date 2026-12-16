@@ -113,6 +113,26 @@ SIMULATION_TOOL = {"type":"function","function":{
     "description":"运行 ngspice 简化仿真。amplifier 同相增益及输出端点需 gain,input_min_v,input_max_v；ldo 输出电容独立供电 1μs 压降需 output_v,load_ma；i2c_temperature 上升时间需 speed_khz,bus_pf。均需 supply_v。缺参数先询问，无法验证真实芯片动态。",
     "parameters":TOPOLOGY_TOOL["function"]["parameters"]}}
 
+CHAIN_FIELDS = {
+    "family":{"type":"string","enum":["signal_chain"]},
+    "stages":{"type":"array","minItems":2,"maxItems":3,"uniqueItems":True,
+              "items":{"type":"string","enum":["divider","lowpass","amplifier"]}},
+    **{key:{"type":"number"} for key in ("supply_v","input_min_v","input_max_v","gain","ratio","cutoff_hz")}
+}
+
+
+def family_tool(tool, family):
+    if family != 'signal_chain':
+        return tool
+    action = '生成 KiCad 原理图和 PCB' if tool is TOPOLOGY_TOOL else '执行 ngspice 简化仿真'
+    return {"type":"function","function":{
+        "name":tool["function"]["name"],
+        "description":action+"。signal_chain 按输入到输出排列 stages。amplifier 必选一次，gain 为该级增益，跟随器填 1。divider 要求 ratio 为分压后/前电压比，lowpass 要求 cutoff_hz。缺供电、输入范围、级顺序或目标先询问。",
+        "parameters":{"type":"object","properties":CHAIN_FIELDS,
+                      "required":["family","stages","supply_v","input_min_v","input_max_v","gain"],
+                      "additionalProperties":False}}}
+
+
 TOOLS = KNOWLEDGE_TOOLS + [REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH, TOPOLOGY_TOOL, SIMULATION_TOOL] + PROJECT_TOOLS + KICAD_PROJECT_TOOLS + DESIGN_TOOLS
 
 
@@ -121,9 +141,9 @@ def tools_for_turn(config):
     if config.get('_engineering'):
         selected.extend([REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH])
     if config.get('_topology_family'):
-        selected.append(TOPOLOGY_TOOL)
+        selected.append(family_tool(TOPOLOGY_TOOL,config['_topology_family']))
     if config.get('_simulation_family'):
-        selected.append(SIMULATION_TOOL)
+        selected.append(family_tool(SIMULATION_TOOL,config['_simulation_family']))
     if config.get('project_directory'):
         selected.extend(PROJECT_TOOLS)
         if config.get('_kicad_project'):

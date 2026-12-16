@@ -413,7 +413,7 @@ async function showDesignReport(design, key, title) {
       for (const finding of [...violations, ...(report.unconnected_items || []), ...(report.schematic_parity || [])]) content.append(element('p', 'reference-warning', finding.description));
     } else if (key === 'pcb_validation') {
       content.append(element('p', '', report.passed ? '布局、布线、焊盘网络和 KiCad DRC 均通过。' : 'PCB 核验未通过。'));
-      if (report.board) content.append(element('p', '', `${report.board.width_mm} × ${report.board.height_mm} mm，${report.board.layers} 层；${report.tracks} 段走线、${report.vias} 个过孔；去耦电源焊盘距离 ${report.bypass_pad_distance_mm.toFixed(2)} mm。`));
+      if (report.board) content.append(element('p', '', `${report.board.width_mm} × ${report.board.height_mm} mm，${report.board.layers} 层；${report.tracks} 段走线、${report.vias} 个过孔。${Number.isFinite(report.bypass_pad_distance_mm) ? ' 去耦电源焊盘距离 ' + report.bypass_pad_distance_mm.toFixed(2) + ' mm。' : ''}`));
       if (report.stage_error) content.append(element('p', 'reference-warning', report.stage_error));
     }
     const details = element('details'); details.append(element('summary', '', '原始报告'));
@@ -439,6 +439,18 @@ function designCard(design) {
     const pcb = design.pcb || {};
     card.append(element('p', 'design-board-checks', pcb.drc_exit_code == null ? 'DRC · 未完成' : `DRC · ${pcb.drc_errors} 错误 / ${pcb.drc_warnings} 警告 · 未连接 ${pcb.unconnected_count}`));
     if (pcb.board) card.append(element('p', 'design-parameters', `${pcb.board.width_mm} × ${pcb.board.height_mm} mm · ${pcb.board.layers} 层 · ${pcb.tracks} 段走线 / ${pcb.vias} 过孔`));
+  }
+  if (design.family === 'signal_chain' && design.blocks?.length) {
+    const labels = {divider:'分压', lowpass:'RC 低通', amplifier:design.requirements?.gain === 1 ? '电压跟随' : '同相放大'};
+    const order = design.blocks.map(block => labels[block.kind] || block.kind).join(' → ');
+    card.append(element('p', 'design-parameters', order));
+    const simulated = design.simulation?.passed && design.simulation.measured;
+    const values = simulated || design.calculations;
+    if (Number.isFinite(values?.gain)) {
+      const fields = [simulated ? '简化仿真' : '标称计算', '总增益 ' + Number(values.gain.toPrecision(5)) + ' 倍'];
+      if (values.cutoff_hz > 0) fields.push('截止频率 ' + Number(values.cutoff_hz.toPrecision(5)) + ' Hz');
+      card.append(element('p', 'design-parameters', fields.join(' · ')));
+    }
   }
   if (design.requirements?.address) {
     const r = design.requirements;

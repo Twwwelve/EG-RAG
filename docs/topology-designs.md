@@ -1,6 +1,6 @@
 # 电路模板与仿真
 
-聊天和任务模式共用三种可生成原理图及 PCB 的模板。另有独立的 [TMP117 设计工具](tmp117-design.md)与[已有工程编辑工具](kicad-project-editing.md)。下列约束是本项目支持的设计范围，不等同于器件的全部能力。
+聊天和任务模式可以[按顺序组合模拟信号链](signal-chain.md)，也可以直接使用下列三种模板。另有独立的 [TMP117 设计工具](tmp117-design.md)与[已有工程编辑工具](kicad-project-editing.md)。下列约束是本项目支持的设计范围，不等同于器件的全部能力。
 
 | 功能 | 接入的型号与封装 | 工具条件 |
 | --- | --- | --- |
@@ -21,6 +21,8 @@
 | TMP102AIDRLR | SCL、GND、ALERT、ADD0、V+、SDA | TI TMP102 引脚配置与串行接口 |
 
 ## 简化电路仿真
+
+组合电路按生成的网络和标称元件值做阶跃仿真，详见[信号链计算与验收](signal-chain.md)。
 
 在 Windows x64 上使用项目 KiCad 10.0 目录内的 `bin/ngspice.dll`。程序通过 [ngspice 共享库接口](https://ngspice.sourceforge.io/shared.html)在独立子进程中运行固定电路，仅读取模板数值，超时为 12 秒。工具不接受自由编写的 SPICE 指令。未请求仿真时保留原有生成流程。
 

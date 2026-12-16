@@ -52,7 +52,12 @@ def simulate(request, directory=None):
             raise ValueError('工程回读网表与仿真参数不一致。')
         report['netlist_sha256'] = digest(netlist)
 
-    if family == 'amplifier':
+    if family == 'signal_chain':
+        from .signal_chain import transient
+        values, duration = transient(spec)
+        report['model'] = '按组合网络做阶跃仿真，理想电压源、高阻负载、运放开环增益 1e6，忽略寄生、带宽与饱和。'
+        report['blocks'] = spec['blocks']
+    elif family == 'amplifier':
         low, high = req['input_min_v'], req['input_max_v']
         values = [low, high, *(float(parts[r].removesuffix('k'))*1000 for r in ('R1','R2'))]
         duration = 3e-6
@@ -73,7 +78,10 @@ def simulate(request, directory=None):
     if (len(time) != len(volts) or len(time) < 3 or not math.isclose(time[-1], duration, rel_tol=1e-6)
             or not all(math.isfinite(x) for x in time+volts)):
         raise ValueError('仿真波形不完整。')
-    if family == 'amplifier':
+    if family == 'signal_chain':
+        from .signal_chain import measurements
+        measured,expected = measurements(spec,time,volts,_crossing)
+    elif family == 'amplifier':
         measured = dict(gain=volts[-1]/high, output_min_v=volts[0], output_max_v=volts[-1])
         expected = dict(gain=req['gain'], output_min_v=low*req['gain'], output_max_v=high*req['gain'])
     elif family == 'ldo':
@@ -87,6 +95,13 @@ def simulate(request, directory=None):
         report['limit_ns'] = 1000 if req['speed_khz']==100 else 300
 
     passed = all(math.isclose(measured[k], v, rel_tol=.001, abs_tol=1e-9) for k,v in expected.items())
+    if family=='signal_chain':
+        target = req['gain']*req.get('ratio',1)
+        errors = {'gain':measured['gain']/target-1}
+        if 'cutoff_hz' in req:
+            errors['cutoff_hz'] = measured['cutoff_hz']/req['cutoff_hz']-1
+        report['relative_errors'] = errors
+        passed &= abs(errors['gain']) <= .021 and abs(errors.get('cutoff_hz',0)) <= .05
     if 'limit_ns' in report:
         passed &= measured['rise_ns'] <= report['limit_ns']
     report.update(passed=passed, points=len(time), measured=measured, expected=expected,
@@ -102,9 +117,11 @@ def summary(report):
     m = report['measured']
     if report['family']=='ldo':
         text = f"1 μs 压降 {m['drop_mv']:.5g} mV，输出端电压 {m['output_at_1us_v']:.6g} V"
-    elif report['family']=='amplifier':
+    elif report['family'] in {'amplifier','signal_chain'}:
         text = (f"增益 {m['gain']:.7g} 倍，输出端点 "
                 f"{m['output_min_v']:.6g} V 和 {m['output_max_v']:.6g} V")
+        if 'cutoff_hz' in m:
+            text += f"，截止频率 {m['cutoff_hz']:.6g} Hz"
     else:
         text = f"上升时间 {m['rise_ns']:.5g} ns，限值 {report['limit_ns']} ns"
     return f"ngspice 简化仿真得到{text}。{report['model']}这是等效电路结果，未使用厂商芯片模型。"

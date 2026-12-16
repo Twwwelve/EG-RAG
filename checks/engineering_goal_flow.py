@@ -90,6 +90,18 @@ class EngineeringGoals(unittest.TestCase):
 
         with patch.object(Knowledge,'read_url',return_value={'evidence':[{'id':'c'*24,'text':'isolated fixture'}]}):
             with_simulation = (ROOT/'tools/kicad/10.0/bin/ngspice.dll').is_file()
+            if with_simulation:
+                chain = task('生成一块 PCB，供电 5 V，输入 0.4 到 2.4 V，先分压到一半，再 RC 低通，截止频率 1 kHz，最后同相放大 3 倍，同时仿真。',[
+                    ('build_topology_project',dict(family='signal_chain',supply_v=5,input_min_v=.4,input_max_v=2.4,
+                       stages=['divider','lowpass','amplifier'],ratio=.5,gain=3,cutoff_hz=1000))])
+                proof = chain['gate']
+                self.assertEqual([b['kind'] for b in proof['blocks']],['divider','lowpass','amplifier'])
+                self.assertAlmostEqual(proof['simulation']['measured']['gain'],1.5,places=4)
+                self.assertAlmostEqual(proof['simulation']['measured']['cutoff_hz'],1000,delta=50)
+                store = DesignArtifacts(kb)
+                circuit = store.file(proof['design_id'],'circuit')[0]
+                circuit.write_text('{}')
+                self.assertFalse(agent.gate(chain,kb)['passed'])
             goal = '生成 5V 转 3.3V 的 LDO 电路板，负载 50 mA' + ('，同时仿真输出电容压降' if with_simulation else '')
             build = task(goal,[
                 ('build_topology_project',dict(family='ldo',supply_v=5,output_v=3.3,load_ma=50))])

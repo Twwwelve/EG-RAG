@@ -331,6 +331,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             context += ('\n本轮承接同一会话的 TMP117 设计。按用户本轮交付要求调用生成工具，'
                         '沿用未变更的设计条件，必要时按新条件重新计算上拉。已有 PCB 且本轮要求重新生成工程时，使用 PCB 生成工具。\n'
                         + json.dumps(prior_data, ensure_ascii=False))
+        elif family_for(state)=='signal_chain' or simulation_family(state)=='signal_chain':
+            context += '\n按用户指定顺序组合分压、一阶 RC 低通和同相放大或跟随。增益是放大级增益。确认供电、输入范围及各级目标，缺项再询问。'
         elif family_for(state):
             context += '\n可用 build_topology_project 生成指定范围内的同相放大器、3.3V LDO、I²C 温度外设。无法确定目标时先询问具体器件和所需产物。'
         if wants_simulation(state):

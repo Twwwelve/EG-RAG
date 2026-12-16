@@ -23,21 +23,23 @@ Obsidian 知识库 · 手册核验 · 多轮对话与任务 · KiCad · ngspice
 | 多轮问答 | LangGraph + SQLite 检查点，支持历史、恢复和证据引用 |
 | 本地网页界面 | 会话、项目文件夹、引用预览、任务模式及质量监控 |
 | 云端资料 | 读取公开网页与文字 PDF，提取正文并缓存 |
+| 组合电路设计 | 按信号顺序组合分压、一阶 RC 低通和同相放大或跟随，考虑级间负载，自动选取标准阻容值 |
 | 电路设计与出图 | 同相放大器、固定输出 LDO、I²C 温度外设和可配置温度采集板。生成 KiCad 原理图、双层 PCB，核对网表、ERC 和 DRC |
 | 已有工程编辑 | 导入层级原理图和 PCB，跨会话修改器件值、移动封装、修改指定网络或用过孔跨层重新布线，比较前后网表 |
-| 简化电路仿真 | 按需用 ngspice 核对低频增益、输出电容短时压降或 I²C 上升时间 |
+| 简化电路仿真 | 按需用 ngspice 核对信号链总增益与截止频率、输出电容短时压降或 I²C 上升时间 |
 | 目标任务 | 规划、执行、核验和修正，检查实际交付文件和工程版本，缺少必要条件时等待补充 |
 
 ### 哪些电路可以直接生成
 
 | 电路 | 已接入的器件 | 可以指定的主要条件 |
 | --- | --- | --- |
+| [模拟信号链](docs/signal-chain.md) | MCP6001R 和 0603 阻容 | 2–3 段，指定顺序、供电、输入范围、运放级增益及所选模块的分压比和截止频率 |
 | 低频同相放大器 | MCP6001R | 供电、输入上下限、增益 2 / 3 / 11 倍 |
 | 固定输出线性稳压器 | TLV75533PDBVR | 输入 3.6–5.5 V，输出固定 3.3 V，负载与功耗须满足模板约束 |
 | I²C 温度外设 | TMP102AIDRLR | 供电、速率、总线电容，地址固定 0x48 |
 | 可配置温度采集板 | TMP117AIDRVR | 供电、速率、地址、ALERT、阈值及板框，可单独生成原理图 |
 
-新建工程限于这些模板。[已有工程编辑](docs/kicad-project-editing.md)可处理其他器件，受位号、页结构和布线规则限制。器件问答和选型覆盖面更广。ERC / DRC 检查工程规则，简化仿真只验证指定的等效电路，实物性能仍需单独验证。
+新建工程支持表中列出的组合与专用模板。[已有工程编辑](docs/kicad-project-editing.md)可处理其他器件，受位号、页结构和布线规则限制。器件问答和选型覆盖面更广。ERC / DRC 检查工程规则，简化仿真只验证指定的等效电路，实物性能仍需单独验证。
 
 知识包安装、器件手册来源和本机检索结果见 [电路知识与核查](docs/circuit-knowledge.md)。
 
@@ -103,6 +105,7 @@ EDA 工具二进制不随源码同步。新电脑需按专项文档准备 `tools
 
 可直接发送以下请求。
 
+- “生成一块 PCB，供电 5 V，输入 0.4 到 2.4 V，先分压到一半，再 RC 低通，截止频率 1 kHz，最后同相放大 3 倍，同时仿真。”
 - “生成 5 V 转 3.3 V 的 LDO 电路板，负载 50 mA，同时仿真输出电容短时压降。”
 - “只仿真同相放大器，供电 5 V，输入 0.2 V 到 1 V，增益 3 倍。”
 - “导入 boards/power.kicad_sch 为 KiCad 工程稳压板，运行 ERC 和 DRC。”在同项目的新会话可以继续说“续做 KiCad 工程稳压板，把 C2 改成 4.7 uF，再检查前后网表、ERC 和 DRC。”
@@ -167,7 +170,7 @@ CLI 从 `__main__.py` 进入 `api/cli.py`。网页请求经过 `api/web.py` 和 
 | 任务与监控 | [任务模式](docs/task-mode.md) · [Harness](docs/agent-harness.md) · [质量监控](docs/online-quality.md) |
 | 知识与资料 | [云端资料](docs/cloud-sources.md) · [检索升级](docs/retrieval-upgrade.md) |
 | 设计建议核验 | [候选参数复算、本轮引用与 DeepSeek 实测](docs/verified-design-advice.md) |
-| 电路设计与仿真 | [三类电路模板与 ngspice](docs/topology-designs.md) · [导入、编辑与局部布线](docs/kicad-project-editing.md) |
+| 电路设计与仿真 | [组合信号链](docs/signal-chain.md) · [电路模板与 ngspice](docs/topology-designs.md) · [导入、编辑与局部布线](docs/kicad-project-editing.md) |
 | TMP117 专用工具 | [固定样例](docs/m0-tmp117.md) · [参数设计](docs/tmp117-design.md) · [PCB](docs/tmp117-pcb.md) |
 | 开发维护 | [缓存、验证与 GitHub 同步](docs/maintenance.md) |
 | 项目审查 | [问题清单与修复结果](docs/project-audit.md) · [逐文件范围](docs/audit-inventory.md) |

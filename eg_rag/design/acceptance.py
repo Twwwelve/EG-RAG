@@ -35,6 +35,8 @@ def verify_delivery(task, knowledge, *, simulation=False):
         if board:
             keys.update({'pcb_validation','pcb_parity'})
         if kind == 'topology_pcb':
+            if design.get('family') == 'signal_chain':
+                keys.update({'circuit','bom'})
             if not task['plan'].get('family') or design.get('family') != task['plan']['family']:
                 raise ValueError('拓扑与目标不一致。')
         else:
@@ -73,6 +75,15 @@ def verify_delivery(task, knowledge, *, simulation=False):
         raise ValueError('DRC 报告不完整或存在未解决项。')
     proof = {'passed':True, 'method':'产物 SHA256、网表、ERC' + ('、DRC' if board else ''),
              'design_id':identifier, 'requirements':design.get('requirements'), 'ignored_checks':drc.get('ignored_checks',[])}
+    if design.get('family') == 'signal_chain':
+        from .m0 import compare_netlist
+        from .topologies import specification
+        spec = specification('signal_chain', **design['requirements'])
+        circuit = json.loads(checked_files['circuit'].read_text(encoding='utf8'))
+        if (circuit != json.loads(json.dumps(spec)) or not compare_netlist(spec,checked_files['netlist'])['passed']
+                or design.get('blocks') != spec['blocks']):
+            raise ValueError('组合电路描述、连接顺序或实际网表与需求不一致。')
+        proof.update(blocks=spec['blocks'],calculations=spec['calculations'])
     if simulation:
         from ..integrations.kicad import digest
         report = reports['simulation']
