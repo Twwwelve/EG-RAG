@@ -10,6 +10,28 @@ from retrieval_flow import Encoder, Ranker
 
 
 class EngineeringFlow(unittest.TestCase):
+    def test_native_reranker_failure_preserves_fused_candidates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'notes').mkdir()
+            for part in ('PART11','PART22'):
+                (root/'notes'/(part+'.md')).write_text(part+' capacitor', encoding='utf8')
+            fixture = root/'fixture.json'
+            fixture.write_text(json.dumps({'vault':'notes','database':'runtime/index.db'}))
+            kb = Knowledge(fixture)
+            kb.index()
+            with patch('eg_rag.tools.retrieval.encoder',return_value=Encoder()), \
+                    patch('eg_rag.tools.retrieval.reranker',side_effect=ImportError('DLL load failed')), \
+                    self.assertLogs('eg_rag.tools.retrieval', level='WARNING'):
+                for strategy in ('adaptive','hybrid_rerank'):
+                    hits = kb.search('比较 PART11 PART22',strategy=strategy)
+                    self.assertEqual({hit['path'] for hit in hits},{'PART11.md','PART22.md'})
+                    self.assertTrue(all(h['retrieval']['strategy']=='hybrid' for h in hits))
+                    self.assertTrue(all(h['retrieval']['reranked']==0 for h in hits))
+            with patch('eg_rag.tools.retrieval.encoder',side_effect=PermissionError('cache')):
+                with self.assertRaises(PermissionError):
+                    kb.search('PART11',strategy='adaptive')
+
     def test_user_conditions_survive_chinese_boundaries_and_datasheet_notation(self):
         query = '核对2N3904的WSON-6封装在125℃的引脚'
         filters = constraints(query, '')

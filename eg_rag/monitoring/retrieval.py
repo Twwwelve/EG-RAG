@@ -94,6 +94,8 @@ class RetrievalEvaluation:
             started = time.monotonic()
             kwargs = {'strategy': strategy} if strategy else {}
             hits = self.knowledge.search(case["query"], limit=k, part=case.get("part", ""), **kwargs)
+            if any(hit.get('retrieval', {}).get('fallback') for hit in hits):
+                raise ValueError('检索组件不可用，本轮发生降级，不能计入原策略的评测结果。')
             relevance = [hit["id"] in gold for hit in hits]
             found = sum(relevance)
             first = next((i + 1 for i, match in enumerate(relevance) if match), None)

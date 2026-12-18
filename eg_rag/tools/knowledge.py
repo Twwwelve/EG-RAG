@@ -88,7 +88,8 @@ class Knowledge:
     def segments(self, path, spec_rows=None):
         if path.suffix.lower() == ".pdf":
             try:
-                import pymupdf
+                from ..integrations.onnx_runtime import pdf_module
+                pymupdf = pdf_module()
             except ImportError as exc:
                 raise ValueError("发现 PDF。请先运行 python -m pip install -r requirements/pdf.txt") from exc
             with pymupdf.open(path) as pdf:

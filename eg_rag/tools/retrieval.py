@@ -1,4 +1,5 @@
 """Local ONNX semantic retrieval, persistent embeddings and reciprocal-rank fusion."""
+import logging
 import sqlite3
 import threading
 from contextlib import closing
@@ -7,6 +8,23 @@ from pathlib import Path
 
 STRATEGIES = ('bm25', 'vector', 'hybrid', 'hybrid_rerank')
 LOCK = threading.RLock()
+
+
+def load_optional(factory, name, cache):
+    """Only handle unavailable native dependencies, not bad data or database errors."""
+    try:
+        return factory(name, cache)
+    except (ImportError, OSError) as exc:
+        if not isinstance(exc, ImportError) and getattr(exc, 'winerror', None) not in (126, 127, 193, 1114):
+            raise
+        logging.getLogger(__name__).warning("Native retrieval unavailable (%s), using fallback for %s",
+                                            type(exc).__name__, name)
+        return None
+
+
+def fallback_metadata(requested, actual):
+    return {'strategy':actual, 'requested_strategy':requested, 'fallback':'native_dependency_unavailable',
+            'reranked':0}
 
 @lru_cache(maxsize=4)
 def encoder(name, cache):
@@ -37,7 +55,6 @@ def search(kb, query, limit, part, path, page, strategy):
     if strategy == 'adaptive':
         from .engineering_retrieval import search as engineering_search
         return engineering_search(kb, query, limit, part, path, page)
-    import numpy as np
     from .engineering_retrieval import constraints, row_eligible
     filters = constraints(query, part)
     if strategy not in STRATEGIES:
@@ -53,7 +70,14 @@ def search(kb, query, limit, part, path, page, strategy):
                     and row_eligible(r, filters)]
         if not eligible or not query.strip():
             return []
-        model = encoder(opts['embedding_model'], cache)
+        model = load_optional(encoder, opts['embedding_model'], cache)
+        if model is None:
+            hits = kb.lexical_search(query, limit, part, path, page)
+            for hit in hits:
+                hit['retrieval'] = fallback_metadata(strategy, 'bm25')
+            return hits
+        import numpy as np
+        degraded = False
         with closing(sqlite3.connect(kb.database.parent / 'vectors.sqlite3', timeout=60)) as vectors:
             vectors.execute('CREATE TABLE IF NOT EXISTS embeddings (model TEXT, id TEXT, vector BLOB, PRIMARY KEY(model,id))')
             stored = {r[0]: np.frombuffer(r[1], dtype=np.float32) for r in vectors.execute('SELECT id,vector FROM embeddings WHERE model=?', (opts['embedding_model'],))}
@@ -80,8 +104,15 @@ def search(kb, query, limit, part, path, page, strategy):
                     ranks[item['id']] = ranks.get(item['id'],0) + 1/(60+rank)
             candidates = [by_id[i] for i in sorted(ranks, key=lambda i:(-ranks[i],i))[:count]]
             if strategy == 'hybrid_rerank':
-                scorer = reranker(opts['reranker_model'], cache)
-                values = list(scorer.rerank(query, [r['title']+'\n'+r['heading']+'\n'+r['text'] for r in candidates], batch_size=4))
-                candidates = [r for _,r in sorted(zip(values,candidates), key=lambda pair:-float(pair[0]))]
+                scorer = load_optional(reranker, opts['reranker_model'], cache)
+                if scorer is None:
+                    degraded = True
+                else:
+                    values = list(scorer.rerank(query, [r['title']+'\n'+r['heading']+'\n'+r['text'] for r in candidates], batch_size=4))
+                    candidates = [r for _,r in sorted(zip(values,candidates), key=lambda pair:-float(pair[0]))]
             chosen = candidates[:limit]
-        return [kb.evidence(db, r) for r in chosen]
+        hits = [kb.evidence(db, r) for r in chosen]
+        if degraded:
+            for hit in hits:
+                hit['retrieval'] = fallback_metadata(strategy, 'hybrid')
+        return hits

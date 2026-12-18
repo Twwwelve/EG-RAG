@@ -20,7 +20,8 @@ def page_specs(page, text):
         return
     # Delimit the extraction to pages likely to contain specifications. Other
     # pages still follow the normal text indexing path.
-    import pymupdf
+    from .onnx_runtime import pdf_module
+    pymupdf = pdf_module()
 
     try:
         tables = page.find_tables(strategy='lines_strict').tables

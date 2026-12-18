@@ -107,7 +107,8 @@ def extract(data, content_type, base_url='', spec_rows=None):
     mime = content_type.split(';')[0].strip().lower()
     if data.startswith(b'%PDF-') or mime == 'application/pdf':
         try:
-            import pymupdf
+            from .onnx_runtime import pdf_module
+            pymupdf = pdf_module()
         except ImportError as exc:
             raise ValueError('读取云端 PDF 请先安装：python -m pip install -r requirements/cloud.txt') from exc
         try:

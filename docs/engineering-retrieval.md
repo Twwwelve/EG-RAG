@@ -2,6 +2,8 @@
 
 当前默认 retrieval_strategy=adaptive，adaptive_rerank_candidates=6。原始文档与引用 ID 保持稳定。派生上下文存入 knowledge 数据库的 engineering_context、engineering_fts，向量缓存按 engineering-v3 与上下文哈希区分。升级后首次自适应查询会重建派生上下文，并按需计算新版本的向量。
 
+Windows 下遇到 ONNX 加载异常时，参见[PDF 导入顺序、检索降级和恢复执行](retrieval-upgrade.md)。
+
 ## 执行链
 
 query/part → 提取准确型号、封装、温度 → 保守过滤 → 带型号/标题/章节与来源状态的向量及 FTS5 双路召回 → RRF → 复杂请求最多6条短文本重排 → 返回完整证据与条件警告。

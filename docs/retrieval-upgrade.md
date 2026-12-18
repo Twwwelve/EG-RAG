@@ -10,7 +10,13 @@ vector 使用多语言 MiniLM 的 384 维向量和精确余弦相似度。向量
 
 hybrid 将 BM25 与向量排名以 RRF 合并，常数为 60，不直接相加两种不可比的分数。hybrid_rerank 对融合后的前 20 个候选使用 BGE reranker v2 m3 INT8 交叉编码器重新评分。型号 part、路径和页码约束在召回阶段生效。DeepSeek 的对话 API 与检索模型相互独立。
 
-本机的 Anaconda 自带旧 C++ DLL，会使 ONNX 原生模块加载失败。integrations/onnx_runtime.py 在导入 ONNX 前显式加载 System32 已有的新版 C++ 库，作用范围仅限当前进程。依赖固定为 ONNX Runtime 1.23.2 和 NumPy 2.2.6，没有覆盖 Anaconda 或系统 DLL。
+在 Windows 的 Anaconda 环境中，先读 PDF 可能使 PyMuPDF 提前加载旧版 MSVCP140.dll，随后导入 ONNX 会遇到 `onnxruntime_pybind11_state` 初始化失败。现在本地 PDF、在线手册和表格解析共用 `integrations/onnx_runtime.py` 的加载入口，在首次导入 PyMuPDF 或 FastEmbed 前优先载入 System32 的 C++ 库。多线程初始化共用一把锁。保留原有依赖版本，不替换系统或 Conda 文件。
+
+向量编码器的原生依赖不可用时，自适应检索保留器件与工况过滤、限定文件和页序，使用工程全文索引排序。其他向量策略使用 BM25。只有重排序器不可用时保留混合排名。命中的片段记录 `retrieval.requested_strategy`、`strategy` 和 `fallback`。离线评测检测到降级命中时停止计分。权限错误、数据异常或型号证据不足仍由原流程报告。
+
+如果旧进程已经报过上述 DLL 错误，先等其他任务结束，停止原服务，再从项目目录运行 `.\.venv\Scripts\python.exe -m eg_rag web`。刷新网页，打开原会话点击“恢复执行”。仅刷新浏览器不会清除已载入的 DLL。检查点仍沿用原会话的参数，无需清空对话、重建索引或删除向量缓存。
+
+可用 `.\.venv\Scripts\python.exe -B -X utf8 -m unittest checks.pdf_retrieval_flow` 复核。测试使用临时库、合成 PDF 与模拟聊天，分别在新进程验证两种 PDF 导入顺序，并在有本机 EDA 工具链时复现 1 kHz 改为 500 Hz 后出图中断、恢复及网表和 PCB 验证。
 
 离线评测接口（/api/evaluation/run，compare=true）使用相同的用例、K 和知识库快照，对比四种方法。初次建向量和加载模型放在 warmup_seconds，表格延迟为预热后逐用例平均耗时，包含查询编码与重排序。结果保存全部标注、模型配置和语料哈希。
 

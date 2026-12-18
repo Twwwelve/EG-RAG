@@ -134,9 +134,8 @@ def rerank_view(row, query, maximum=800):
 def search(kb, query, limit, part='', path=None, page=None):
     import sqlite3
     import time
-    import numpy as np
     from contextlib import closing
-    from .retrieval import LOCK, encoder, reranker, settings
+    from .retrieval import LOCK, encoder, reranker, settings, load_optional, fallback_metadata
     from .knowledge import tokens
     started = time.monotonic()
     filters = constraints(query,part)
@@ -152,23 +151,29 @@ def search(kb, query, limit, part='', path=None, page=None):
             ok, notes = accept(row,metadata[row['id']],filters)
             if ok: eligible.append(row); warnings[row['id']]=notes
         if not eligible or not query.strip(): return []
-        model = encoder(options['embedding_model'],cache)
-        key = options['embedding_model']+'/'+VERSION
-        identities = {r['id']:hashlib.sha256(metadata[r['id']]['context'].encode()).hexdigest() for r in rows}
-        with closing(sqlite3.connect(kb.database.parent/'vectors.sqlite3',timeout=60)) as vectors:
-            vectors.execute('CREATE TABLE IF NOT EXISTS embeddings (model TEXT,id TEXT,vector BLOB,PRIMARY KEY(model,id))')
-            stored={r[0]:np.frombuffer(r[1],dtype=np.float32) for r in vectors.execute('SELECT id,vector FROM embeddings WHERE model=?',(key,))}
-            missing=[r for r in rows if identities[r['id']] not in stored]
-            for row,vector in zip(missing,model.passage_embed([metadata[r['id']]['context'] for r in missing],batch_size=16)):
-                value=np.asarray(vector,dtype=np.float32); identity=identities[row['id']]
-                stored[identity]=value
-                vectors.execute('INSERT OR REPLACE INTO embeddings VALUES (?,?,?)',(key,identity,value.tobytes()))
-            vectors.commit()
-        q=np.asarray(next(model.query_embed(retrieval_query)),dtype=np.float32)
-        matrix=np.stack([stored[identities[r['id']]] for r in eligible])
-        scores=matrix@q/np.maximum(np.linalg.norm(matrix,axis=1)*np.linalg.norm(q),1e-12)
         count=max(limit,20)
-        dense=[eligible[int(i)] for i in np.argsort(-scores,kind='stable')[:count]]
+        model = load_optional(encoder, options['embedding_model'], cache)
+        dense = []
+        fallback = None
+        if model is None:
+            fallback = fallback_metadata('adaptive', 'engineering_bm25')
+        else:
+            import numpy as np
+            key = options['embedding_model']+'/'+VERSION
+            identities = {r['id']:hashlib.sha256(metadata[r['id']]['context'].encode()).hexdigest() for r in rows}
+            with closing(sqlite3.connect(kb.database.parent/'vectors.sqlite3',timeout=60)) as vectors:
+                vectors.execute('CREATE TABLE IF NOT EXISTS embeddings (model TEXT,id TEXT,vector BLOB,PRIMARY KEY(model,id))')
+                stored={r[0]:np.frombuffer(r[1],dtype=np.float32) for r in vectors.execute('SELECT id,vector FROM embeddings WHERE model=?',(key,))}
+                missing=[r for r in rows if identities[r['id']] not in stored]
+                for row,vector in zip(missing,model.passage_embed([metadata[r['id']]['context'] for r in missing],batch_size=16)):
+                    value=np.asarray(vector,dtype=np.float32); identity=identities[row['id']]
+                    stored[identity]=value
+                    vectors.execute('INSERT OR REPLACE INTO embeddings VALUES (?,?,?)',(key,identity,value.tobytes()))
+                vectors.commit()
+            q=np.asarray(next(model.query_embed(retrieval_query)),dtype=np.float32)
+            matrix=np.stack([stored[identities[r['id']]] for r in eligible])
+            scores=matrix@q/np.maximum(np.linalg.norm(matrix,axis=1)*np.linalg.norm(q),1e-12)
+            dense=[eligible[int(i)] for i in np.argsort(-scores,kind='stable')[:count]]
         terms=list(dict.fromkeys(tokens(retrieval_query)))[:80]
         expression=' OR '.join('"'+w+'"' for w in terms)
         ranked=db.execute('SELECT id FROM engineering_fts WHERE engineering_fts MATCH ? ORDER BY bm25(engineering_fts,0,3,1),id',(expression,)) if terms else []
@@ -187,7 +192,7 @@ def search(kb, query, limit, part='', path=None, page=None):
             first = lexical[0]
             if all(r['id'] != first['id'] for r in candidates[:limit]):
                 candidates = [*candidates[:limit-1], first, *(r for r in candidates[limit-1:] if r['id'] != first['id'])]
-        if filters['complex']:
+        if filters['complex'] and candidates and model is not None:
             maximum=kb.config.get('adaptive_rerank_candidates',6)
             if type(maximum) is not int or not 2<=maximum<=12: maximum=6
             # Exact duplicates consume only one scoring slot.
@@ -195,10 +200,14 @@ def search(kb, query, limit, part='', path=None, page=None):
             for row in candidates:
                 fingerprint=' '.join(row['text'].split())
                 if fingerprint not in seen: unique.append(row); seen.add(fingerprint)
-            pool=unique[:maximum]; reranked=len(pool)
-            scorer=reranker(options['reranker_model'],cache)
-            values=list(scorer.rerank(query,[rerank_view(r,query) for r in pool],batch_size=4))
-            candidates=[r for _,r in sorted(zip(values,pool),key=lambda pair:-float(pair[0]))]+unique[len(pool):]
+            pool=unique[:maximum]
+            scorer=load_optional(reranker, options['reranker_model'],cache)
+            if scorer is None:
+                fallback = fallback_metadata('adaptive','hybrid')
+            else:
+                reranked=len(pool)
+                values=list(scorer.rerank(query,[rerank_view(r,query) for r in pool],batch_size=4))
+                candidates=[r for _,r in sorted(zip(values,pool),key=lambda pair:-float(pair[0]))]+unique[len(pool):]
         results=[]
         for row in candidates[:limit]:
             evidence=kb.evidence(db,row)
@@ -207,5 +216,7 @@ def search(kb, query, limit, part='', path=None, page=None):
                                    'eligible_chunks':len(eligible),'reranked':reranked,
                                    'scoring_excerpt_chars':800 if reranked else None,
                                    'latency_ms':round((time.monotonic()-started)*1000,2)}
+            if fallback:
+                evidence['retrieval'].update(fallback)
             results.append(evidence)
         return results
