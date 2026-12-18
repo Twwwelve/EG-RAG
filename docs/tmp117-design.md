@@ -46,6 +46,6 @@
 .\.venv\Scripts\python.exe -m unittest discover -s checks -p design_chat_flow.py -v
 ```
 
-验收包含：1.7 V/70°C、1.8 V、3.3 V、5 V，四个地址，未使用/alert/therm/data-ready 模式的真实 KiCad 样例；故意接错 SCL 并删除 ALERT NC 后，第一轮失败、一次修复后通过；篡改元件值后停止且不增加 ERC 豁免。完整报告在 `runtime/tmp117-validation`，概览为 `matrix.json`。
+验收包含：1.7 V/70°C、1.8 V、3.3 V、5 V，四个地址，未使用/alert/therm/data-ready 模式的真实 KiCad 样例；故意接错 SCL 并删除 ALERT NC 后，第一轮失败、一次修复后通过；篡改元件值后停止且不增加 ERC 豁免。新回归默认使用临时目录，留存方式见[存储维护](maintenance.md)。历史完整报告在 `runtime/tmp117-validation`，概览为 `matrix.json`。
 
 设计模式仍复用原 LangGraph 会话与 SQLite 历史。工具适配位于 `design/chat.py`；需求和电气约束在 `design/tmp117.py`；EDA 检查循环在 `design/workflow.py`；有限局部修复在 `design/repair.py`；EDA 子进程由 `scripts/design_tmp117.py` 启动。原 M0 CLI 和历史下载记录保持兼容。

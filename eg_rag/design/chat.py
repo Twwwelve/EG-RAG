@@ -154,12 +154,24 @@ class DesignArtifacts:
         self.save(record)
         return self.public(record)
 
-    def build_topology(self, arguments, session_id, *, simulation=False):
+    def build_topology(self, arguments, session_id, *, simulation=False, plan=None):
         import time
         from .topologies import specification, URLS
         started=time.monotonic()
         spec=specification(**arguments)
-        source=self.knowledge.read_url(URLS[arguments['family']],page=1,limit=3)
+        if plan:
+            from .planning import plan_signal, verify_transfer
+            if plan != plan_signal(plan['goal']) or plan['selected']['arguments'] != arguments:
+                raise ValueError('设计约束或器件库已变化，请重新规划。')
+            verify_transfer(plan['goal'], spec['calculations'])
+        if plan:
+            part = plan['device']['part']
+            source = self.knowledge.read_url(URLS[arguments['family']],
+                query=part+' pin configuration supply voltage',limit=6)
+            if not any(part in ''.join(hit.get('text','').upper().split()) for hit in source['evidence']):
+                raise ValueError('本轮手册片段未核实 '+part+' 具体型号，暂不生成工程。')
+        else:
+            source=self.knowledge.read_url(URLS[arguments['family']],page=1,limit=3)
         if not source['evidence']:
             raise ValueError('未能读取该型号手册。')
         base=Path(self.knowledge.config.get('project_directory') or self.knowledge.config_directory/'runtime')
@@ -197,11 +209,17 @@ class DesignArtifacts:
         if spec.get('blocks'):
             entries['circuit']=('circuit.json','电路连接表','application/json')
             entries['bom']=FILES['bom']
+        if plan:
+            record['chain_plan'] = plan
+            (directory/'plan.json').write_text(json.dumps(plan,ensure_ascii=False,indent=2),encoding='utf8')
+            entries['plan']=('plan.json','信号链规划','application/json')
         entries['pcb_validation']=FILES['pcb_validation']
         if simulation and passed:
             from .simulation import simulate
             try:
                 report = simulate(arguments, directory)
+                if plan and report['passed']:
+                    verify_transfer(plan['goal'],report['measured'],measured=True)
             except (ValueError, OSError) as exc:
                 report = {'passed':False, 'error':str(exc)}
             record['simulation'] = report

@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from .turn_reuse import review_payload
 from .conversation import conversation_history, run_query, resume_query
 from ..integrations.llm import api_chat
+from .analog_goal import proposal
 from .cad_capabilities import CAD_KINDS, MODIFY, cad_kind, simulation_gap, simulation_requested, topology_family
 from ..design.acceptance import verify_delivery
 from ..memory.conversations import Conversations, session_lock
@@ -230,6 +231,16 @@ class TaskAgent:
                 if (not report.get('passed') or not report.get('measured') or
                         report.get('family') != topology_family(request)):
                     return {'passed':False, 'reason':'本轮缺少目标电路的有效仿真回执。'}
+                from ..design.planning import verify_transfer
+                expected = proposal(request)
+                if expected:
+                    if ('error' in expected or expected['selected']['arguments'] !=
+                            dict(family=report['family'], **report.get('requirements',{}))):
+                        return {'passed':False,'reason':'仿真参数与目标规划不一致。'}
+                    try:
+                        verify_transfer(expected['goal'],report['measured'],measured=True)
+                    except (ValueError, KeyError, TypeError):
+                        return {'passed':False,'reason':'仿真输出与端点或截止频率不一致。'}
                 return {'passed':True, 'method':'ngspice 简化电路核验', 'simulation':report}
             return {'passed': True, 'method': '模型按验收条件评估；并非工程验证'}
         if kind == 'project_files':
@@ -326,6 +337,12 @@ class TaskAgent:
                 kb.config['_task_kind'] = kind
                 kb.config['_task_family'] = plan.get('family')
                 kb.config['_task_request'] = request
+                if kind == 'topology_pcb' or (kind == 'text' and simulation_requested(request)):
+                    candidate = proposal(request)
+                    if candidate and candidate.get('error'):
+                        self._set(identifier, status='waiting_user', phase='核对输入输出目标',
+                                  summary=candidate['error'])
+                        return
                 if kind == 'kicad_revision' and MODIFY.search(request) and not plan.get('requires_edit'):
                     self.store.update(identifier, lambda t: t['plan'].update(requires_edit=True))
                     continue

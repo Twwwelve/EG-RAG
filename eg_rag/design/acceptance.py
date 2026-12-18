@@ -37,6 +37,8 @@ def verify_delivery(task, knowledge, *, simulation=False):
         if kind == 'topology_pcb':
             if design.get('family') == 'signal_chain':
                 keys.update({'circuit','bom'})
+                if design.get('chain_plan'):
+                    keys.add('plan')
             if not task['plan'].get('family') or design.get('family') != task['plan']['family']:
                 raise ValueError('拓扑与目标不一致。')
         else:
@@ -84,6 +86,19 @@ def verify_delivery(task, knowledge, *, simulation=False):
                 or design.get('blocks') != spec['blocks']):
             raise ValueError('组合电路描述、连接顺序或实际网表与需求不一致。')
         proof.update(blocks=spec['blocks'],calculations=spec['calculations'])
+        from ..agent.analog_goal import proposal
+        from .planning import verify_components, verify_transfer
+        request = '\n'.join([task.get('goal',''),task.get('acceptance',''),*task.get('feedback',[])])
+        expected = proposal(request)
+        if expected or design.get('chain_plan'):
+            if (not expected or 'error' in expected or expected != design.get('chain_plan')
+                    or json.loads(checked_files['plan'].read_text(encoding='utf8')) != expected
+                    or expected['selected']['arguments'] != dict(family='signal_chain',**design['requirements'])):
+                raise ValueError('信号链方案与原始目标、器件版本或生成参数不符。')
+            verify_components(expected['goal'],circuit)
+            if simulation:
+                verify_transfer(expected['goal'],reports['simulation']['measured'],measured=True)
+            proof.update(goal=expected['goal'], device=expected['device'])
     if simulation:
         from ..integrations.kicad import digest
         report = reports['simulation']

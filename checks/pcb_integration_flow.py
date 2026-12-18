@@ -7,6 +7,7 @@ import subprocess
 import unittest
 from pathlib import Path
 from uuid import uuid4
+from checks.eda_output import validation_dir
 
 from eg_rag.design.tmp117 import load_rules, normalize
 from eg_rag.design.workflow import run_design
@@ -22,9 +23,10 @@ class PCBIntegration(unittest.TestCase):
     def setUpClass(cls):
         cls.rules=load_rules(ROOT/'vault/器件/TMP117设计规则.md')
         cls.results=[]
+        cls.output = validation_dir(ROOT,'pcb-validation',cls.addClassCleanup)
 
     def generate(self,args,options):
-        folder=ROOT/'runtime/pcb-validation'/uuid4().hex;folder.mkdir(parents=True)
+        folder=self.output/uuid4().hex;folder.mkdir(parents=True)
         request=folder/'input.json';request.write_text(json.dumps({'requirements':normalize(args,self.rules),'rules':self.rules,'pcb':options}),encoding='utf-8')
         result=run_design(ROOT,request,folder)
         self.assertTrue(result['passed'],(folder,result))
@@ -35,7 +37,7 @@ class PCBIntegration(unittest.TestCase):
         self.assertLessEqual(report['bypass_pad_distance_mm'],2.5)
         self.assertTrue((folder/'pcb-top.svg').is_file());self.assertTrue((folder/'pcb-bottom.svg').is_file())
         self.results.append({'directory':str(folder),'requirements':args,'board':options,'report':report})
-        (ROOT/'runtime/pcb-validation/matrix.json').write_text(json.dumps(self.results,indent=2),encoding='utf-8')
+        (self.output/'matrix.json').write_text(json.dumps(self.results,indent=2),encoding='utf-8')
         return folder
 
     def test_real_matrix_and_relocation(self):
@@ -45,7 +47,7 @@ class PCBIntegration(unittest.TestCase):
         for arguments,options in profiles:
             with self.subTest(arguments=arguments):folder=self.generate(arguments,options)
         # A relocated project must resolve its own symbol/footprint libraries.
-        relocated=ROOT/'runtime/pcb-validation'/('relocated-'+uuid4().hex)
+        relocated=self.output/('relocated-'+uuid4().hex)
         relocated.mkdir()
         for name in ('tmp117_m0.kicad_sch','tmp117_m0.kicad_pcb','tmp117_m0.kicad_pro','fp-lib-table','sym-lib-table'):
             shutil.copy2(folder/name,relocated/name)

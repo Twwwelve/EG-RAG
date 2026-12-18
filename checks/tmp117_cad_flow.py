@@ -1,7 +1,7 @@
 """Real KiCad configurable design matrix and report-driven repair acceptance."""
 import json
 import importlib.util
-import tempfile
+from checks.eda_output import validation_dir
 import unittest
 from pathlib import Path
 
@@ -13,11 +13,15 @@ ROOT=Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(importlib.util.find_spec('kicad_sch_api'),'Run with .venv-eda for real CAD generation/repair')
 class TMP117CADFlow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.output = validation_dir(ROOT,'tmp117-validation',cls.addClassCleanup)
+
     def setUp(self):self.rules=load_rules(ROOT/'vault/器件/TMP117设计规则.md')
 
     def build(self, arguments, fault=None):
         import uuid
-        output=ROOT/'runtime/tmp117-validation'/uuid.uuid4().hex
+        output=self.output/uuid.uuid4().hex
         output.mkdir(parents=True)
         request=output/'input.json'
         request.write_text(json.dumps({'rules':self.rules,'requirements':normalize(arguments,self.rules)}),encoding='utf-8')
@@ -35,7 +39,7 @@ class TMP117CADFlow(unittest.TestCase):
                 self.assertTrue(result['passed'],(output,result));self.assertEqual(result['erc_violations'],[])
                 self.assertEqual(result['repairs_applied'],0)
                 results.append({'arguments':args,'passed':True,'directory':str(output)})
-        (ROOT/'runtime/tmp117-validation/matrix.json').write_text(json.dumps(results,indent=2),encoding='utf-8')
+        (self.output/'matrix.json').write_text(json.dumps(results,indent=2),encoding='utf-8')
 
     def test_actual_wrong_net_and_missing_nc_are_repaired(self):
         import sexpdata as sx

@@ -1,15 +1,17 @@
 """Match real CAD capabilities against the user's words, never the planner's draft."""
 import re
 
+from ..design.device_library import ACTIVE
+from .analog_goal import STAGES, is_mapping, proposal, resolve_arguments
 from .harness import NO_CAD, requested_cad, tmp117_only
 from ..tools.engineering_retrieval import models
 from ..tools.calculation_inputs import matches
 from ..tools.datasheet_values import AMOUNT, INTERVAL, amount, normalize
 
 FAMILIES = {
-    'amplifier': (r'(?<!反)同相放大|非反相放大|non[- ]?inverting', {'MCP6001R'}),
-    'ldo': (r'\bLDO\b|低压差|线性稳压', {'TLV755P','TLV75533PDBV','TLV75533PDBVR'}),
-    'i2c_temperature': (r'I[²2]C.{0,10}(?:温度|测温)|(?:温度|测温).{0,10}I[²2]C', {'TMP102','TMP102AIDRLR'}),
+    'amplifier': (r'(?<!反)同相放大|非反相放大|non[- ]?inverting', {ACTIVE['amplifier'].part, *ACTIVE['amplifier'].aliases}),
+    'ldo': (r'\bLDO\b|低压差|线性稳压', {ACTIVE['ldo'].part, *ACTIVE['ldo'].aliases}),
+    'i2c_temperature': (r'I[²2]C.{0,10}(?:温度|测温)|(?:温度|测温).{0,10}I[²2]C', {ACTIVE['i2c_temperature'].part, *ACTIVE['i2c_temperature'].aliases}),
 }
 CAD_KINDS = {'tmp117_schematic','tmp117_pcb','topology_pcb','kicad_revision'}
 MODIFY = re.compile(r'修改|改线|重布线|重新布线|替换|移动|改为|改成|调整|编辑|更改|更新|改到|换成|改接|改阻值|重连|reroute|edit|modify', re.I)
@@ -35,16 +37,9 @@ def simulation_gap(request, family):
     return ''
 
 
-CHAIN_PATTERNS = {
-    'divider':r'分压|衰减到|voltage divider',
-    'lowpass':r'低通|low[- ]?pass|RC\s*滤波',
-    'amplifier':r'同相放大|非反相放大|跟随器?|缓冲器?|non[- ]?inverting|follower',
-}
-
-
 def chain_stages(text):
     order = []
-    for stage,pattern in CHAIN_PATTERNS.items():
+    for stage,pattern in STAGES.items():
         match = re.search(pattern,text,re.I)
         if match:
             order.append((match.start(),stage))
@@ -61,6 +56,8 @@ def topology_family(request):
     stages = chain_stages(request)
     if re.search(r'高通|带通|带阻|二阶|多阶|差分放大|(?<!非)反相放大|high[- ]?pass|band[- ]?pass',request,re.I):
         return None
+    if is_mapping(request):
+        return 'signal_chain' if parts <= FAMILIES['amplifier'][1] and not named-{'amplifier'} else None
     if 'divider' in stages or 'lowpass' in stages:
         if ('amplifier' in stages and parts <= FAMILIES['amplifier'][1] and not named-{'amplifier'}
                 and not re.search(r'排除|不要用|不用这个|不要分压|不要低通|不要放大|buck|boost|开关稳压',request,re.I)):
@@ -100,6 +97,9 @@ def check_topology_inputs(request, arguments):
     """Compare unambiguous physical values before launching EDA, independent of planner text."""
     text = normalize(request)
     family = arguments['family']
+    if family == 'signal_chain' and is_mapping(request):
+        resolve_arguments(proposal(request), arguments)
+        return
     expected = {}
     def bind(key,value):
         if key in expected and expected[key] != value:

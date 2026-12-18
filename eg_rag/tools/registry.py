@@ -121,10 +121,15 @@ CHAIN_FIELDS = {
 }
 
 
-def family_tool(tool, family):
+def family_tool(tool, family, planned=False):
     if family != 'signal_chain':
         return tool
     action = '生成 KiCad 原理图和 PCB' if tool is TOPOLOGY_TOOL else '执行 ngspice 简化仿真'
+    if planned:
+        return {"type":"function","function":{
+            "name":tool["function"]["name"], "description":action+"。使用本轮已核对的端点规划，只传 family。",
+            "parameters":{"type":"object","properties":{"family":CHAIN_FIELDS["family"]},
+                          "required":["family"],"additionalProperties":False}}}
     return {"type":"function","function":{
         "name":tool["function"]["name"],
         "description":action+"。signal_chain 按输入到输出排列 stages。amplifier 必选一次，gain 为该级增益，跟随器填 1。divider 要求 ratio 为分压后/前电压比，lowpass 要求 cutoff_hz。缺供电、输入范围、级顺序或目标先询问。",
@@ -141,9 +146,9 @@ def tools_for_turn(config):
     if config.get('_engineering'):
         selected.extend([REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH])
     if config.get('_topology_family'):
-        selected.append(family_tool(TOPOLOGY_TOOL,config['_topology_family']))
+        selected.append(family_tool(TOPOLOGY_TOOL,config['_topology_family'],config.get('_planned_chain')))
     if config.get('_simulation_family'):
-        selected.append(family_tool(SIMULATION_TOOL,config['_simulation_family']))
+        selected.append(family_tool(SIMULATION_TOOL,config['_simulation_family'],config.get('_planned_chain')))
     if config.get('project_directory'):
         selected.extend(PROJECT_TOOLS)
         if config.get('_kicad_project'):
@@ -170,7 +175,8 @@ def execute_tool(knowledge, name, arguments, *, context=None):
         from ..design.chat import DesignArtifacts
         context = context or {}
         return DesignArtifacts(knowledge).build_topology(arguments, context.get('session_id'),
-                                                         simulation=context.get('simulation', False))
+                                                         simulation=context.get('simulation', False),
+                                                         plan=context.get('chain_plan'))
     if name == 'search_manufacturer':
         from ..integrations.manufacturer import discover
         if 'query' not in arguments or set(arguments) - {'query', 'part'}:

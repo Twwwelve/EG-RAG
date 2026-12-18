@@ -5,6 +5,7 @@ import json
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from checks.eda_output import validation_dir
 
 from eg_rag.design.m0 import compare_netlist, validate_spec
 from eg_rag.integrations.kicad import KiCad
@@ -54,7 +55,7 @@ class M0Flow(unittest.TestCase):
         import sexpdata
         adapter=KiCad(ROOT)
         # Fault artifacts stay outside the accepted design and its manifest.
-        output=ROOT/'runtime/m0-negative-checks';output.mkdir(parents=True,exist_ok=True)
+        output=validation_dir(ROOT,'m0-negative-checks',self.addCleanup)
         original=sexpdata.loads((ARTIFACTS/'tmp117_m0.kicad_sch').read_text(encoding='utf-8'))
         def head(element,name):
             return isinstance(element,list) and element and str(element[0])==name

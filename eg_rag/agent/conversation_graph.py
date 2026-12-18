@@ -14,6 +14,8 @@ from ..memory.conditions import Conditions, FIELDS
 from .turn_reuse import TurnReads
 from .application_checks import check_application, topic_for
 from .cad_capabilities import cad_kind, check_revision_inputs, check_topology_inputs, simulation_gap, simulation_requested, topology_family
+from .analog_goal import followup as chain_followup, plan_summary, proposal, resolve_arguments
+from ..design.planning import verify_transfer
 from .harness import DISPUTE, cad_target, design_enabled, needs_candidate_search, requested_cad, request_context, reconcile_citations, needs_engineering_context
 from ..tools.circuit_review import missing_review, requested_methods
 from ..tools.calculation_inputs import InputMismatch
@@ -106,6 +108,7 @@ class ConditionMismatch(ValueError):
 
 
 class ConversationState(TypedDict, total=False):
+    chain_plan: dict
     claim_result: dict
     direct_request: dict
     manual_request: dict
@@ -163,19 +166,27 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         return simulation_requested(knowledge.config.get('_task_request') or state['question'])
 
     def simulation_family(state):
+        if state.get('chain_plan', {}).get('error'):
+            return None
         request = knowledge.config.get('_task_request') or state['question']
         if not wants_simulation(state) or project_turn(state) or family_for(state) or can_design(state):
             return None
-        return topology_family(request)
+        return 'signal_chain' if state.get('chain_plan') else topology_family(request)
 
     def family_for(state):
+        if state.get('chain_plan', {}).get('error'):
+            return None
         if knowledge.config.get('_task_kind'):
             return knowledge.config.get('_task_family') if knowledge.config['_task_kind']=='topology_pcb' else None
         if cad_kind(state['question']) == 'topology_pcb':
             return topology_family(state['question'])
+        if state.get('chain_plan') and requested_cad(state['question']):
+            return 'signal_chain'
         return None
 
     def can_design(state):
+        if state.get('chain_plan'):
+            return False
         if '_task_cad_enabled' in knowledge.config:
             return knowledge.config['_task_cad_enabled']
         return cad_kind(state['question']) != 'kicad_revision' and design_enabled(state)
@@ -187,6 +198,16 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
     def retrieve(state):
         reads.results.clear()
         question = state["question"]
+        request = knowledge.config.get('_task_request') or question
+        plan = {}
+        if cad_kind(request) != 'kicad_revision':
+            if (requested_cad(request) or simulation_requested(request) or knowledge.config.get('_task_family')
+                    or re.search(r'方案|规划|设计|映射|信号调理|如何实现|怎么实现',request)):
+                plan = proposal(request) or {}
+            if not plan and not knowledge.config.get('goal_mode') and state.get('turns'):
+                plan = chain_followup(state['turns'][-1],question) or {}
+            if plan:
+                emit('topology_planned', plan=plan)
         messages = list(state.get("messages", []))
         # Keep the node name for pending checkpoints from earlier versions.
         if messages and messages[0].get("role") == "system":
@@ -202,7 +223,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                                                    state.get('active_design'))
         candidates = []
         direct = False
-        selection = needs_candidate_search(state) and not can_design(state)
+        selection = needs_candidate_search(state) and not plan and not can_design(state)
         emit("prepared", strategy="requirement_search" if selection else "model_selected_tools")
         if selection:
             arguments = {'query': question, 'limit': 12}
@@ -218,7 +239,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 (extra if path in paths else first).append(hit)
                 paths.add(path)
             candidates = (first + extra)[:4]
-        elif (not can_design(state) and not asks_for_candidate(question) and not requested_cad(question)
+        elif (not plan and not can_design(state) and not asks_for_candidate(question) and not requested_cad(question)
               and not DISPUTE.search(question) and not requested_methods(question)):
             previous = (state.get('turns') or [{}])[-1]
             scopes = [item['scope'] for item in question_plan(question) if item.get('scope')]
@@ -249,7 +270,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 'lookup_ids': [hit['id'] for hit in candidates], 'delivery_repairs': 0,
                 'support_required': False, 'support_retried': False, 'claim_result': {}, 'manual_request': {}, 'direct_request': {},
                 'unchecked_proposal': False,
-                'condition_memory': memory,
+                'condition_memory': memory, 'chain_plan': plan,
                 'active_design': memory['design'] if memory.get('explicit') and not (memory.get('ambiguous') or memory.get('conditional'))
                 else state.get('active_design'),
                 "usage": [], "designs": [], "reviews": [], "simulation": {},
@@ -262,6 +283,12 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
 
     def model(state):
         request = knowledge.config.get('_task_request') or state['question']
+        plan = state.get('chain_plan',{})
+        if (plan and not state['model_calls'] and not knowledge.config.get('goal_mode')
+                and not re.search(r'依据|手册|查|解释|对比|为什么|另外|同时|以及|还要|给出|列出|计算过程',request)
+                and (plan.get('error') or (re.search(r'只给方案|仅规划|只做规划',request)
+                                          and not wants_simulation(state) and not requested_cad(request)))):
+            return {'messages':[*state['messages'],{'role':'assistant','content':plan_summary(plan)}]}
         if (state['messages'][-1]['role']=='tool' and simulation_family(state)
                 and re.search(r'只(?:需|要)?(?:用 ngspice )?(?:仿真|模拟)|只给仿真结果', request, re.I)
                 and not re.search(r'解释|如何|为什么|比较|对比|以及|另外|查|手册|文件|同时|稳定性|带宽|纹波|相位|频率响应|失真', request)
@@ -322,7 +349,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                         '区分新建 TMP117 与续做已导入工程。不得用新工程替换既有设计。')
             if state.get('imported_project'):
                 context += '\n本会话已查看的工程名称（供继续操作）：' + json.dumps(state['imported_project'], ensure_ascii=False)
-        target = None if knowledge.config.get('goal_mode') else cad_target(state)
+        target = None if knowledge.config.get('goal_mode') or plan else cad_target(state)
         if target and target['origin'] != 'explicit':
             previous = target.get('design', {})
             prior_data = {'器件': 'TMP117', '原交付类型': previous.get('kind'),
@@ -331,6 +358,13 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             context += ('\n本轮承接同一会话的 TMP117 设计。按用户本轮交付要求调用生成工具，'
                         '沿用未变更的设计条件，必要时按新条件重新计算上拉。已有 PCB 且本轮要求重新生成工程时，使用 PCB 生成工具。\n'
                         + json.dumps(prior_data, ensure_ascii=False))
+        elif plan:
+            if plan.get('error'):
+                context += '\n本轮端点规划受阻，请说明缺口，不能另选模板或宣称生成。'+plan['error']
+            else:
+                context += ('\n已按原始端点自动计算候选，不再索要增益或顺序。说明标称假设和取舍。'
+                            '有出图或仿真请求时调用对应工具，只传 family=signal_chain。无回执不能声称已执行。\n'
+                            + json.dumps(plan,ensure_ascii=False))
         elif family_for(state)=='signal_chain' or simulation_family(state)=='signal_chain':
             context += '\n按用户指定顺序组合分压、一阶 RC 低通和同相放大或跟随。增益是放大级增益。确认供电、输入范围及各级目标，缺项再询问。'
         elif family_for(state):
@@ -409,6 +443,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         try:
             message = chat(compact_evidence(messages, references), {**knowledge.config, '_engineering': engineering, '_cad_enabled': cad,
                                       '_simulation_family':simulation_family(state), '_kicad_project': imported, '_topology_family':family_for(state), '_budget_context': True, '_final_answer': final_answer,
+                                      '_planned_chain':bool(plan.get('selected')),
                                       '_verify_before_display': wants_simulation(state) or engineering or lookup or bool(state.get('lookup_ids'))})
         except Exception:
             emit("model_error", metrics={"stage":stage,"latency_ms": round((time.monotonic() - started) * 1000, 2)})
@@ -473,6 +508,9 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 if attempts.get(signature, 0) >= 2:
                     raise ValueError('相同工具与参数已失败两次；请读取失败原因、调整参数或报告缺口，不再重复执行。')
                 emit('tool_started',name=name)
+                plan = state.get('chain_plan',{})
+                if plan and name in {'simulate_topology','build_topology_project'}:
+                    arguments = resolve_arguments(plan, arguments)
                 if name in {'simulate_topology','build_topology_project'} and wants_simulation(state):
                     problem = simulation_gap(knowledge.config.get('_task_request') or state['question'],
                                              family_for(state) or simulation_family(state))
@@ -521,17 +559,21 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                     family = simulation_family(state)
                     if not family or not isinstance(arguments, dict) or arguments.get('family') != family:
                         raise ValueError('本轮未请求此电路的独立仿真。')
-                    check_topology_inputs(knowledge.config.get('_task_request') or state['question'], arguments)
+                    if not plan:
+                        check_topology_inputs(knowledge.config.get('_task_request') or state['question'], arguments)
                     result = execute_tool(knowledge, name, arguments)
+                    if plan and result.get('simulation',{}).get('passed'):
+                        verify_transfer(plan['goal'], result['simulation']['measured'], measured=True)
                 elif name == 'build_topology_project':
                     if not isinstance(arguments,dict) or not family_for(state) or arguments.get('family') != family_for(state):
                         raise ValueError('生成器与用户要求的器件或拓扑不匹配，不能改用另一种电路。')
                     if review_required and missing_review(state['question'], reviews):
                         raise ValueError('请先核查有争议的设计条件。')
-                    check_topology_inputs(knowledge.config.get('_task_request') or state['question'], arguments)
+                    if not plan:
+                        check_topology_inputs(knowledge.config.get('_task_request') or state['question'], arguments)
                     ran_design=True
                     result = execute_tool(knowledge, name, arguments, context={
-                        'session_id': state.get('session_id'), 'simulation': wants_simulation(state)})
+                        'session_id': state.get('session_id'), 'simulation': wants_simulation(state), 'chain_plan':plan})
                     designs.append(result)
                     evidence.update({item['id']:item for item in result['evidence']})
                 elif name in KICAD_PROJECT_NAMES:
@@ -604,11 +646,20 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 "designs": state.get('designs',[]),
                 "circuit_reviews": state.get('reviews', []),
                 "completed_at": datetime.now(timezone.utc).isoformat()}
+        if state.get('chain_plan'):
+            turn['chain_plan'] = state['chain_plan']
         return {"answer": answer, "status": "completed", "turns": [*state.get("turns", []), turn]}
 
     def validate(state):
         draft = state['messages'][-1]['content']
         question = state['question']
+        plan = state.get('chain_plan',{})
+        if (plan and not any(d.get('status')=='verified' for d in state.get('designs',[]))
+                and re.search(r'(?:已经|已|成功)(?:完成|生成|导出|创建).{0,18}(?:PCB|工程|原理图|电路板)|'
+                              r'(?:ERC|DRC|PCB|工程|电路板|原理图).{0,10}(?:已生成|已完成|已通过|通过检查)',draft,re.I)):
+            reason = plan.get('error') or '本轮没有通过核验的工程，不能确认已生成。'
+            return {'messages':[*state['messages'][:-1],{'role':'assistant','content':reason}],
+                    'status':'validated','delivery_error':reason}
         receipt = state.get('simulation', {})
         if wants_simulation(state) and not receipt.get('passed') and (
                 receipt or re.search(r'仿真.{0,20}(?:完成|结果|通过|得到|显示|成功|测得)|已.{0,8}(?:仿真|运行.{0,3}ngspice)', draft, re.I)):

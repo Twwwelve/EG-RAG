@@ -88,9 +88,20 @@ class EngineeringGoals(unittest.TestCase):
                 [event['result'].get('error') for turn in result['rounds'] for event in turn['tools']]))
             return result
 
-        with patch.object(Knowledge,'read_url',return_value={'evidence':[{'id':'c'*24,'text':'isolated fixture'}]}):
+        with patch.object(Knowledge,'read_url',return_value={'evidence':[{'id':'c'*24,'text':'MCP6001R isolated fixture'}]}):
             with_simulation = (ROOT/'tools/kicad/10.0/bin/ngspice.dll').is_file()
             if with_simulation:
+                planned = task('生成一块 PCB，供电 5 V，把 0.4 到 2.4 V 的信号映射到 0.6 到 3.6 V，要求一阶低通截止频率 1 kHz，同时仿真。',[
+                    ('build_topology_project',dict(family='signal_chain'))])
+                gate = planned['gate']
+                self.assertEqual([b['kind'] for b in gate['blocks']],['lowpass','amplifier'])
+                self.assertAlmostEqual(gate['simulation']['measured']['output_max_v'],3.6,places=4)
+                self.assertEqual(gate['goal']['input_min_v'],.4)
+                planned['goal'] = planned['goal'].replace('3.6 V','3.8 V')
+                self.assertFalse(agent.gate(planned,kb)['passed'])
+                planned['goal'] = planned['goal'].replace('3.8 V','3.6 V')
+                DesignArtifacts(kb).file(gate['design_id'],'plan')[0].write_text('{}',encoding='utf8')
+                self.assertFalse(agent.gate(planned,kb)['passed'])
                 chain = task('生成一块 PCB，供电 5 V，输入 0.4 到 2.4 V，先分压到一半，再 RC 低通，截止频率 1 kHz，最后同相放大 3 倍，同时仿真。',[
                     ('build_topology_project',dict(family='signal_chain',supply_v=5,input_min_v=.4,input_max_v=2.4,
                        stages=['divider','lowpass','amplifier'],ratio=.5,gain=3,cutoff_hz=1000))])

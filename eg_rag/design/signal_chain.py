@@ -2,6 +2,7 @@
 import math
 
 from .m0 import validate_spec
+from .device_library import ACTIVE, PASSIVES, validate_binding
 
 E24 = (10,11,12,13,15,16,18,20,22,24,27,30,33,36,39,43,47,51,56,62,68,75,82,91)
 RESISTORS = tuple(x*d for d in (100,1000) for x in E24)
@@ -11,10 +12,10 @@ BLOCKS = {'divider','lowpass','amplifier'}
 
 def _validate(req):
     stages = req.get('stages')
-    if (not isinstance(stages,list) or not 2 <= len(stages) <= 3 or
+    if (not isinstance(stages,list) or not 1 <= len(stages) <= 3 or
             not all(isinstance(s,str) and s in BLOCKS for s in stages)
             or len(set(stages)) != len(stages) or 'amplifier' not in stages):
-        raise ValueError('需要一段同相放大或跟随，配合分压、RC 低通中的一项或两项，每段最多一次。')
+        raise ValueError('需要一段同相放大或跟随，可选分压、RC 低通，每段最多一次。')
     fields = {'supply_v','input_min_v','input_max_v','gain'}
     if 'divider' in stages:
         fields.add('ratio')
@@ -24,7 +25,8 @@ def _validate(req):
         raise ValueError('请按信号顺序提供 stages 和参数 '+', '.join(sorted(fields)))
     if any(type(req[k]) not in (int,float) or not math.isfinite(req[k]) for k in fields):
         raise ValueError('组合设计只接受有限数值。')
-    if not (1.8 <= req['supply_v'] <= 5.5 and .01 <= req['input_min_v'] < req['input_max_v'] <= 12
+    minimum,maximum = ACTIVE['amplifier'].supply
+    if not (minimum <= req['supply_v'] <= maximum and .01 <= req['input_min_v'] < req['input_max_v'] <= 12
             and 1 <= req['gain'] <= 11 and .05 <= req.get('ratio',.5) <= .95
             and 10 <= req.get('cutoff_hz',1000) <= 10000):
         raise ValueError('要求供电 1.8–5.5 V、输入 0.01–12 V 且上下限递增、级增益 1–11、分压 0.05–0.95、截止频率 10 Hz–10 kHz。')
@@ -81,7 +83,8 @@ def _select(req, stages):
         raise ValueError('标准元件组合无法同时满足分压误差 1% 和截止频率误差 5%。')
     _,values,calc = best
     factor = calc['ratio'] if 'divider' in stages[:stages.index('amplifier')] else 1
-    if req['input_min_v']*factor < .1 or req['input_max_v']*factor*actual_gain > req['supply_v']-.2:
+    card = ACTIVE['amplifier']
+    if req['input_min_v']*factor < card.input_floor or req['input_max_v']*factor*actual_gain > req['supply_v']-card.headroom:
         raise ValueError('运放级输入低于 0.1 V 或输出余量不足 0.2 V，请先检查分压位置、输入范围及级增益。')
     return values,calc
 
@@ -89,7 +92,7 @@ def _select(req, stages):
 def compose(req, card, source):
     stages = _validate(req)
     values,calc = _select(req,stages)
-    part,symbol,package,pins,sides = card
+    part,sides = card.part,card.sides
     components,blocks,layout,nets = [],[],{},{}
     def add(ref,lib,value,footprint,names,position,xy,connections):
         components.append(dict(ref=ref,symbol=lib,value=value,footprint=footprint,
@@ -102,9 +105,9 @@ def compose(req, card, source):
     def passive(kind,value,a,b,x,y,xy):
         count[kind]+=1
         ref = kind+str(count[kind])
-        footprint = ('Resistor_SMD:R' if kind=='R' else 'Capacitor_SMD:C')+'_0603_1608Metric'
-        add(ref,'Device:'+kind,f'{value:g}'+('nF' if kind=='C' else ''),footprint,
-            ['',''],(x,y),xy,[a,b])
+        device = PASSIVES[kind]
+        add(ref,device.symbol,f'{value:g}'+('nF' if kind=='C' else ''),device.footprint,
+            device.labels,(x,y),xy,[a,b])
         return ref
 
     add('J1','Connector_Generic:Conn_01x04','VDD_GND_VIN_OUT',
@@ -117,8 +120,8 @@ def compose(req, card, source):
         bx = 12+7*i
         if kind=='amplifier':
             fb = 'FB' if values['rg'] else out
-            add('U1',symbol,part,'Package_TO_SOT_SMD:'+package,pins,(x,72.39),(bx,12),
-                [out,'VDD',node,fb,'GND'])
+            add('U1',card.symbol,part,card.footprint,card.labels,(x,72.39),(bx,12),
+                card.connect(out=out,vdd='VDD',plus=node,minus=fb,gnd='GND'))
             refs = ['U1',passive('C',100,'VDD','GND',x+25.4,72.39,(bx-4,12))]
             if values['rg']:
                 refs.extend([passive('R',values['rg'],fb,'GND',x-12.7,110.49,(bx-1.8,7)),
@@ -141,6 +144,7 @@ def compose(req, card, source):
                 drawing_title='Signal chain / '+part,drawing_notes=notes,
                 sources=[{'url':source,'local_snapshot':'docs/topology-designs.md'}])
     validate_spec(spec)
+    validate_binding(spec, "signal_chain")
     return spec
 
 

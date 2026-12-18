@@ -49,7 +49,7 @@ Freerouting 来自官方 Windows 原生 CLI ZIP，下载 SHA-256 为 `2a93b15214
 .\.venv\Scripts\python.exe -m unittest discover -s checks -p design_chat_flow.py -v
 ```
 
-实测覆盖 1.7 V / 地址 0x48 / ALERT 未使用 / 28×24 mm，1.8 V / 400 kHz / therm / 默认板框，5 V / 400 kHz / 地址 0x4B / data-ready / 40×28 mm，以及地址 0x4A 的 ALERT 模式。日志及矩阵在 `runtime/pcb-validation` 和 `runtime/pcb-integration-checks.log`。删除走线后，真实 KiCad DRC 必须返回 5 并报告未连接；篡改焊盘网络必须被独立比较拒绝。
+实测覆盖 1.7 V / 地址 0x48 / ALERT 未使用 / 28×24 mm，1.8 V / 400 kHz / therm / 默认板框，5 V / 400 kHz / 地址 0x4B / data-ready / 40×28 mm，以及地址 0x4A 的 ALERT 模式。新回归默认使用临时目录，留存方式见[存储维护](maintenance.md)。历史日志及矩阵在 `runtime/pcb-validation` 和 `runtime/pcb-integration-checks.log`。删除走线后，真实 KiCad DRC 必须返回 5 并报告未连接；篡改焊盘网络必须被独立比较拒绝。
 
 DRC 通过只说明当前连接和几何规则检查通过。EMC、热设计、测温精度、制造组装及实物功能尚未验证，也没有对任意 PCB、其他器件或复杂机械约束作能力承诺。
 
