@@ -81,13 +81,14 @@ class PCBHTTPFlow(unittest.TestCase):
                 api_key_env='EG_FIXTURE_NONE',api_base_env='EG_FIXTURE_URL',model_env='EG_FIXTURE_MODEL')))
             Knowledge(config).index()
             pdf = example_pdf()
-            calls, receipts = [], []
+            calls = []
             def transport(req,**kwargs):
                 payload = json.loads(req.data)
                 last = payload['messages'][-1]
                 if last['role']=='tool':
-                    receipts.append(json.loads(last['content']))
                     msg = {'content':'已收到检查结果。'}
+                    if json.loads(last['content']).get('design_id'):
+                        msg['content'] += '\n引脚对应关系为 1 = VOUT、2 = VSS、3 = VIN+、4 = VIN−、5 = VDD。'
                 else:
                     name = 'simulate_topology' if not calls else 'build_topology_project'
                     self.assertIn(name,[t['function']['name'] for t in payload['tools']])
@@ -109,14 +110,25 @@ class PCBHTTPFlow(unittest.TestCase):
                     self.assertFalse(calls)
                     second = turn(request,'把截止频率改为 500 Hz，重新仿真。')
                     self.assertEqual(second['status'],'completed',second.get('error'))
-                    sim = receipts[0]['simulation']
+                    run_id = second['result']['run_id']
+                    log = json.loads((root/'runtime/runs'/f'{run_id}.json').read_text(encoding='utf8'))
+                    sim, = [e['result']['simulation'] for e in log['events']
+                            if e['kind']=='tool_result' and e['name']=='simulate_topology']
+                    self.assertEqual(request('/api/monitor/runs/'+run_id)['model_calls'],1)
                     self.assertTrue(sim['passed'])
                     self.assertEqual(sim['requirements']['cutoff_hz'],500)
                     self.assertAlmostEqual(sim['measured']['cutoff_hz'],500,delta=25)
+                    self.assertAlmostEqual(sim['target_error_percent']['cutoff_hz'],-.403,delta=.002)
+                    self.assertIn('相对目标 500 Hz 偏差为 -0.403%',second['result']['answer'])
+                    self.assertIn('相对标称阻容计算值 497.982 Hz',second['result']['answer'])
                     with patch.object(Knowledge,'read_url',side_effect=ImportError('onnxruntime_pybind11_state')):
                         interrupted = turn(request,'按这个方案生成 PCB。')
                     self.assertEqual(interrupted['status'],'failed')
                     self.assertIn('onnxruntime_pybind11_state',interrupted['error'])
+                    failed = request('/api/monitor')['runs'][0]
+                    self.assertEqual(failed['internal_retrieval_calls'],1)
+                    self.assertEqual(failed['retrieval_failures'],1)
+                    self.assertEqual(failed['empty_retrievals'],0)
                     self.assertEqual(request('/api/sessions/filter-board')['status'],'pending')
                 with web_client(config) as request:
                     job = turn(request)
@@ -129,11 +141,23 @@ class PCBHTTPFlow(unittest.TestCase):
                     self.assertEqual(design['evidence'][0]['retrieval']['strategy'],'adaptive')
                     monitor = request('/api/monitor/runs/'+job['result']['run_id'])
                     self.assertEqual(monitor['status'],'completed')
+                    self.assertTrue(monitor['pin_networks_applied'])
+                    self.assertNotIn('2 = VSS',monitor['answer'])
+                    self.assertIn('`U1.2` 接 `VDD`',monitor['answer'])
+                    self.assertIn('`U1.5` 接 `GND`',monitor['answer'])
                     self.assertEqual(monitor['tool_failures'],0)
+                    self.assertEqual((monitor['retrieval_calls'],monitor['direct_retrieval_calls'],
+                                      monitor['internal_retrieval_calls'],monitor['tool_calls']),(1,0,1,1))
+                    step, = [s for t in monitor['circuit_trace'] for s in t['steps'] if s.get('parent_tool')]
+                    self.assertEqual(step['parent_tool'],'build_topology_project')
+                    self.assertEqual(step['hits'][0]['id'],design['evidence'][0]['id'])
+                    self.assertFalse(step['cached'])
+                    self.assertGreater(step['dense_candidates'],0)
                     self.assertIn('build_topology_project',[t['name'] for t in monitor['tools']])
                     self.assertEqual(monitor['designs'][0]['design_id'],design['design_id'])
                     history = request('/api/sessions/filter-board')
                     self.assertEqual(history['status'],'completed')
+                    self.assertEqual(history['messages'][-1]['content'],monitor['answer'])
                     self.assertEqual(sum(m['role']=='user' for m in history['messages']),3)
                     self.assertEqual(history['messages'][-1]['designs'][0]['design_id'],design['design_id'])
                     base = '/api/designs/'+design['design_id']+'/files/'

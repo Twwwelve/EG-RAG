@@ -17,6 +17,34 @@ CAD_KINDS = {'tmp117_schematic','tmp117_pcb','topology_pcb','kicad_revision'}
 MODIFY = re.compile(r'修改|改线|重布线|重新布线|替换|移动|改为|改成|调整|编辑|更改|更新|改到|换成|改接|改阻值|重连|reroute|edit|modify', re.I)
 
 
+PIN_CLAIM = re.compile(
+    r'(?:引脚|管脚|脚位|\bpin\s*#?|[UJ]\d+\.)\s*\d+|\d+\s*(?:号\s*)?(?:引?脚|管脚)|'
+    r'(?<![\w.])\d+\s*(?:[=→:：(（]|接)\s*(?:V[A-Z]|GND|OUT|IN\b)|'
+    r'(?:VDD|VSS|VCC|GND)\s*(?:[=→:(（]|接)\s*\d+(?![.\d]|\s*[umμ]?V)', re.I)
+
+
+def bind_pin_networks(answer, designs):
+    """Replace freehand pin assignments with this build's checked connections."""
+    boards = [d for d in designs if d.get('status') == 'verified' and d.get('pin_networks')]
+    if not boards:
+        return answer
+    # Keep Markdown tables together so a removed header cannot leave unsafe rows behind.
+    blocks = re.findall(r'(?:^[ \t]*\|.*(?:\n|$))+|^.+(?:\n|$)|^\n', answer, re.M)
+    kept = []
+    for block in blocks:
+        text = re.sub(r'[*`_]', '', block)
+        if PIN_CLAIM.search(text) or (text.lstrip().startswith('|') and
+                re.search(r'引脚|管脚|脚位|\bpin\b|\|\s*\d+\s*\|\s*(?:VDD|VSS|GND|VCC)',text,re.I)):
+            continue
+        kept.append(block)
+    if len(kept) == len(blocks):
+        return answer
+    for board in boards:
+        pins = '，'.join(f'`{pin}` 接 `{net}`' for pin,net in sorted(board['pin_networks'].items()))
+        kept.append(f"\n\n**{board['title']} · 已核验的工程连接**\n\n{pins}。")
+    return ''.join(kept).strip()
+
+
 def simulation_requested(request):
     """An execution request, not an explanation of SPICE or a negative constraint."""
     if re.search(r'(?:不需要|无需|不用|不要|不做|不再|不要求|如何|怎么|什么是|解释)\s*(?:做|进行|运行|用)?\s*(?:ngspice|仿真)|仿真(?:原理|是什么|方法)', request, re.I):

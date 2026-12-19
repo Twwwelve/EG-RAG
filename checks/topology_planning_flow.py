@@ -1,5 +1,7 @@
 """Isolated goal routing, independent component checks and invalid design requests."""
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from copy import deepcopy
 from types import SimpleNamespace
@@ -83,10 +85,14 @@ class TopologyPlanning(unittest.TestCase):
 
     def test_mismatched_source_stops_before_output(self):
         plan = proposal(REQUEST)
-        fixture = Mock()
-        fixture.knowledge.read_url.return_value={'evidence':[{'text':'MCP6001 only'}]}
-        with self.assertRaisesRegex(ValueError,'未核实'):
-            DesignArtifacts.build_topology(fixture,plan['selected']['arguments'],'demo',plan=plan)
+        with TemporaryDirectory() as directory:
+            knowledge = Mock(config={},config_directory=Path(directory))
+            knowledge.read_url.return_value={'evidence':[{'text':'MCP6001 only'}]}
+            emit = Mock()
+            with self.assertRaisesRegex(ValueError,'未核实'):
+                DesignArtifacts(knowledge,emit).build_topology(plan['selected']['arguments'],'demo',plan=plan)
+            self.assertEqual(emit.call_args.kwargs['parent_tool'],'build_topology_project')
+            self.assertFalse((Path(directory)/'runtime/eg-rag-designs').exists())
 
     def test_followup_only_carries_explicit_changes(self):
         prev = dict(question=REQUEST,chain_plan=proposal(REQUEST))

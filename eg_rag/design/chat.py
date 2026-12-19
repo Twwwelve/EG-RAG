@@ -3,6 +3,7 @@ import json
 import sqlite3
 import subprocess
 import threading
+import time
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -36,11 +37,33 @@ FILES={
 
 
 class DesignArtifacts:
-    def __init__(self, knowledge):
+    def __init__(self, knowledge, emit=None):
         self.knowledge=knowledge
+        self.emit=emit
         self.workspace=knowledge.config.get('project_id','default')
         self.database=knowledge.config_directory/'runtime/design-artifacts.sqlite3'
         self.database.parent.mkdir(parents=True,exist_ok=True)
+
+    def _lookup(self, parent, name, **arguments):
+        """Observe a logical design read once, even when it fails before the tool returns."""
+        operation = self.knowledge.read_url if name == 'read_url' else self.knowledge.search
+        if not self.emit:
+            return operation(**arguments)
+        started = time.monotonic()
+        fields = {k: arguments[k] for k in ('query','part','page','strategy') if k in arguments}
+        def report(receipt):
+            self.emit('retrieval_result', parent_tool=parent, name=name, arguments=fields, result=receipt,
+                      latency_ms=round((time.monotonic()-started)*1000,2))
+        try:
+            result = operation(**arguments)
+        except Exception as exc:
+            report({'error': type(exc).__name__})
+            raise
+        hits = result.get('evidence', []) if name == 'read_url' else result
+        excerpts = [{**{k:h[k] for k in ('id','path','heading','page','line','retrieval') if k in h},
+                     'text':str(h.get('text',''))[:240]} for h in hits]
+        report({'evidence':excerpts,'cached':result.get('cached')} if name == 'read_url' else excerpts)
+        return result
 
     @contextmanager
     def connect(self):
@@ -79,7 +102,8 @@ class DesignArtifacts:
         rules=load_rules(self.knowledge.vault/CARD)
         req=normalize(arguments,rules)
         self.knowledge.index()
-        evidence=self.knowledge.search('TMP117',part='TMP117',path=CARD,strategy='bm25',limit=8)
+        evidence=self._lookup('build_tmp117_pcb' if generate_pcb else 'build_tmp117_schematic',
+                              'search_knowledge',query='TMP117',part='TMP117',path=CARD,strategy='bm25',limit=8)
         if not evidence:raise ValueError('无法检索到 TMP117 已核验设计规则，请同步知识库后重试。')
         python=ROOT/'.venv-eda/Scripts/python.exe'
         if not python.is_file():raise ValueError('EDA 环境未准备好：缺少 .venv-eda。请先按 M0 文档配置本机工具。')
@@ -155,7 +179,6 @@ class DesignArtifacts:
         return self.public(record)
 
     def build_topology(self, arguments, session_id, *, simulation=False, plan=None):
-        import time
         from .topologies import specification, URLS
         started=time.monotonic()
         spec=specification(**arguments)
@@ -166,12 +189,12 @@ class DesignArtifacts:
             verify_transfer(plan['goal'], spec['calculations'])
         if plan:
             part = plan['device']['part']
-            source = self.knowledge.read_url(URLS[arguments['family']],
+            source = self._lookup('build_topology_project','read_url',url=URLS[arguments['family']],
                 query=part+' pin configuration supply voltage',limit=6)
             if not any(part in ''.join(hit.get('text','').upper().split()) for hit in source['evidence']):
                 raise ValueError('本轮手册片段未核实 '+part+' 具体型号，暂不生成工程。')
         else:
-            source=self.knowledge.read_url(URLS[arguments['family']],page=1,limit=3)
+            source=self._lookup('build_topology_project','read_url',url=URLS[arguments['family']],page=1,limit=3)
         if not source['evidence']:
             raise ValueError('未能读取该型号手册。')
         base=Path(self.knowledge.config.get('project_directory') or self.knowledge.config_directory/'runtime')
@@ -198,6 +221,9 @@ class DesignArtifacts:
                           assumptions=['理想输入源、高阻负载，使用标称阻容。分压比计入前级滤波电阻。'],
                           not_validated=['元件容差、带宽、驱动能力、实物性能与制造验收'])
         record['checks']['passed']=passed
+        if passed:
+            record['pin_networks'] = {pin:net for net,pins in spec['nets'].items() for pin in pins
+                                      if pin.startswith(('U','J'))}
         if not passed:
             record['error'] = record['pcb'].get('stage_error') or (
                 f'EDA 生成或核验未通过，退出码 {process.returncode}。详见工程内的 build.log 和 reports。')

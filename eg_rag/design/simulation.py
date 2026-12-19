@@ -101,6 +101,7 @@ def simulate(request, directory=None):
         if 'cutoff_hz' in req:
             errors['cutoff_hz'] = measured['cutoff_hz']/req['cutoff_hz']-1
         report['relative_errors'] = errors
+        report['target_error_percent'] = {k:100*v for k,v in errors.items()}
         passed &= abs(errors['gain']) <= .021 and abs(errors.get('cutoff_hz',0)) <= .05
     if 'limit_ns' in report:
         passed &= measured['rise_ns'] <= report['limit_ns']
@@ -122,6 +123,10 @@ def summary(report):
                 f"{m['output_min_v']:.6g} V 和 {m['output_max_v']:.6g} V")
         if 'cutoff_hz' in m:
             text += f"，截止频率 {m['cutoff_hz']:.6g} Hz"
+            target = report['requirements']['cutoff_hz']
+            nominal = report['expected']['cutoff_hz']
+            text += (f"。相对目标 {target:g} Hz 偏差为 {m['cutoff_hz']/target-1:+.3%}，"
+                     f"相对标称阻容计算值 {nominal:.6g} Hz 偏差为 {m['cutoff_hz']/nominal-1:+.5%}")
     else:
         text = f"上升时间 {m['rise_ns']:.5g} ns，限值 {report['limit_ns']} ns"
     return f"ngspice 简化仿真得到{text}。{report['model']}这是等效电路结果，未使用厂商芯片模型。"

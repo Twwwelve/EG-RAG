@@ -214,6 +214,7 @@ def search(kb, query, limit, part='', path=None, page=None):
             evidence['device_context']={k:v for k,v in metadata[row['id']].items() if k!='context'}
             evidence['retrieval']={'strategy':'adaptive','filters':filters,'warnings':warnings[row['id']],
                                    'eligible_chunks':len(eligible),'reranked':reranked,
+                                   'lexical_candidates':len(lexical),'dense_candidates':len(dense),
                                    'scoring_excerpt_chars':800 if reranked else None,
                                    'latency_ms':round((time.monotonic()-started)*1000,2)}
             if fallback:

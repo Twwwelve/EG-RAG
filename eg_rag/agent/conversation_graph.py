@@ -13,7 +13,7 @@ from ..tools.registry import KICAD_PROJECT_NAMES, execute_tool, tool_failed
 from ..memory.conditions import Conditions, FIELDS
 from .turn_reuse import TurnReads
 from .application_checks import check_application, topic_for
-from .cad_capabilities import cad_kind, check_revision_inputs, check_topology_inputs, simulation_gap, simulation_requested, topology_family
+from .cad_capabilities import bind_pin_networks, cad_kind, check_revision_inputs, check_topology_inputs, simulation_gap, simulation_requested, topology_family
 from .analog_goal import followup as chain_followup, plan_summary, proposal, resolve_arguments
 from ..design.planning import verify_transfer
 from .harness import DISPUTE, cad_target, design_enabled, needs_candidate_search, requested_cad, request_context, reconcile_citations, needs_engineering_context
@@ -289,8 +289,12 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 and (plan.get('error') or (re.search(r'只给方案|仅规划|只做规划',request)
                                           and not wants_simulation(state) and not requested_cad(request)))):
             return {'messages':[*state['messages'],{'role':'assistant','content':plan_summary(plan)}]}
+        repeat_simulation = plan and re.fullmatch(
+            r'\s*(?:请)?(?:把|将)?(?:截止频率|增益|供电(?:电压)?)\s*(?:改为|改成|调整为|设为)\s*'
+            r'\d+(?:\.\d+)?\s*(?:[km]?Hz|V|倍)?[，,。\s]*(?:重新|再)(?:运行|做|跑)?(?:一次)?仿真[。！!\s]*',
+            request,re.I)
         if (state['messages'][-1]['role']=='tool' and simulation_family(state)
-                and re.search(r'只(?:需|要)?(?:用 ngspice )?(?:仿真|模拟)|只给仿真结果', request, re.I)
+                and (repeat_simulation or re.search(r'只(?:需|要)?(?:用 ngspice )?(?:仿真|模拟)|只给仿真结果', request, re.I))
                 and not re.search(r'解释|如何|为什么|比较|对比|以及|另外|查|手册|文件|同时|稳定性|带宽|纹波|相位|频率响应|失真', request)
                 and not state.get('review_required') and not state.get('delivery_repairs')
                 and not state.get('lookup_ids') and not state.get('reviews') and not state.get('designs')):
@@ -369,6 +373,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             context += '\n按用户指定顺序组合分压、一阶 RC 低通和同相放大或跟随。增益是放大级增益。确认供电、输入范围及各级目标，缺项再询问。'
         elif family_for(state):
             context += '\n可用 build_topology_project 生成指定范围内的同相放大器、3.3V LDO、I²C 温度外设。无法确定目标时先询问具体器件和所需产物。'
+        if any(d.get('pin_networks') for d in state.get('designs',[])):
+            context += '\n本轮工程接线以核验通过的 pin_networks 为准。不要自行从多型号手册重排引脚。用户未询问接线时省略引脚表。'
         if wants_simulation(state):
             if family_for(state):
                 context += '\n本次 build_topology_project 同时运行简化 ngspice 仿真，按 simulation 回执报告数值和假设。'
@@ -444,7 +450,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             message = chat(compact_evidence(messages, references), {**knowledge.config, '_engineering': engineering, '_cad_enabled': cad,
                                       '_simulation_family':simulation_family(state), '_kicad_project': imported, '_topology_family':family_for(state), '_budget_context': True, '_final_answer': final_answer,
                                       '_planned_chain':bool(plan.get('selected')),
-                                      '_verify_before_display': wants_simulation(state) or engineering or lookup or bool(state.get('lookup_ids'))})
+                                      '_verify_before_display': wants_simulation(state) or engineering or lookup or bool(state.get('lookup_ids') or state.get('designs'))})
         except Exception:
             emit("model_error", metrics={"stage":stage,"latency_ms": round((time.monotonic() - started) * 1000, 2)})
             raise
@@ -550,7 +556,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                             raise ConditionMismatch(f'{field} 与已确认设计条件冲突，应为 {item["value"]} {item["unit"]}。')
                         arguments[field] = item['value']
                     ran_design = True
-                    result=execute_tool(knowledge,name,arguments,context={'session_id':state.get('session_id')})
+                    result=execute_tool(knowledge,name,arguments,context={'session_id':state.get('session_id'), 'emit':emit})
                     if condition_versions:
                         result = {**result, 'condition_snapshot': {'design': memory['design'], 'versions': condition_versions}}
                     if result.get('design_id'):designs.append(result)
@@ -573,7 +579,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                         check_topology_inputs(knowledge.config.get('_task_request') or state['question'], arguments)
                     ran_design=True
                     result = execute_tool(knowledge, name, arguments, context={
-                        'session_id': state.get('session_id'), 'simulation': wants_simulation(state), 'chain_plan':plan})
+                        'session_id': state.get('session_id'), 'simulation': wants_simulation(state), 'chain_plan':plan, 'emit':emit})
                     designs.append(result)
                     evidence.update({item['id']:item for item in result['evidence']})
                 elif name in KICAD_PROJECT_NAMES:
@@ -637,7 +643,12 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 else state.get('simulation', {})}
 
     def finish(state):
-        answer = state["messages"][-1]["content"]
+        last = state["messages"][-1]
+        answer = bind_pin_networks(last['content'], state.get('designs', []))
+        update = {}
+        if answer != last['content']:
+            emit('pin_networks_applied')
+            update['messages'] = [*state['messages'][:-1],{**last,'content':answer}]
         turn = {"question": state["question"], "answer": answer,
                 "delivery_error": state.get('delivery_error', ''),
                 "message_index": len(state["messages"]) - 1,
@@ -648,7 +659,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 "completed_at": datetime.now(timezone.utc).isoformat()}
         if state.get('chain_plan'):
             turn['chain_plan'] = state['chain_plan']
-        return {"answer": answer, "status": "completed", "turns": [*state.get("turns", []), turn]}
+        return {**update, "answer": answer, "status": "completed", "turns": [*state.get("turns", []), turn]}
 
     def validate(state):
         draft = state['messages'][-1]['content']

@@ -174,7 +174,7 @@ def execute_tool(knowledge, name, arguments, *, context=None):
     if name == 'build_topology_project':
         from ..design.chat import DesignArtifacts
         context = context or {}
-        return DesignArtifacts(knowledge).build_topology(arguments, context.get('session_id'),
+        return DesignArtifacts(knowledge, context.get('emit')).build_topology(arguments, context.get('session_id'),
                                                          simulation=context.get('simulation', False),
                                                          plan=context.get('chain_plan'))
     if name == 'search_manufacturer':
@@ -194,7 +194,9 @@ def execute_tool(knowledge, name, arguments, *, context=None):
                             context.get('question', ''), context.get('condition_memory'))
     if name in {'build_tmp117_schematic','build_tmp117_pcb'}:
         from ..design.chat import DesignArtifacts
-        return DesignArtifacts(knowledge).build(arguments,session_id=(context or {}).get('session_id'),generate_pcb=name=='build_tmp117_pcb')
+        context = context or {}
+        return DesignArtifacts(knowledge, context.get('emit')).build(
+            arguments,session_id=context.get('session_id'),generate_pcb=name=='build_tmp117_pcb')
     if name in KICAD_PROJECT_NAMES:
         from ..design.imported_project import ImportedProjects
         store = ImportedProjects(knowledge)

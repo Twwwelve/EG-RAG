@@ -5,7 +5,7 @@
   const percent = n => n == null ? '—' : `${(n*100).toFixed(1)}%`;
   const statuses = {completed:'完成',failed:'失败',running:'执行中',queued:'等待中',interrupted:'中断',skipped:'未评审'};
   const qualityNames = {pass:'自动检查通过',warning:'风险提示',fail:'发现冲突',unassessed:'尚未评估'};
-  const version = r => JSON.stringify([r.status,r.automatic_review]);
+  const version = r => JSON.stringify([r.status,r.automatic_review,r.retrieval_calls,r.tool_calls,r.model_calls]);
   function error(message='') { $('#monitor-error').textContent=message; $('#monitor-error').classList.toggle('hidden',!message); }
   function cards(values) {
     const target=$('#monitor-summary'); target.replaceChildren();
@@ -50,13 +50,18 @@
       item.append(element('summary','',`${label} · ${claim.text}`),element('p','',claim.reason));
       if(claim.quote) item.append(element('p','',`[${claim.evidence_id}] ${claim.quote}`)); box.append(item);
     }
+    if(run.retrieval_calls) {
+      const split=run.internal_retrieval_calls==null?'':` · 直接 ${run.direct_retrieval_calls} · 工程内部 ${run.internal_retrieval_calls}`;
+      box.append(element('p','monitor-note',`检索 ${run.retrieval_calls} 次${split} · 未命中 ${run.empty_retrievals}`+
+        (run.retrieval_failures?` · 失败 ${run.retrieval_failures}`:'')));
+    }
     for(const turn of run.circuit_trace||[]) {
       const panel=element('details','case-hits');
       const lookups=turn.steps.filter(s=>s.name==='search_knowledge').length;
       const online=turn.steps.filter(s=>s.name==='read_url').length;
       const reads=turn.steps.filter(s=>s.name==='read_evidence').length;
       const title=turn.round ? `模型第 ${turn.round} 轮${turn.final_answer?' · 最终答复':''}` : '编排预检';
-      panel.append(element('summary','',[title,turn.model,lookups && `知识库 ${lookups} 次`,online && `在线读取 ${online} 次`,reads && `回读 ${reads} 次`].filter(Boolean).join(' · ')));
+      panel.append(element('summary','',[title,turn.model,lookups && `知识库 ${lookups} 次`,online && `资料读取 ${online} 次`,reads && `回读 ${reads} 次`].filter(Boolean).join(' · ')));
       for(const step of turn.steps) {
         if(step.name==='review_circuit_claim') {
           panel.append(element('strong','',step.method||'电路核查'));
@@ -73,8 +78,16 @@
             panel.append(element('pre','quality-answer',fields.join('\n')));
           }
         } else {
-          const action={search_knowledge:'知识库',read_url:'在线读取',read_evidence:'回读'}[step.name];
+          const action={search_knowledge:'知识库',read_url:'资料读取',read_evidence:'回读'}[step.name];
           panel.append(element('strong','',[action||step.name,step.query||step.chunk_id].filter(Boolean).join(' · ')));
+          const origin={build_topology_project:'拓扑工程',build_tmp117_pcb:'PCB 生成',build_tmp117_schematic:'原理图生成'}[step.parent_tool];
+          const info=[origin||step.parent_tool,step.reused?'本轮复用':step.cached===true?'文档缓存':step.cached===false?'新下载':null,
+            step.strategy,step.lexical_candidates!=null&&`关键词候选 ${step.lexical_candidates}`,
+            step.dense_candidates!=null&&`向量候选 ${step.dense_candidates}`,
+            step.reranked>0?`重排 ${step.reranked} 条`:step.reranked===0?'未重排':null,
+            step.latency_ms!=null&&`${number(step.latency_ms)} ms`].filter(Boolean);
+          if(info.length) panel.append(element('p','monitor-note',info.join(' · ')));
+          if(step.fallback) panel.append(element('p','quality-alert','检索组件不可用，已降级'));
           if(step.part) panel.append(element('p','',`型号条件 · ${step.part}`));
           for(const hit of step.hits) {
             const location=[hit.path,hit.heading,hit.page && `第 ${hit.page} 页`,hit.id && `[${hit.id}]`].filter(Boolean).join(' · ');
@@ -86,6 +99,7 @@
       }
       box.append(panel);
     }
+    if(run.pin_networks_applied) box.append(element('p','monitor-note','已用核验通过的工程网络替换引脚说明'));
     const sources=element('details','case-hits'); sources.append(element('summary','',`本轮引用证据 · ${run.evidence?.length||0}`));
     for(const source of run.evidence||[]) sources.append(element('p','',`${source.path||source.title||''} · ${source.heading||''} [${source.id}]`),element('pre','quality-answer',source.text||''));
     box.append(sources);
@@ -106,6 +120,7 @@
         ['证据支持度',percent(s.automatic_faithfulness)],['回答相关性',percent(s.automatic_relevance)],
         ['等待 / 评估失败',`${s.pending_reviews} / ${s.failed_reviews}`],['Agent Tokens',number(s.usage.total_tokens)],
         ['评估 Tokens（额外）',number(s.review_tokens)],['引用 ID 有效率',percent(s.citation_validity)],
+        ['检索总数 / 其中工程内部',`${number(s.retrieval_calls)} / ${number(s.internal_retrieval_calls)}`],['检索未命中率',percent(s.empty_retrieval_rate)],
         ['运行成功率',percent(s.success_rate)],['P50 / P95 响应',`${number(s.p50_latency_ms==null?null:s.p50_latency_ms/1000)} / ${number(s.p95_latency_ms==null?null:s.p95_latency_ms/1000)} s`]]);
       renderTrends(); renderAlerts();
       renderRuns(snapshot.runs);

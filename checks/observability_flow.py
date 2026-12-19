@@ -84,6 +84,43 @@ class ObservabilityFlow(unittest.TestCase):
         self.assertEqual(steps[0]['hits'][0]['page'],6)
         self.assertEqual(steps[2]['error'],'HTTP 404')
 
+    def test_design_reads_count_once_without_inflating_tool_calls(self):
+        cached = {'cached':True,'evidence':[{'id':'ref','retrieval':{
+            'strategy':'engineering_bm25','fallback':'native_dependency_unavailable','reranked':0}}]}
+        events = [
+            {'kind':'model_started'},
+            {'kind':'tool_result','name':'read_url','result':cached},
+            {'kind':'retrieval_reused','name':'read_url'},
+            {'kind':'tool_result','name':'read_url','result':cached},
+            {'kind':'retrieval_result','parent_tool':'build_topology_project','name':'read_url','result':cached},
+            {'kind':'tool_result','name':'build_topology_project','result':cached},
+            {'kind':'retrieval_result','parent_tool':'build_tmp117_pcb','name':'search_knowledge','result':[]},
+            {'kind':'tool_result','name':'build_tmp117_pcb','result':{'error':'no evidence'}}]
+        for event in events:
+            event['time']='2026-01-01T10:00:00'
+        self.monitor.record_run({'run_id':'nested','status':'completed','events':events})
+        run=self.monitor.run('nested')
+        self.assertEqual((run['tool_calls'],run['tool_failures']),(4,1))
+        self.assertEqual((run['retrieval_calls'],run['direct_retrieval_calls'],run['internal_retrieval_calls']),(4,2,2))
+        self.assertEqual((run['empty_retrievals'],run['retrieval_failures'],run['retrieval_fallbacks']),(1,0,2))
+        steps=run['circuit_trace'][0]['steps']
+        self.assertTrue(steps[1]['reused'])
+        self.assertTrue(steps[2]['cached'])
+        self.assertEqual(steps[2]['parent_tool'],'build_topology_project')
+        self.assertEqual(self.monitor.dashboard()['summary']['empty_retrieval_rate'],.25)
+        self.assertTrue(any('降级' in a['reason'] for a in run['quality']['alerts']))
+
+    def test_verified_pin_table_is_taken_from_the_current_design(self):
+        from eg_rag.agent.cad_capabilities import bind_pin_networks
+        design={'status':'verified','title':'Board','pin_networks':{'U3.1':'GND','U3.4':'VCC'}}
+        draft='VDD = 5 V\n| Pin | Net |\n|---|---|\n|1|VCC|\n|4|GND|\n其余检查通过。'
+        fixed=bind_pin_networks(draft,[design])
+        self.assertNotIn('|1|VCC|',fixed)
+        self.assertIn('`U3.1` 接 `GND`',fixed)
+        self.assertIn('VDD = 5 V',fixed)
+        self.assertIn('其余检查通过',fixed)
+        self.assertEqual(bind_pin_networks(draft,[]),draft)
+
     def test_rejected_calculation_and_automatic_search_remain_distinct(self):
         trace = circuit_trace([
             {'kind': 'tool_result', 'name': 'search_knowledge', 'result': []},
