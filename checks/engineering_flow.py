@@ -10,6 +10,28 @@ from retrieval_flow import Encoder, Ranker
 
 
 class EngineeringFlow(unittest.TestCase):
+    def test_each_ranker_contributes_to_final_order(self):
+        """Contradict lexical and vector scores to detect bypassed ranking steps."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'notes').mkdir()
+            (root/'notes/lexical.md').write_text('bypass bypass',encoding='utf8')
+            (root/'notes/semantic.md').write_text('capacitor',encoding='utf8')
+            fixture = root/'fixture.json'
+            fixture.write_text(json.dumps({'vault':'notes','database':'runtime/index.db'}))
+            kb = Knowledge(fixture)
+            kb.index()
+            self.assertEqual([h['path'] for h in kb.search('bypass',strategy='bm25')],['lexical.md'])
+            with patch('eg_rag.tools.retrieval.encoder',return_value=Encoder()), \
+                    patch('eg_rag.tools.retrieval.reranker',return_value=Ranker()) as rerank:
+                simple = kb.search('bypass',strategy='adaptive')
+                self.assertEqual([h['path'] for h in simple],['lexical.md','semantic.md'])
+                rerank.assert_not_called()
+                complex_hits = kb.search('compare bypass',strategy='adaptive')
+                rerank.assert_called_once()
+                self.assertEqual([h['path'] for h in complex_hits],['semantic.md','lexical.md'])
+                self.assertEqual(complex_hits[0]['retrieval']['reranked'],2)
+
     def test_native_reranker_failure_preserves_fused_candidates(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

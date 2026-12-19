@@ -2,6 +2,8 @@
 
 2026-12-01 的源码范围、故障清单和验证结果见 [项目审查与修复](project-audit.md)。
 
+2026-12-20 的 [PDF 检索、会话恢复和 PCB 工程下载复测](agent-chain-check.md)记录了 DLL 问题的复现条件、隔离测试命令、实际 EDA 结果与监控计数限制。
+
 ## 源码分层与迁移
 
 仓库根目录保留默认安装入口 `requirements.txt` 和公开配置模板 `config.example.json`。可选依赖按用途放在 `requirements/`。固定题集在 `checks/cases/`，原厂资料的内置清单在 `knowledge-pack/cloud-sources.json`。已有的配置旁自定义清单仍用于批量导入，命令也可通过 `--manifest` 显式指定。

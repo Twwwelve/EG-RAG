@@ -62,6 +62,13 @@ prepare()
 import fastembed
 import onnxruntime
 assert 'CPUExecutionProvider' in onnxruntime.get_available_providers()
+# Exercise the native CPU backend using the bundled multiplication sample, no weights.
+import numpy as np
+from onnxruntime.datasets import get_example
+session = onnxruntime.InferenceSession(get_example('mul_1.onnx'),providers=['CPUExecutionProvider'])
+x = np.arange(6,dtype=np.float32).reshape(3,2)
+out, = session.run(None,{session.get_inputs()[0].name:x})
+np.testing.assert_array_equal(out,[[0,2],[6,12],[20,30]])
 """
                 result = subprocess.run([sys.executable,'-B','-X','utf8','-c',program,str(path),mode],
                                         cwd=ROOT,capture_output=True,timeout=60)
