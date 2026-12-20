@@ -1,0 +1,204 @@
+"""One delivery boundary for CAD, simulation and source-backed calculations.
+
+Render typed fields from each receipt, so a dimensionally correct number from
+a different stage, component or design cannot authorize an unrelated claim.
+"""
+import math
+import re
+from dataclasses import dataclass, asdict
+
+from ..design.simulation import summary
+from ..tools.calculation_inputs import FIELDS
+from ..tools.circuit_review import calculate
+from ..tools.answer_checks import candidate_receipt, recommendation_text
+
+
+@dataclass(frozen=True)
+class Fact:
+    source: str
+    field: str
+    value: object
+    unit: str = ''
+
+    def text(self):
+        value = f'{self.value:.8g}' if type(self.value) is float else str(self.value)
+        return (value+' '+self.unit).strip()
+
+
+# Units are schema metadata, never taken from generated text.
+UNITS = {'v':'V','mv':'mV','ma':'mA','mw':'mW','pf':'pF','hz':'Hz','khz':'kHz',
+         'ohms':'Ω','ohm':'Ω','ns':'ns','c':'°C','gain':'倍','ratio':'','address':''}
+LABEL = {'supply_v':'供电','input_min_v':'输入下限','input_max_v':'输入上限','output_v':'输出',
+         'load_ma':'负载','bus_pf':'总线电容','speed_khz':'速率','i2c_speed_hz':'速率',
+         'pullup_ohms':'上拉','max_rise_ns':'最大上升时间','gain':'增益','nominal_gain':'标称增益',
+         'cutoff_hz':'截止频率','load_loss_mw':'负载压差功耗','headroom_v':'输入输出压差',
+         'address':'地址','feedback_ohms':'反馈电阻','ratio':'分压比','stage_gain':'级增益',
+         'bus_capacitance_pf':'总线电容','rc_resistance_ohm':'等效电阻'}
+
+
+def _fields(source, values):
+    return [Fact(source,k,v,UNITS[k.split('_')[-1]]) for k,v in values.items()
+            if k in LABEL and v is not None]
+
+
+def _simulation(receipt, facts):
+    if not receipt.get('passed'):
+        raise ValueError('没有通过核验的仿真回执')
+    expected, measured = receipt['expected'], receipt['measured']
+    if set(measured)!=set(expected) or not all(
+            math.isclose(measured[k],v,rel_tol=.001,abs_tol=1e-9) and math.isfinite(v)
+            for k,v in expected.items()):
+        raise ValueError('仿真测量与标称计算不一致')
+    for key in ('requirements','expected','measured'):
+        for k,v in receipt[key].items():
+            if type(v) in (float,int):
+                facts.append(Fact('ngspice.'+key,k,v,UNITS[k.split('_')[-1]]))
+    for key,percent in receipt.get('target_error_percent',{}).items():
+        req = receipt['requirements']
+        target = req[key] * (req.get('ratio',1) if key=='gain' else 1)
+        if not math.isclose(percent,100*(measured[key]/target-1),abs_tol=1e-8):
+            raise ValueError('目标偏差与测量值不一致')
+        facts.append(Fact('ngspice.target_error',key,percent,'%'))
+    return summary(receipt)
+
+
+def _project(board, facts, knowledge):
+    source = board['fact_sources']
+    manual = source['manual']
+    refs = {name for name,value in board['component_values'].items() if value==manual.get('part')}
+    ref = board['design_id']+'/'+source['netlist_sha256']
+    if knowledge is not None:
+        from ..design.chat import DesignArtifacts
+        from ..integrations.kicad import digest
+        store = DesignArtifacts(knowledge)
+        original = store.get(board['design_id'])
+        for field in ('session_id','status','component_values','pin_networks','requirements','calculations',
+                      'fact_sources','checks','pcb','simulation'):
+            if board.get(field)!=original.get(field):
+                raise ValueError('工程回执与留存版本不一致')
+        xml,_ = store.file(board['design_id'],'netlist')
+        if digest(xml)!=source['netlist_sha256']:
+            raise ValueError('网表已变化')
+    if not board['checks'].get('netlist_passed') or not board['checks'].get('passed'):
+        raise ValueError('网表未通过核验')
+    lines = [f"已生成并核验 **{board['title']}**。"]
+    for label,field in [('设计条件','requirements'),('标称计算','calculations')]:
+        items = _fields(ref+'/'+field,board[field])
+        facts.extend(items)
+        if items:
+            lines.append(label+'为'+'，'.join(LABEL[f.field]+' '+f.text() for f in items)+'。')
+    parts = []
+    for name,value in board['component_values'].items():
+        if name.startswith('J'):
+            continue
+        unit = {'R':'Ω','C':'F','L':'H'}.get(name[0],'')
+        m = re.fullmatch(r'(\d+(?:\.\d+)?)([pnuµμmkM]?)(Ω|F|H)?',value)
+        if m and unit:
+            if m[3] and m[3]!=unit:
+                raise ValueError('元件量纲与网表类型不一致 '+name)
+            value,unit = m[1],m[2].replace('u','µ')+unit
+        else:
+            unit = ''
+        part = Fact(ref,name,value,unit)
+        facts.append(part)
+        parts.append(f'{name} = {part.text()}')
+    lines.append('网表元件值为 '+'，'.join(parts)+'。')
+    if manual['status']=='matched':
+        hit = next((h for h in board['evidence'] if h['id']==manual['source_id']
+                    and h.get('document_hash')==manual['document_hash'] and h.get('page')==manual['page']),None)
+        if not hit or (knowledge is not None and knowledge.read(hit['id'])['document_hash']!=manual['document_hash']):
+            raise ValueError('手册版本或引脚表证据已变化')
+        if not refs or any(f'{name}.{pad}' not in board['pin_networks'] for name in refs for pad in manual['functions']):
+            raise ValueError('手册引脚缺少对应的工程网络')
+        lines.append(f"引脚功能按 {manual['part']} 的 {manual['column']} 列核对，见手册第 {manual['page']} 页 [{hit['id']}]。")
+    else:
+        lines.append(manual['reason']+'。以下只说明工程接线，手册对应关系待核实。')
+    pins = []
+    for pin,net in sorted(board['pin_networks'].items()):
+        facts.append(Fact(ref,pin,net))
+        name,pad = pin.split('.')
+        role = manual.get('functions',{}).get(pad) if name in refs else None
+        if role:
+            facts.append(Fact(manual['source_id'],pin,role))
+        connection = f'`{pin}` 接 `{net}`' if net!='NC' else f'{pin} 未连接'
+        pins.append(connection+(f'（{role}）' if role else ''))
+    lines.append('，'.join(pins)+'。')
+    checks, pcb = board['checks'],board.get('pcb')
+    lines.append(f"网表一致，ERC 错误 {checks['erc_errors']}，警告 {checks['erc_warnings']}。")
+    if pcb:
+        if not pcb.get('passed') or not pcb.get('pad_netlist_passed'):
+            raise ValueError('焊盘网络未通过核验')
+        lines.append(f"焊盘网络一致，DRC 错误 {pcb['drc_errors']}，警告 {pcb['drc_warnings']}，未连接 {pcb['unconnected_count']}。仅覆盖已启用规则。")
+    if board.get('simulation'):
+        if (board['simulation'].get('netlist_sha256')!=source['netlist_sha256'] or
+                board['simulation']['requirements']!=board['requirements']):
+            raise ValueError('仿真使用的网络或条件与工程不一致')
+        lines.append(_simulation(board['simulation'],facts))
+    if board.get('blocks') or not board['calculations']:
+        lines.extend(board.get('assumptions',[]))
+    lines.append('尚未验证'+'、'.join(board['not_validated'])+'。')
+    return '\n\n'.join(lines)
+
+
+def _calculation(review,evidence,facts,question):
+    key = review['source_id']
+    hit = evidence.get(key)
+    if not hit or not hit.get('document_hash') or hit['document_hash']!=review['document_hash'] or not review['quote'] or review['quote'] not in hit['text']:
+        raise ValueError('计算依据与本轮来源不一致')
+    for case,calc in [('baseline',review['calculation']),('candidate',review.get('candidate',{}).get('calculation'))]:
+        if not calc:
+            continue
+        if calculate(calc['method'],calc['inputs'])!=calc:
+            raise ValueError('计算结果、输入或单位与复算不一致')
+        origin = key+'/'+calc['method']+'/'+case
+        args = [Fact(origin,k,v,FIELDS[k][1]) for k,v in calc['inputs'].items()]
+        out = [Fact(origin,k,v,calc['result_units'][k]) for k,v in calc['result'].items()]
+        facts.extend(args+out)
+    if 'candidate' in review:
+        baseline = review['calculation']
+        if candidate_receipt(baseline['method'],baseline['inputs'],review['candidate']['changes'],
+                             question,calculate)!=review['candidate']:
+            raise ValueError('候选方案或限值方向与复算不符')
+        return recommendation_text([review]).replace(f'[{key}]','') + f'\n资料仅供核对输入背景 [{key}]，候选数值由计算工具给出。'
+    def display(f):
+        if f.unit=='boolean':
+            return '满足限值' if f.value else '不满足限值'
+        scale = 1000 if f.unit=='Hz' and abs(f.value)>=1000 else 1
+        unit = 'kHz' if scale==1000 else f.unit
+        approx = f'{f.value/scale:.3g} {unit}'
+        return f.field+' = '+f.text()+(f'（约 {approx}）' if approx!=f.text() else '')
+    return ('计算条件为 '+'，'.join(f.field+' = '+f.text() for f in args)+'。'+
+            '\n\n计算工具复算得到 '+'，'.join(map(display,out))+'。'+review['calculation']['scope']+
+            f'\n\n本轮查阅的背景资料 [{key}]，计算值不作为手册指标。')
+
+
+def verified_answer(state, draft, emit, knowledge=None, *, errors=None):
+    """Use only this turn's committed receipts. Never turn a failed call into success."""
+    if state.get('delivery_error') or state.get('condition_errors'):
+        return draft
+    facts,sections = [],[]
+    try:
+        for board in state.get('designs',[]):
+            if board.get('fact_sources') and board.get('status')=='verified':
+                if state.get('session_id') and board.get('session_id')!=state['session_id']:
+                    raise ValueError('本会话与工程来源不一致')
+                sections.append(_project(board,facts,knowledge))
+        if not sections and state.get('simulation',{}).get('passed'):
+            sections.append(_simulation(state['simulation'],facts))
+        for review in state.get('reviews',[]):
+            if review.get('calculation'):
+                if knowledge is not None and knowledge.read(review['source_id'])['document_hash']!=review['document_hash']:
+                    raise ValueError('计算引用的资料版本已变化')
+                sections.append(_calculation(review,state['evidence'],facts,state['question']))
+    except (KeyError,ValueError,TypeError,ZeroDivisionError,OverflowError,OSError) as exc:
+        reason = str(exc) if isinstance(exc,ValueError) else '工程回执字段或单位不完整'
+        emit('claim_support',stage='engineering',passed=False,findings=[reason])
+        if errors is not None:
+            errors.append(reason)
+        return '工程事实核验未通过，暂不提供接线和数值结论。'+reason+'。'
+    if not sections:
+        return draft
+    answer = '\n\n'.join(dict.fromkeys(sections))
+    emit('claim_support',stage='engineering',passed=True,findings=[],retained=[asdict(f) for f in facts],
+         draft_replaced=answer!=draft)
+    return answer

@@ -362,6 +362,15 @@ class Knowledge:
                 evidence = self.search(query, limit=limit, path=key, page=page)
                 if metadata['kind'] == 'pdf':
                     preferred = self.rank_datasheet_rows(db, key, page, query, max(1, limit - 1))
+                    if re.search(r'pin functions?|引脚功能',query,re.I):
+                        # Preserve column headings and rows together, within this document only.
+                        tables = db.execute("""SELECT * FROM chunks WHERE path=? AND (? IS NULL OR page=?)
+                            AND text LIKE '%pin function%' ORDER BY page,line LIMIT 8""",(key,page,page))
+                        ranked = {h['id']:h for h in evidence}
+                        pins = [ranked.get(r['id']) or self.evidence(db,r) for r in tables
+                                if re.search(r'pin functions?\b',r['text'],re.I)
+                                and re.search(r'\b(?:name|symbol)\b',r['text'],re.I)]
+                        preferred = (pins + preferred)[:max(1,limit-1)]
                     selected = {hit['id'] for hit in preferred}
                     evidence = preferred + [hit for hit in evidence if hit['id'] not in selected]
                 evidence = evidence[:limit]

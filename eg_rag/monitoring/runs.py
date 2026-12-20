@@ -149,7 +149,7 @@ class Monitor:
         data['retrieval_fallbacks'] = sum(bool(step.get('fallback')) and not step.get('reused')
                                           for turn in data['circuit_trace'] for step in turn['steps'])
         data['pin_networks_applied'] = any(e['kind']=='pin_networks_applied' for e in events)
-        data['support_checks'] = [{k: e[k] for k in ('passed','findings','error','stage','retained') if k in e} for e in events
+        data['support_checks'] = [{k: e[k] for k in ('passed','findings','error','stage','retained','draft_replaced') if k in e} for e in events
                                   if e['kind'] == 'claim_support']
         if run.get("benchmark_case"):
             data["benchmark_case"] = run["benchmark_case"]

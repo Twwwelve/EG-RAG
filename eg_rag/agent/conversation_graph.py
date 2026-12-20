@@ -12,6 +12,7 @@ from langgraph.graph import END, START, StateGraph
 from ..tools.registry import KICAD_PROJECT_NAMES, execute_tool, tool_failed
 from ..memory.conditions import Conditions, FIELDS
 from .turn_reuse import TurnReads
+from .engineering_facts import verified_answer
 from .application_checks import check_application, topic_for
 from .cad_capabilities import bind_pin_networks, cad_kind, check_revision_inputs, check_topology_inputs, simulation_gap, simulation_requested, topology_family
 from .analog_goal import followup as chain_followup, plan_summary, proposal, resolve_arguments
@@ -284,6 +285,13 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
     def model(state):
         request = knowledge.config.get('_task_request') or state['question']
         plan = state.get('chain_plan',{})
+        # The checked project, its manual and the simulation already supply
+        # the delivery fields. Do not ask the model to transcribe the netlist.
+        if (state['messages'][-1]['role']=='tool' and not state.get('review_required')
+                and not state.get('condition_errors') and len(state.get('designs',[]))==1
+                and state['designs'][0].get('fact_sources') and state['designs'][0]['status']=='verified'
+                and not re.search(r'解释|比较|为什么|推导|选型依据|替代|对比|另外',request)):
+            return {'messages':[*state['messages'],{'role':'assistant','content':'已取得工程回执。'}]}
         if (plan and not state['model_calls'] and not knowledge.config.get('goal_mode')
                 and not re.search(r'依据|手册|查|解释|对比|为什么|另外|同时|以及|还要|给出|列出|计算过程',request)
                 and (plan.get('error') or (re.search(r'只给方案|仅规划|只做规划',request)
@@ -632,6 +640,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             messages.append({"role": "tool", "tool_call_id": call["id"],
                              "content": json.dumps(result, ensure_ascii=False)})
         ids = list(state.get('lookup_ids', []))
+        if name in {'build_topology_project','build_tmp117_schematic','build_tmp117_pcb'} and not tool_failed(result):
+            ids = list(dict.fromkeys([*ids, *(h['id'] for h in result.get('evidence',[]) if 'id' in h)]))
         if name in {'search_knowledge','read_evidence','read_url'} and not tool_failed(result):
             hits = result if name=='search_knowledge' else [result] if name=='read_evidence' else result.get('evidence', [])
             ids = list(dict.fromkeys([*ids, *(h['id'] for h in hits if 'id' in h)]))
@@ -644,13 +654,17 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
 
     def finish(state):
         last = state["messages"][-1]
-        answer = bind_pin_networks(last['content'], state.get('designs', []))
-        update = {}
+        errors = []
+        answer = verified_answer(state, last['content'], emit, knowledge, errors=errors)
+        if answer == last['content'] and not any(d.get('fact_sources') for d in state.get('designs', [])):
+            answer = bind_pin_networks(answer, state.get('designs', []))
+        update = {'delivery_error':errors[0]} if errors else {}
         if answer != last['content']:
-            emit('pin_networks_applied')
+            if not errors and any(d.get('pin_networks') for d in state.get('designs', [])):
+                emit('pin_networks_applied')
             update['messages'] = [*state['messages'][:-1],{**last,'content':answer}]
         turn = {"question": state["question"], "answer": answer,
-                "delivery_error": state.get('delivery_error', ''),
+                "delivery_error": update.get('delivery_error', state.get('delivery_error', '')),
                 "message_index": len(state["messages"]) - 1,
                 "evidence": list(state["evidence"].values()),
                 "usage": state.get("usage", []),
@@ -665,7 +679,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         draft = state['messages'][-1]['content']
         question = state['question']
         plan = state.get('chain_plan',{})
-        if (plan and not any(d.get('status')=='verified' for d in state.get('designs',[]))
+        if ((plan or family_for(state)) and not any(d.get('status')=='verified' for d in state.get('designs',[]))
                 and re.search(r'(?:已经|已|成功)(?:完成|生成|导出|创建).{0,18}(?:PCB|工程|原理图|电路板)|'
                               r'(?:ERC|DRC|PCB|工程|电路板|原理图).{0,10}(?:已生成|已完成|已通过|通过检查)',draft,re.I)):
             reason = plan.get('error') or '本轮没有通过核验的工程，不能确认已生成。'
@@ -677,6 +691,11 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             reason = receipt.get('error') or '本轮没有通过核验的 ngspice 回执，不能确认仿真结果。'
             return {'messages':[*state['messages'][:-1],{'role':'assistant','content':reason}],
                     'status':'validated', 'delivery_error':reason}
+        # A successful project has its own typed sources. Never validate a freehand
+        # transcription in place of the signed-off tool receipts rendered in finish.
+        if (not state.get('condition_errors') and not state.get('review_required')
+                and any(d.get('fact_sources') and d.get('status')=='verified' for d in state.get('designs',[]))):
+            return {'status':'validated'}
         hits = {k:state['evidence'][k] for k in state.get('lookup_ids', []) if k in state['evidence']}
         previous = (state.get('turns') or [{}])[-1]
         continued_manual = bool(

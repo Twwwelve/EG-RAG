@@ -161,6 +161,9 @@ class DesignArtifacts:
             if record['status']=='failed':
                 record.setdefault('error', '原理图生成或核验未通过，请查看已产生的报告。')
             if record['status']=='verified':
+                from .facts import bind_project
+                bind_project(directory,record,json.loads((directory/'circuit.json').read_text(encoding='utf8')),
+                             {'status':'unresolved','reason':'本轮依据本地设计规则，未核对原厂引脚表'})
                 with zipfile.ZipFile(directory/'tmp117-kicad.zip','w',zipfile.ZIP_DEFLATED) as archive:
                     for path in sorted(directory.rglob('*')):
                         if path.is_file() and path.name not in {'tmp117-kicad.zip','build.log'}:
@@ -179,7 +182,7 @@ class DesignArtifacts:
         return self.public(record)
 
     def build_topology(self, arguments, session_id, *, simulation=False, plan=None):
-        from .topologies import specification, URLS
+        from .topologies import specification
         started=time.monotonic()
         spec=specification(**arguments)
         if plan:
@@ -187,14 +190,17 @@ class DesignArtifacts:
             if plan != plan_signal(plan['goal']) or plan['selected']['arguments'] != arguments:
                 raise ValueError('设计约束或器件库已变化，请重新规划。')
             verify_transfer(plan['goal'], spec['calculations'])
+        from .device_library import ACTIVE
+        from ..tools.pin_tables import pin_proof
+        active = next(p for p in spec['components'] if p['ref'].startswith('U'))
+        card = next(c for c in ACTIVE.values() if c.part==active['value'] and c.footprint==active['footprint'])
+        part = card.part
+        source = self._lookup('build_topology_project','read_url',url=card.source,
+            query=(card.aliases[0] if card.aliases else part)+' pin functions pin configuration supply voltage',limit=6)
+        proof = pin_proof(card,source['evidence'])
         if plan:
-            part = plan['device']['part']
-            source = self._lookup('build_topology_project','read_url',url=URLS[arguments['family']],
-                query=part+' pin configuration supply voltage',limit=6)
             if not any(part in ''.join(hit.get('text','').upper().split()) for hit in source['evidence']):
                 raise ValueError('本轮手册片段未核实 '+part+' 具体型号，暂不生成工程。')
-        else:
-            source=self._lookup('build_topology_project','read_url',url=URLS[arguments['family']],page=1,limit=3)
         if not source['evidence']:
             raise ValueError('未能读取该型号手册。')
         base=Path(self.knowledge.config.get('project_directory') or self.knowledge.config_directory/'runtime')
@@ -222,8 +228,8 @@ class DesignArtifacts:
                           not_validated=['元件容差、带宽、驱动能力、实物性能与制造验收'])
         record['checks']['passed']=passed
         if passed:
-            record['pin_networks'] = {pin:net for net,pins in spec['nets'].items() for pin in pins
-                                      if pin.startswith(('U','J'))}
+            from .facts import bind_project
+            bind_project(directory, record, spec, proof)
         if not passed:
             record['error'] = record['pcb'].get('stage_error') or (
                 f'EDA 生成或核验未通过，退出码 {process.returncode}。详见工程内的 build.log 和 reports。')
