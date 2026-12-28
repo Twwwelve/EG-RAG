@@ -31,7 +31,7 @@ def _number(text, pattern, unit, label):
     return float(hits[0])
 
 
-def requirements(text):
+def requirements(text, library=MODULES):
     roles = functions(text)
     if not onboard(text) or split_request(text)[1] or re.search(
             r'双路|两路|三路|四路|差分|反相|负电|双电源|滤波|分压|升压|开关电源|风扇|显示|电机|无线|不需要|不要|不用|无需|多通道|多路|SPI|MCU|USB|蓝牙|电池充电|仿真|0x|中断|ALERT',text,re.I):
@@ -71,26 +71,62 @@ def requirements(text):
         g['output_v']=float(rails[0])
     if not all(math.isfinite(n) for n in g.values()):
         raise ValueError('电路条件需为有限数值。')
-    known = {name for cards in MODULES.values() for c in cards for name in (c.part,*c.aliases)}
+    known = {name for cards in library.values() for c in cards for name in (c.part,*c.aliases)}
     names = models(text)
     if names-known:
         raise ValueError('板上型号尚未核定，不能用其他器件替代。')
     return roles,g,names
 
 
-def select(text):
-    roles,g,names = requirements(text)
+def catalog_roles(text):
+    roles=functions(text)
+    if 'regulate' not in roles and ('temperature' in roles or re.search('电源轨|逻辑电压|板内电压',text)):
+        roles.append('regulate')
+    return roles
+
+
+def select(text,catalog=None,report=None):
+    from .catalog import card
+    entries={e['part']:e for e in (catalog or {}).get('items',[])}
+    library=MODULES.copy()
+    if catalog is not None:
+        for role in ('sample','regulate'):
+            library[role]=tuple(card(e) for e in entries.values() if e['role']==role)
+    bits=re.findall(r'(?:ADC\s*)?(?:分辨率)?\s*(?:至少|最低|不低于|≥)?\s*(\d+)\s*(?:位|bits?\b)',text,re.I)
+    if bits and (len(set(bits))!=1 or 'sample' not in functions(text) or not catalog
+                 or re.search('最多|至多|不得超过|必须是|不高于',text)):
+        raise ValueError('请明确 ADC 最低分辨率。')
+    clean=re.sub(r'\d+\s*(?:位|bits?\b)','',text,flags=re.I)
+    roles,g,names = requirements(clean,library)
+    if bits:
+        g['min_bits']=int(bits[0])
+    if re.search(r'(?:预算|不超过|低于|小于|≤)\s*[\d.]+\s*(?:美?元|USD|[μum]?W)|[¥$￥]|[\d.]+\s*(?:μA|uA|mW|μW)',text,re.I):
+        raise ValueError('选型仅支持相对优先级，暂不能保证指定预算或整板功耗。')
     supply = g['supply_v']
     if 'regulate' not in roles and (g.get('output_v',supply)!=supply or
-            any(all(supply>c.supply[1] for c in MODULES[r]) for r in roles)):
+            any(all(supply>c.supply[1] for c in library[r]) for r in roles)):
         roles.insert(0,'regulate')
+    if any(not library[r] for r in roles):
+        raise ValueError('手册及本机封装未能确认所需器件，无法选型。')
+    metrics=[('cost',r'低成本|成本优先|便宜|最省钱|价格优先|最低成本|成本最低'),
+             ('power',r'低功耗|省电|功耗优先|功耗最低'),
+             ('accuracy',r'高精度|精度优先|精度最高|高分辨率'),
+             ('margin',r'余量优先|裕量优先|最大余量|余量最大')]
+    matches=[(m.start(),key) for key,pat in metrics if (m:=re.search(pat,text))]
+    priorities=[key for _,key in sorted(matches)]
+    if 'accuracy' in priorities and 'sample' not in roles:
+        raise ValueError('精度比较目前需要板载 ADC。')
+    if 'power' in priorities and 'bus_pf' not in g:
+        raise ValueError('缺少可比的功耗工况。')
+    quotes=(catalog or {}).get('quotes',{}).get('parts',{})
     choices=[]
-    for cards in product(*(MODULES[r] for r in roles)):
+    for cards in product(*(library[r] for r in roles)):
         by_role=dict(zip(roles,cards))
         if names-{v for c in cards for v in (c.part,*c.aliases)}:
             continue
         reg=by_role.get('regulate')
-        rail=next((v for v,c in REGULATORS.items() if c==reg),supply)
+        bindings={r:entries[c.part] for r,c in by_role.items() if c.part in entries}
+        rail=bindings.get('regulate',{}).get('output_v',next((v for v,c in REGULATORS.items() if c==reg),supply))
         if g.get('output_v',rail)!=rail:
             continue
         if any(not c.supply[0]<=(supply if role=='regulate' else rail)<=c.supply[1]
@@ -101,10 +137,31 @@ def select(text):
             continue
         if g.get('input_max_v',0)*g.get('gain',1)>rail-(amp.headroom if amp else 0):
             continue
-        choices.append((rail,dict(family='multi',goal=g,rail=rail,
+        adc=bindings.get('sample',{})
+        if adc.get('bits',0)<g.get('min_bits',0):
+            continue
+        plan=dict(family='multi',goal=g,rail=rail,
             modules={r:c.part for r,c in by_role.items()},
             straps={r:'GND' for r,c in by_role.items() if 'address' in {pin[0] for pin in c.pins}},
-            pullup=4700 if 'bus_pf' in g else None)))
+            pullup=4700 if 'bus_pf' in g else None)
+        if bindings:
+            plan['bindings']=bindings
+        prices=[quotes.get(item['part'],{}).get('unit') for item in bindings.values()]
+        cost=round(sum(prices),5) if prices and all(type(x) in (int,float) and math.isfinite(x) and x>0 for x in prices) else None
+        # Compare the same two asserted pull-ups for every rail. Actual R follows the bus audit.
+        power=round(2000*rail**2/4700,5) if plan['pullup'] else None
+        margin=round(rail-g.get('input_max_v',0)*g.get('gain',1)-(amp.headroom if amp else 0),6)
+        row=dict(parts=plan['modules'],rail=rail,cost_usd=cost,pullups_mw=power,headroom_v=margin,
+                 bits=adc.get('bits'),gain_error_pct=adc.get('gain_error_pct'),adc_mw=adc.get('power_mw'))
+        rank=dict(cost=(cost if cost is not None else math.inf,),power=(power or 0,adc.get('power_mw',0)),
+                  accuracy=(adc.get('gain_error_pct',0),-adc.get('bits',0)),margin=(-margin,))
+        score=tuple(rank[k] for k in priorities+['margin','accuracy','cost'])
+        choices.append((score,plan,row))
     if not choices:
-        raise ValueError('无满足供电、型号及模拟输出余量的组合，未修改输入范围或增益。')
-    return max(choices,key=lambda x:x[0])[1]
+        raise ValueError('无满足供电、分辨率、型号及模拟输出余量的组合，未修改输入范围或增益。')
+    choices.sort(key=lambda v:v[0])
+    if 'cost' in priorities and not any(row['cost_usd'] is not None for _,_,row in choices):
+        raise ValueError('无同一采购口径的有效报价，无法比较成本。')
+    if report is not None:
+        report.update(priorities=priorities or ['margin','accuracy','cost'],candidates=[c[2] for c in choices])
+    return choices[0][1]

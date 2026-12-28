@@ -106,7 +106,7 @@ class DesignChatFlow(unittest.TestCase):
                 self.assertEqual(history['messages'][-1]['designs'][0]['design_id'],identifier)
                 durable=conversation_history(Knowledge(self.config,overrides={'project_id':'default'}),'schematic-chat')
                 self.assertEqual(durable['messages'][-1]['designs'][0]['design_id'],identifier)
-                for key,signature in [('pdf',b'%PDF'),('preview',b'<?xml'),('bundle',b'PK'),('erc',b'{'),('comparison',b'{')]:
+                for key,signature in [('pdf',b'%PDF'),('preview',b'<?xml'),('bundle',b'PK'),('erc',b'{'),('comparison',b'{'),('lceda',b'{')]:
                     with request(f'/api/designs/{identifier}/files/{key}') as response:self.assertTrue(response.read().startswith(signature),key)
                 for bad in ('config.json','..','build.log'):
                     with self.assertRaises(urllib.error.HTTPError):request(f'/api/designs/{identifier}/files/{bad}')

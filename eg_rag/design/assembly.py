@@ -9,7 +9,13 @@ def numbered(items):
     return {str(i):v for i,v in enumerate(items,1)}
 
 
-def resolve(role, part):
+def resolve(role, part, bindings=None):
+    if bindings and role in bindings:
+        from .catalog import card
+        item = bindings[role]
+        if item['role']!=role or item['part']!=part:
+            raise ValueError('候选与工程型号不符')
+        return card(item)
     return next(card for card in MODULES[role] if card.part==part)
 
 
@@ -34,7 +40,7 @@ def place_clusters(positions, clusters, nets, alternative):
     return choices[alternative]
 
 
-def compose(goal, modules, straps, pullup, rail, layout=0):
+def compose(goal, modules, straps, pullup, rail, layout=0, bindings=None):
     parts, positions, nets, nc, sides, ports = [], {}, defaultdict(list), [], {}, {}
     counts = defaultdict(int)
     clusters = {}
@@ -74,7 +80,7 @@ def compose(goal, modules, straps, pullup, rail, layout=0):
         return ref
 
     for i,(role,part) in enumerate(modules.items()):
-        card=resolve(role,part)
+        card=resolve(role,part,bindings)
         col,row=i%2,i//2
         x,y=round(73.66+col*101.6,2),round(63.5+row*76.2,2)
         bx,by=16+21*col,12+17*row
@@ -116,7 +122,7 @@ def compose(goal, modules, straps, pullup, rail, layout=0):
               nets=dict(nets),no_connect=nc,port_sides=sides,ports=ports,board=dict(width_mm=50,height_mm=40),
               external_power_nets=[header[0],'GND'],clearance_mm=board_clearance(parts),
               requirements=goal,calculations=dict(output_v=rail,**({'pullup_ohms':pullup} if bus else {})),
-              sources=[dict(url=resolve(role,part).source,local_snapshot='docs/multi-device.md')
+              sources=[dict(url=resolve(role,part,bindings).source,local_snapshot='docs/multi-device.md')
                        for role,part in modules.items()])
     validate_spec(spec)
     return spec

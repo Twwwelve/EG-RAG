@@ -1,0 +1,15 @@
+{
+  "currency": "USD",
+  "quantity": 100,
+  "supplier": "DigiKey US",
+  "basis": "reference snapshot, excl. taxes and shipping",
+  "parts": {
+    "TLV75525PDBVR": {"unit": 0.1987, "url": "https://www.digikey.com/en/products/detail/texas-instruments/TLV75525PDBVR/9356537"},
+    "TLV75528PDBVR": {"unit": 0.1501, "url": "https://www.digikey.com/en/products/detail/texas-instruments/TLV75528PDBVR/9356538"},
+    "TLV75529PDBVR": {"unit": 0.1322, "url": "https://www.digikey.com/en/products/detail/texas-instruments/TLV75529PDBVR/9356539"},
+    "TLV75530PDBVR": {"unit": 0.1697, "url": "https://www.digikey.com/en/products/detail/texas-instruments/TLV75530PDBVR/9356540"},
+    "TLV75533PDBVR": {"unit": 0.2396, "url": "https://www.digikey.com/en/products/detail/texas-instruments/TLV75533PDBVR/9356541"},
+    "ADS1015IDGSR": {"unit": 2.02010, "url": "https://www.digikey.com/en/products/detail/texas-instruments/ADS1015IDGSR/2231559"},
+    "ADS1115IDGSR": {"unit": 3.36560, "url": "https://www.digikey.com/en/products/detail/texas-instruments/ADS1115IDGSR/2231567"}
+  }
+}

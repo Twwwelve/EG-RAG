@@ -162,13 +162,18 @@ class DesignArtifacts:
                 record.setdefault('error', '原理图生成或核验未通过，请查看已产生的报告。')
             if record['status']=='verified':
                 from .facts import bind_project
-                bind_project(directory,record,json.loads((directory/'circuit.json').read_text(encoding='utf8')),
+                from ..integrations.lceda import export
+                spec=json.loads((directory/'circuit.json').read_text(encoding='utf8'))
+                bind_project(directory,record,spec,
                              {'status':'unresolved','reason':'本轮依据本地设计规则，未核对原厂引脚表'})
+                export(spec,directory)
                 with zipfile.ZipFile(directory/'tmp117-kicad.zip','w',zipfile.ZIP_DEFLATED) as archive:
                     for path in sorted(directory.rglob('*')):
                         if path.is_file() and path.name not in {'tmp117-kicad.zip','build.log'}:
                             archive.write(path,path.relative_to(directory))
             files=dict(FILES)
+            if record['status']=='verified':
+                files['lceda']=('LCEDA.json','嘉立创原理图','application/json')
             preview=directory/'preview.svg' if (directory/'preview.svg').is_file() else next((directory/'rendered-svg').glob('*.svg'),None)
             if preview:files['preview']=(preview.relative_to(directory).as_posix(),'原理图预览','image/svg+xml')
             for key,(relative,label,mime) in files.items():
@@ -186,13 +191,16 @@ class DesignArtifacts:
             return self._attempt(arguments,session_id,simulation=simulation,plan=plan,peer=peer,request=request)
         if simulation or plan or set(arguments)!={'family'}:
             raise ValueError('多器件板仅接受原始目标，暂不支持整板仿真。')
-        from .board_planner import select
+        from .board_planner import select,catalog_roles
+        from .catalog import discover
         from .board_checks import collect
-        selected=select(request)
+        catalog=discover(self,catalog_roles(request))
+        selection={'catalog':catalog}
+        selected=select(request,catalog,selection)
         docs,proofs,evidence=collect(self,selected)
         attempts=[]
         for index in range(3):
-            state=dict(docs=docs,proofs=proofs,evidence=evidence,attempts=attempts)
+            state=dict(docs=docs,proofs=proofs,evidence=evidence,attempts=attempts,selection=selection)
             result=self._attempt(selected,session_id,multi=state)
             if result['status']=='verified' or index==2:
                 return result
@@ -322,6 +330,10 @@ class DesignArtifacts:
             else:
                 entries.update(electrical=('reports/electrical.json','板内电气核验','application/json'),
                                revisions=('revisions.json','修订记录','application/json'))
+                selection=multi['selection']
+                (directory/'selection.json').write_text(json.dumps(selection,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf8')
+                record['selection']={k:v for k,v in selection.items() if k!='catalog'}
+                entries['selection']=('selection.json','选型比较','application/json')
         if peer and record['status']=='verified':
             from .electrical import inspect_interface
             try:
@@ -344,6 +356,9 @@ class DesignArtifacts:
         for severity in ('error','warning'):
             record['checks']['erc_'+severity+'s']=sum(v.get('severity')==severity for v in violations)
         if record['status']=='verified':
+            from ..integrations.lceda import export
+            export(spec,directory)
+            entries['lceda']=('LCEDA.json','嘉立创原理图','application/json')
             entries['bundle']=('project.zip','下载完整项目','application/zip')
             with zipfile.ZipFile(directory/'project.zip','w',zipfile.ZIP_DEFLATED) as archive:
                 for file in directory.rglob('*'):

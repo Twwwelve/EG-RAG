@@ -316,6 +316,25 @@ async function openDesignFile(design, key, mode = 'preview') {
     } else if (key === 'pdf') {
       const frame = element('iframe'); frame.title = design.title + ' · PDF'; frame.src = designAddress(design, key);
       content.replaceChildren(frame);
+    } else if (key === 'selection') {
+      const {candidates, catalog} = await api(designAddress(design, key));
+      if (request !== state.artifact) return;
+      content.replaceChildren(element('p', 'task-muted', '首项为入选方案 · USD / 100 件档单价'));
+      const list = element('ol', 'artifact-archive');
+      for (const row of candidates) {
+        const item = element('li');
+        item.append(element('strong', '', Object.values(row.parts).join(' + ')));
+        const fields = [row.rail + ' V', '参考价 ' + (row.cost_usd ?? '未知')];
+        if (row.pullups_mw != null) fields.push('上拉 ' + row.pullups_mw.toFixed(2) + ' mW');
+        if (row.bits) fields.push(row.bits + ' 位', '参考增益误差上限 ' + row.gain_error_pct + '%', '模拟余量 ' + row.headroom_v + ' V');
+        item.append(element('div', '', fields.join(' · ')));
+        list.append(item);
+      }
+      content.append(list, element('p', 'task-muted', '仅比较 ADC 和稳压器参考价。上拉按两根 4.7 kΩ 同时拉低估算。'));
+      for (const part of catalog.items.filter(p => p.role === 'sample')) {
+        content.append(element('p', 'task-muted', part.part + ' · ' + part.reference_v + ' V，' + part.reference_sps +
+          ' SPS，' + part.temp_c + ' °C，±' + part.fsr + ' V · 手册参考功耗 ' + part.power_mw + ' mW'));
+      }
     } else if (key === 'bundle') {
       const address = new URL(designAddress(design, key)); address.searchParams.set('inspect','1');
       const result = await api(address.href);
@@ -488,6 +507,22 @@ function designCard(design) {
     if (!download) link.onclick = (event) => { event.preventDefault(); openDesignFile(design, key); };
     (['preview','bundle'].includes(key) ? actions : secondary).append(link);
   }
+  if (keys.has('lceda')) {
+    const source = element('a', '', '下载嘉立创原理图');
+    source.href = designAddress(design, 'lceda', true);
+    source.download = 'LCEDA.json';
+    const editor = element('a', '', '打开嘉立创 ↗');
+    editor.href = 'https://lceda.cn/editor';
+    editor.target = '_blank';
+    editor.rel = 'noopener noreferrer';
+    editor.title = '在标准版选择「文件 → 打开 → 嘉立创EDA」，导入下载的 JSON';
+    actions.append(source, editor);
+  }
+  if (keys.has('selection')) {
+    const compare = element('button', '', '选型比较');
+    compare.onclick = () => openDesignFile(design, 'selection');
+    secondary.append(compare);
+  }
   const summaryKey = keys.has('pcb_validation') ? 'pcb_validation' : 'validation';
   if (design.kind === 'kicad_revision' && keys.has('comparison')) {
     const diff = element('button', '', '改线差异');
@@ -524,7 +559,9 @@ function renderMessages(scroll = true) {
       const references = referencesForMessage(message);
       const heading = element('div', 'assistant-heading');
       heading.append(element('span', 'assistant-mark', '✦'), element('span', '', 'EG-RAG'));
-      row.append(heading, markdown(message.content, references));
+      const body = message.designs?.some(d => d.selection)
+        ? message.content.replace(/\|\n\n(?=\| )/g, '|\n') : message.content;
+      row.append(heading, markdown(body, references));
       for (const design of message.designs || []) row.append(designCard(design));
       const footer = element('div', 'message-footer');
       const copy = element('button', '', '复制');

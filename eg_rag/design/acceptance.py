@@ -37,6 +37,8 @@ def verify_delivery(task, knowledge, *, simulation=False):
         if kind == 'topology_pcb':
             if design.get('family')=='multi':
                 keys.update({'circuit','bom','electrical','revisions'})
+                if 'selection' in design:
+                    keys.update({'selection','lceda'})
             if design.get('family') == 'signal_chain':
                 keys.update({'circuit','bom'})
                 if design.get('chain_plan'):
@@ -85,7 +87,17 @@ def verify_delivery(task, knowledge, *, simulation=False):
         from .topologies import specification
         from ..integrations.kicad import digest
         request = '\n'.join([task.get('goal',''),task.get('acceptance',''),*task.get('feedback',[])])
-        target=select(request)
+        if 'selection' in design:
+            from ..integrations.lceda import check
+            frozen=json.loads(checked_files['selection'].read_text(encoding='utf8'))
+            comparison={}
+            target=select(request,frozen.pop('catalog'),comparison)
+            if comparison!=frozen or comparison!=design['selection']:
+                raise ValueError('候选排序或选择条件与工程不符。')
+            check(json.loads(checked_files['lceda'].read_text(encoding='utf8')),
+                  json.loads(checked_files['circuit'].read_text(encoding='utf8')))
+        else:
+            target=select(request)
         revisions=json.loads(checked_files['revisions'].read_text(encoding='utf8'))
         report=json.loads(checked_files['electrical'].read_text(encoding='utf8'))
         if (not revisions or revisions!=design['revisions'] or revisions[-1]['violations']

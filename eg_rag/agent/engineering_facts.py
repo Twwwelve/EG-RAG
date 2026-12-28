@@ -73,7 +73,7 @@ def _project(board, facts, knowledge):
         store = DesignArtifacts(knowledge)
         original = store.get(board['design_id'])
         for field in ('session_id','status','component_values','pin_networks','requirements','calculations',
-                      'fact_sources','checks','pcb','simulation','electrical','revisions'):
+                      'fact_sources','checks','pcb','simulation','electrical','revisions','selection'):
             if board.get(field)!=original.get(field):
                 raise ValueError('工程回执与留存版本不一致')
         xml,_ = store.file(board['design_id'],'netlist')
@@ -83,6 +83,24 @@ def _project(board, facts, knowledge):
         raise ValueError('网表未通过核验')
     lines = [f"已生成并核验 **{board['title']}**。"]
     if board.get('family')=='multi':
+        if board.get('selection'):
+            comparison=board['selection']
+            candidates=comparison['candidates']
+            winner=candidates[0]
+            if winner['parts']!=board['revisions'][-1]['modules']:
+                raise ValueError('实际工程与候选不一致')
+            labels=dict(cost='成本',accuracy='ADC 精度',power='功耗',margin='余量')
+            lines.append('共 '+str(len(candidates))+' 个可选组合，依次比较'+'、'.join(labels[k] for k in comparison['priorities'])+'。')
+            table=['| ADC / 稳压器 | 参考价 USD | ADC 位数 | 参考增益误差上限 | 上拉功耗 mW | 上端余量 V |\n|---|---:|---:|---:|---:|---:|']
+            for row in candidates[:10]:
+                names=' / '.join(row['parts'][r] for r in ('sample','regulate') if r in row['parts'])
+                gain=str(row['gain_error_pct'])+'%' if row['gain_error_pct'] is not None else '—'
+                values=[names or '—',row['cost_usd'],row['bits'],gain,row['pullups_mw'],row['headroom_v']]
+                table.append('| '+' | '.join(str(x) if x is not None else '—' for x in values)+' |')
+            lines.append('\n'.join(table))
+            lines.append('首行为选中方案。参考价仅统计 ADC 和稳压器，按 DigiKey 美国站 100 件档快照计算。上拉功耗按两根 4.7 kΩ 同时拉低估算，最终阻值见核验结果。')
+            if winner['bits']:
+                lines.append('ADC 增益误差按手册 3.3 V、25 °C、±2.048 V 量程的各自测试速率比较。位数表示分辨率，整板精度与功耗尚未验证。')
         if not board.get('electrical') or not source.get('manuals'):
             raise ValueError('缺少整板电气回执或手册')
         for i,step in enumerate(board['revisions'][:-1],1):

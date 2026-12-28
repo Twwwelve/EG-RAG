@@ -14,12 +14,15 @@ def collect(store, plan):
     """Resolve the actual part and package before using electrical rows in its PDF."""
     evidence, proofs, docs = {}, {}, {}
     for role,part in plan['modules'].items():
-        card=resolve(role,part)
+        card=resolve(role,part,plan.get('bindings'))
         anchor=store._lookup('build_topology_project','read_url',url=card.source,
               query=(card.aliases[0] if card.aliases else part)+' pin functions supply voltage',limit=8)['evidence']
         if not anchor:
             raise ValueError(part+' 缺少原厂手册')
         key,digest=anchor[0]['path'],anchor[0]['document_hash']
+        item=plan.get('bindings',{}).get(role)
+        if item and item['pins']['document_hash']!=digest:
+            raise ValueError('候选手册已更新，请重新选型')
         with closing(store.knowledge.connect()) as db:
             rows=db.execute("""SELECT c.* FROM chunks c JOIN documents d ON c.path=d.path
                 WHERE c.path=? AND d.hash=? AND (c.page IN
