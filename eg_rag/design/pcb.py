@@ -43,7 +43,7 @@ def compare_board(netlist, inventory):
         for node in net.findall('node'):
             if node.attrib['ref'].startswith('#'):continue
             endpoint=node.attrib['ref']+'.'+node.attrib['pin']
-            if name.startswith('unconnected-'):nc[endpoint]=name
+            if name.startswith('unconnected-'):nc[endpoint]=name.replace('/','{slash}')
             else:expected[endpoint]=name
     actual={};parts={c['ref']:c for c in inventory['components']}
     reference_parts={c.attrib['ref']:c for c in tree.findall('./components/comp') if not c.attrib['ref'].startswith('#')}
@@ -95,7 +95,9 @@ def build_board(root,directory,options):
     board=project.setdefault('board',{}).setdefault('design_settings',{})
     board['rules']={**board.get('rules',{}),'min_clearance':.2,'min_track_width':.2,'min_via_diameter':.6,
                     'min_through_hole_diameter':.3,'min_copper_edge_clearance':.5,'min_hole_clearance':.25}
-    if project_path.stem=='TMP102AIDRLR':
+    circuit=json.loads((directory/'circuit.json').read_text(encoding='utf8'))
+    from .device_library import board_clearance
+    if board_clearance(circuit['components'])==.15:
         board['rules']['min_clearance']=.15
         project.setdefault('net_settings',{})['classes']=[{'name':'Default','clearance':.15,'track_width':.2,'via_diameter':.6,'via_drill':.3}]
     board['drc_exclusions']=[]

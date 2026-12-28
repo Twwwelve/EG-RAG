@@ -73,7 +73,7 @@ def _project(board, facts, knowledge):
         store = DesignArtifacts(knowledge)
         original = store.get(board['design_id'])
         for field in ('session_id','status','component_values','pin_networks','requirements','calculations',
-                      'fact_sources','checks','pcb','simulation','electrical'):
+                      'fact_sources','checks','pcb','simulation','electrical','revisions'):
             if board.get(field)!=original.get(field):
                 raise ValueError('工程回执与留存版本不一致')
         xml,_ = store.file(board['design_id'],'netlist')
@@ -82,6 +82,12 @@ def _project(board, facts, knowledge):
     if not board['checks'].get('netlist_passed') or not board['checks'].get('passed'):
         raise ValueError('网表未通过核验')
     lines = [f"已生成并核验 **{board['title']}**。"]
+    if board.get('family')=='multi':
+        if not board.get('electrical') or not source.get('manuals'):
+            raise ValueError('缺少整板电气回执或手册')
+        for i,step in enumerate(board['revisions'][:-1],1):
+            lines.append(f"第 {i} 版未交付，"+'、'.join(step['violations'])+'。'+
+                         '、'.join(step['adjustments'] or ['重新布局布线'])+'后重建。')
     audit = board.get('electrical')
     if audit:
         from ..design.electrical import describe
@@ -115,7 +121,21 @@ def _project(board, facts, knowledge):
         facts.append(part)
         parts.append(f'{name} = {part.text()}')
     lines.append('网表元件值为 '+'，'.join(parts)+'。')
-    if manual['status']=='matched':
+    manuals=source.get('manuals',{})
+    if manuals:
+        if set(manuals)!={name for name in board['component_values'] if name.startswith('U')}:
+            raise ValueError('多器件引脚覆盖不完整')
+        for name,m in manuals.items():
+            if (board['component_values'][name]!=m['part'] or m['status']!='matched'
+                    or any(f'{name}.{pad}' not in board['pin_networks'] for pad in m['functions'])):
+                raise ValueError('器件与引脚表不符 '+name)
+            ids=[m['source_id']]+([m['continuation']] if m.get('continuation') else [])
+            for key in ids:
+                if (not any(h['id']==key and h.get('document_hash')==m['document_hash'] for h in board['evidence'])
+                        or knowledge is not None and knowledge.read(key)['document_hash']!=m['document_hash']):
+                    raise ValueError('手册证据已变化 '+name)
+            lines.append(name+' '+m['part']+' 引脚表 '+''.join('['+k+']' for k in ids))
+    elif manual['status']=='matched':
         hit = next((h for h in board['evidence'] if h['id']==manual['source_id']
                     and h.get('document_hash')==manual['document_hash'] and h.get('page')==manual['page']),None)
         if not hit or (knowledge is not None and knowledge.read(hit['id'])['document_hash']!=manual['document_hash']):
@@ -129,9 +149,10 @@ def _project(board, facts, knowledge):
     for pin,net in sorted(board['pin_networks'].items()):
         facts.append(Fact(ref,pin,net))
         name,pad = pin.split('.')
-        role = manual.get('functions',{}).get(pad) if name in refs else None
+        binding=manuals.get(name) if manuals else (manual if name in refs else None)
+        role = binding.get('functions',{}).get(pad) if binding else None
         if role:
-            facts.append(Fact(manual['source_id'],pin,role))
+            facts.append(Fact(binding['source_id'],pin,role))
         connection = f'`{pin}` 接 `{net}`' if net!='NC' else f'{pin} 未连接'
         pins.append(connection+(f'（{role}）' if role else ''))
     lines.append('，'.join(pins)+'。')

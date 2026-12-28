@@ -72,7 +72,7 @@ def generate(spec,kicad,out):
     for part in spec['components']:
         c=sch.components.add(part['symbol'],part['ref'],part['value'],position=tuple(part['position']),footprint=part['footprint'])
         x,y=part['position']
-        if part['ref']=='U1':field_positions=((x+5.08,y-15.24),(x+5.08,y-12.7))
+        if part['ref'].startswith('U'):field_positions=((x+5.08,y-15.24),(x+5.08,y-12.7))
         elif part['ref']=='J1':field_positions=((x+2.54,y-7.62),(x+2.54,y-5.08))
         else:field_positions=((x+2.54,y-1.27),(x+2.54,y+1.27))
         for field,position in zip(('Reference','Value'),field_positions):
@@ -92,7 +92,8 @@ def generate(spec,kicad,out):
     for name,endpoints in spec['nets'].items():
         for endpoint in endpoints:
             ref,pin=endpoint.split('.');c=components[ref];px,py=pin_position(c,pin)
-            if ref=='U1' and 'pin_sides' in spec:side=spec['pin_sides'][pin]
+            if ref in spec.get('port_sides',{}):side=spec['port_sides'][ref][pin]
+            elif ref=='U1' and 'pin_sides' in spec:side=spec['pin_sides'][pin]
             elif ref=='U1':side={'1':'left','2':'down','3':'right','4':'left','5':'up','6':'left'}[pin]
             elif ref=='J1':side='left'
             else:side='up' if pin=='1' else 'down'
@@ -107,7 +108,7 @@ def generate(spec,kicad,out):
         px,py=pin_position(c,'1');end=(px+7.62,py)
         sch.add_wire(start=(px,py),end=end);sch.add_label(net,position=end)
     sch.add_text(spec.get('drawing_title','TMP117 / WSON-6 DRV - M0 fixed connectivity fixture'),position=(101.6,22.86),size=2,bold=True)
-    sch.add_text(spec.get('drawing_notes','3.3 V external supply and open-drain host; 100 kHz / assumed 100 pF bus\nR1/R2: 5k pullups; C1: 100nF ceramic; ADD0=GND; ALERT unused\nThermal pad unsoldered for accuracy. No PCB or functional simulation in M0.\nSource: TI SNOSD82D Rev. D, pp.4,6,17,33,35.'),position=(101.6,134.62),size=1.27)
+    sch.add_text(spec.get('drawing_notes','3.3 V external supply and open-drain host; 100 kHz / assumed 100 pF bus\nR1/R2: 5k pullups; C1: 100nF ceramic; ADD0=GND; ALERT unused\nThermal pad unsoldered for accuracy. No PCB or functional simulation in M0.\nSource: TI SNOSD82D Rev. D, pp.4,6,17,33,35.'),position=(101.6,30.48) if spec.get("ports") else (101.6,134.62),size=1.27)
     sch.save(out/(spec['name']+'.kicad_sch'))
     write_json(out/'parts.lock.json',bindings)
     return bindings

@@ -15,10 +15,15 @@ UNITS = {'V':1,'mV':.001,'mA':1,'A':1000,'μA':.001,'uA':.001,
 
 
 def split_request(text):
-    match = BOUNDARY.search(text)
-    if not match:
-        return text,''
-    return text[:match.start()],text[match.start():]
+    # An explicit on-board receiver is a stage, not a peer at the connector.
+    for match in BOUNDARY.finditer(text):
+        receiver = text[match.start():]
+        if re.match(r'(?:输出接|输出连接到?|接至|连接到|直连|接到|接入)\s*(?:板上|板载|同板)?\s*(?:ADC|模数转换)',receiver,re.I):
+            if (re.search(r'同一?[张块板]|板载|同板|多器件|共板|板上',text,re.I)
+                    and not re.search(r'板外|外置|外接|外部|下游|对端',text)):
+                continue
+        return text[:match.start()],receiver
+    return text,''
 
 
 def external_conditions(request, turns, family):
@@ -237,6 +242,8 @@ def describe(report):
     status = report['status']
     title = {'within_limits':'已核对以下接口条件','unknown':'外接条件不足，暂缓交付',
              'incompatible':'电气条件不满足，已拦截交付'}[status]
+    if report.get('scope')=='onboard':
+        title=title.replace('外接','板内')
     rows = [title+'。ERC、DRC 仅反映已启用的 CAD 检查。']
     for c in report['checks']:
         rows.append(f"- {c['name']}　{c['value']:.6g} {'≤' if c['passed'] else '>'} {c['limit']:.6g} {c['unit']}　{'通过' if c['passed'] else '不满足'}")
@@ -246,7 +253,13 @@ def describe(report):
         refs = dict.fromkeys((v['page'],v['id']) for v in fields.values())
         if refs:
             rows.append(part+' 手册依据　'+' '.join(f'第{page}页 [{key}]' for page,key in refs))
-    rows.append('外设位于板外，主控限值或外部负载取自题设。按标称供电、共地核对，未覆盖全温、瞬态与容差。')
+    if report.get('scope')=='onboard':
+        rows.append('以上器件在同一张板上。按标称条件核验，未覆盖外部主控、全部芯片最坏电流、全温、瞬态及整板仿真。')
+        if report['addresses']:
+            names={'sample':'ADC','temperature':'温度传感器'}
+            rows.append('七位地址　'+'，'.join(names.get(k,k)+' '+v for k,v in report['addresses'].items()))
+    else:
+        rows.append('外设位于板外，主控限值或外部负载取自题设。按标称供电、共地核对，未覆盖全温、瞬态与容差。')
     if 'SDA' in report['nets'].values():
         rows.append('逻辑电平按 25 °C、单组上拉、忽略漏电估算，上拉电阻考虑 ±5%。')
     return '\n'.join(rows)

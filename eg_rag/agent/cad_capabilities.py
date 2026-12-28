@@ -3,6 +3,7 @@ import re
 
 from ..design.device_library import ACTIVE
 from ..design.electrical import split_request
+from ..design.board_planner import onboard
 from .analog_goal import STAGES, is_mapping, proposal, resolve_arguments
 from .harness import NO_CAD, requested_cad, tmp117_only
 from ..tools.engineering_retrieval import models
@@ -80,6 +81,8 @@ def chain_stages(text):
 
 
 def topology_family(request):
+    if onboard(request):
+        return 'multi'
     request = split_request(request)[0] or request
     parts = models(request)
     named = {family for family,(pattern,_) in FAMILIES.items() if re.search(pattern,request,re.I|re.ASCII)}
@@ -125,6 +128,10 @@ def cad_kind(request, explicit='auto'):
 
 def check_topology_inputs(request, arguments):
     """Compare unambiguous physical values before launching EDA, independent of planner text."""
+    if arguments.get('family')=='multi':
+        if not onboard(request) or set(arguments)!={'family'}:
+            raise ValueError('同板需求只能提交 family=multi，器件和网络由规划器按原始要求选择。')
+        return
     text = normalize(split_request(request)[0] or request)
     family = arguments['family']
     if family == 'signal_chain' and is_mapping(request):

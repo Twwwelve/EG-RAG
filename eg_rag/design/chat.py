@@ -182,6 +182,30 @@ class DesignArtifacts:
         return self.public(record)
 
     def build_topology(self, arguments, session_id, *, simulation=False, plan=None, peer='', request=''):
+        if arguments.get('family')!='multi':
+            return self._attempt(arguments,session_id,simulation=simulation,plan=plan,peer=peer,request=request)
+        if simulation or plan or set(arguments)!={'family'}:
+            raise ValueError('多器件板仅接受原始目标，暂不支持整板仿真。')
+        from .board_planner import select
+        from .board_checks import collect
+        selected=select(request)
+        docs,proofs,evidence=collect(self,selected)
+        attempts=[]
+        for index in range(3):
+            state=dict(docs=docs,proofs=proofs,evidence=evidence,attempts=attempts)
+            result=self._attempt(selected,session_id,multi=state)
+            if result['status']=='verified' or index==2:
+                return result
+            if state.get('revision'):
+                selected=state['revision']
+            elif (result.get('pcb',{}).get('violations') or result.get('pcb',{}).get('unconnected_count')) and not selected.get('layout'):
+                selected={**selected,'layout':1}
+            else:
+                return result
+            if self.emit:
+                self.emit('board_replanned',attempt=index+1,feedback=attempts[-1])
+
+    def _attempt(self, arguments, session_id, *, simulation=False, plan=None, peer='', request='', multi=None):
         from .topologies import specification
         started=time.monotonic()
         spec=specification(**arguments)
@@ -192,12 +216,16 @@ class DesignArtifacts:
             verify_transfer(plan['goal'], spec['calculations'])
         from .device_library import ACTIVE
         from ..tools.pin_tables import pin_proof
-        active = next(p for p in spec['components'] if p['ref'].startswith('U'))
-        card = next(c for c in ACTIVE.values() if c.part==active['value'] and c.footprint==active['footprint'])
-        part = card.part
-        source = self._lookup('build_topology_project','read_url',url=card.source,
-            query=(card.aliases[0] if card.aliases else part)+' pin functions pin configuration supply voltage',limit=6)
-        proof = pin_proof(card,source['evidence'])
+        if multi:
+            source={'evidence':list(multi['evidence'].values())}
+            proof=next(iter(multi['proofs'].values()))
+        else:
+            active = next(p for p in spec['components'] if p['ref'].startswith('U'))
+            card = next(c for c in ACTIVE.values() if c.part==active['value'] and c.footprint==active['footprint'])
+            part = card.part
+            source = self._lookup('build_topology_project','read_url',url=card.source,
+                query=(card.aliases[0] if card.aliases else part)+' pin functions pin configuration supply voltage',limit=6)
+            proof = pin_proof(card,source['evidence'])
         if plan:
             if not any(part in ''.join(hit.get('text','').upper().split()) for hit in source['evidence']):
                 raise ValueError('本轮手册片段未核实 '+part+' 具体型号，暂不生成工程。')
@@ -220,6 +248,9 @@ class DesignArtifacts:
                     checks={k:v for k,v in result.items() if k!='pcb'},pcb=result.get('pcb',{}),
                     assumptions=[spec['drawing_notes']],requirements=spec['requirements'],evidence=source['evidence'],
                     elapsed_seconds=round(time.monotonic()-started,2),not_validated=['实物功能、热性能和制造验收'])
+        if multi:
+            record['title']='多器件采集板 · '+' + '.join(arguments['modules'].values())
+            record['not_validated']=['外部主控限值、整板仿真、动态负载、热性能、制造和实物功能']
         if spec.get('blocks'):
             record.update(title='模拟信号链 · '+spec['name'],blocks=spec['blocks'],
                           calculations=spec['calculations'],
@@ -238,7 +269,7 @@ class DesignArtifacts:
             entries[key]=(spec['name']+'.'+suffix, FILES[key][1], FILES[key][2])
         preview=next((directory/'rendered-svg').glob('*.svg'),None)
         if preview:entries['preview']=(preview.relative_to(directory).as_posix(),'原理图预览','image/svg+xml')
-        if spec.get('blocks'):
+        if spec.get('blocks') or multi:
             entries['circuit']=('circuit.json','电路连接表','application/json')
             entries['bom']=FILES['bom']
         if plan:
@@ -263,6 +294,34 @@ class DesignArtifacts:
             if not report['passed']:
                 record['error'] = 'CAD 核验已完成，所需简化仿真未通过。' + report.get('error','')
                 record['status'] = 'failed'
+        if multi:
+            from .board_checks import audit_board
+            audit=None
+            if passed:
+                audit, multi['revision']=audit_board(directory,arguments,multi['docs'])
+                for doc in multi['docs'].values():
+                    multi['evidence'].update(doc.used)
+                record['evidence']=list(multi['evidence'].values())
+                record['fact_sources']['manuals']={ref:multi['proofs'][port['role']] for ref,port in spec['ports'].items()}
+                record['electrical']=audit
+                (directory/'reports/electrical.json').write_text(json.dumps(audit,ensure_ascii=False,indent=2),encoding='utf8')
+                if audit['status']!='within_limits':
+                    record.update(status='failed',error='板内电气核验未通过')
+            step=dict(modules=arguments['modules'],straps=arguments['straps'],pullup=arguments['pullup'],
+                      layout=arguments.get('layout',0),
+                      cad_passed=passed,tracks=record['pcb'].get('tracks',0),
+                      netlist_sha256=record.get('fact_sources',{}).get('netlist_sha256'),
+                      violations=([c['name'] for c in audit['checks'] if not c['passed']]+audit['missing']
+                                  if audit else [record['error']]),
+                      adjustments=audit['adjustments'] if audit else [])
+            multi['attempts'].append(step)
+            record['revisions']=list(multi['attempts'])
+            (directory/'revisions.json').write_text(json.dumps(record['revisions'],ensure_ascii=False,indent=2),encoding='utf8')
+            if record['status']!='verified':
+                entries={}
+            else:
+                entries.update(electrical=('reports/electrical.json','板内电气核验','application/json'),
+                               revisions=('revisions.json','修订记录','application/json'))
         if peer and record['status']=='verified':
             from .electrical import inspect_interface
             try:

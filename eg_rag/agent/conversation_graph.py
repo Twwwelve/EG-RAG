@@ -205,8 +205,9 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if cad_kind(request) != 'kicad_revision':
             if (requested_cad(request) or simulation_requested(request) or knowledge.config.get('_task_family')
                     or re.search(r'方案|规划|设计|映射|信号调理|如何实现|怎么实现',request)):
-                plan = proposal(split_request(request)[0] or request) or {}
-            if not plan and not knowledge.config.get('goal_mode') and state.get('turns'):
+                if topology_family(request)!='multi':
+                    plan = proposal(split_request(request)[0] or request) or {}
+            if not plan and topology_family(request)!='multi' and not knowledge.config.get('goal_mode') and state.get('turns'):
                 plan = chain_followup(state['turns'][-1],question) or {}
             if plan:
                 emit('topology_planned', plan=plan)
@@ -382,6 +383,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 context += ('\n已按原始端点自动计算候选，不再索要增益或顺序。说明标称假设和取舍。'
                             '有出图或仿真请求时调用对应工具，只传 family=signal_chain。无回执不能声称已执行。\n'
                             + json.dumps(plan,ensure_ascii=False))
+        elif family_for(state)=='multi':
+            context += '\n本轮要求多器件同板。调用 build_topology_project，仅传 family=multi。规划器直接读取原需求，独立选择器件、查手册、出图、布线并反馈迭代。不能以分板或文字方案替代。'
         elif family_for(state)=='signal_chain' or simulation_family(state)=='signal_chain':
             context += '\n按用户指定顺序组合分压、一阶 RC 低通和同相放大或跟随。增益是放大级增益。确认供电、输入范围及各级目标，缺项再询问。'
         elif family_for(state):
@@ -692,7 +695,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
     def validate(state):
         if any(d.get('electrical') and d['electrical']['status']!='within_limits'
                for d in state.get('designs',[])):
-            return {'status':'validated','delivery_error':'外部电气接口未通过核验'}
+            return {'status':'validated','delivery_error':'电气接口未通过核验'}
         draft = state['messages'][-1]['content']
         question = state['question']
         plan = state.get('chain_plan',{})

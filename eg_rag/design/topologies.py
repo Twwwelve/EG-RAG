@@ -5,7 +5,7 @@ from pathlib import Path
 from .m0 import build, write_json
 from .pcb import build_board
 
-from .device_library import ACTIVE, PASSIVES, validate_binding
+from .device_library import ACTIVE, PASSIVES, validate_binding, board_clearance
 
 ROOT = Path(__file__).resolve().parents[2]
 URLS = {family: card.source for family,card in ACTIVE.items()}
@@ -16,6 +16,9 @@ def numbered(values):
     return {str(i):v for i,v in enumerate(values,1)}
 
 def specification(family, **req):
+    if family=='multi':
+        from .assembly import compose
+        return compose(**req)
     if family == 'signal_chain':
         from .signal_chain import compose
         return compose(req, ACTIVE['amplifier'], URLS[family])
@@ -72,6 +75,7 @@ def specification(family, **req):
     spec = dict(schema_version=1,name=part,requirements=req,components=parts,nets=nets,no_connect=nc,layout=layout,
                 pin_sides=numbered(sides),external_power_nets=[header[0],'GND'],drawing_title=part+' / '+family,
                 drawing_notes=str(calc),calculations=calc,sources=[{'url':URLS[family],'local_snapshot':'docs/topology-designs.md'}])
+    spec['clearance_mm']=board_clearance(parts)
     validate_binding(spec, family)
     return spec
 
@@ -80,7 +84,7 @@ def run(directory, request):
     result=build(ROOT,path,directory)
     if result['passed']:
         try:
-            result['pcb']=build_board(ROOT,directory,{})
+            result['pcb']=build_board(ROOT,directory,spec.get('board',{}))
         except (ValueError, OSError) as exc:
             result['pcb']={'passed':False, 'stage_error':str(exc)}
         result['passed']=result['pcb']['passed']

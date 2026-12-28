@@ -122,6 +122,11 @@ CHAIN_FIELDS = {
 
 
 def family_tool(tool, family, planned=False):
+    if family=='multi':
+        return {'type':'function','function':dict(name=tool['function']['name'],
+            description='多器件同板规划、出图、布线和核验。只传 family=multi。原始需求由规划器解析。',
+            parameters=dict(type='object',properties={'family':dict(type='string',enum=['multi'])},
+                            required=['family'],additionalProperties=False))}
     if family != 'signal_chain':
         return tool
     action = '生成 KiCad 原理图和 PCB' if tool is TOPOLOGY_TOOL else '执行 ngspice 简化仿真'

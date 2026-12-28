@@ -26,6 +26,12 @@ def _rows(text, part, count):
             return
         if header[0]=='NAME' and len(header)>1:
             cols = [j for j,key in enumerate(header[1:],1) if len(key)>=2 and part.endswith((key,key+'R',key+'T'))]
+            if not cols:
+                # Some tables group packages in the caption and put device variants in columns.
+                caption = text[match.start():].splitlines()[0].upper()
+                cols = [j for j,key in enumerate(header[1:],1)
+                        if re.fullmatch(r'[A-Z]+\d+[A-Z0-9]*',key) and part.startswith(key)
+                        and any(part.endswith((pkg,pkg+'R',pkg+'T')) for pkg in re.findall(r'\b[A-Z]{3}\b',caption))]
             if len(cols)!=1:
                 return
             col, symbol = cols[0], 0
@@ -35,7 +41,7 @@ def _rows(text, part, count):
             continue
         for row in lines[i+1:]:
             if symbol == 0:
-                if len(row)>col and row[col].isdigit() and re.fullmatch(r'[A-Z][\w+-]*',row[0]):
+                if len(row)>col and row[col].isdigit() and re.fullmatch(r'[A-Z][\w+/-]*',row[0]):
                     # A comma-separated group in an earlier column shifts the split.
                     if not any(',' in v for v in row[1:col]):
                         yield row[col], row[0], header[col], ' '.join(row)
@@ -62,6 +68,15 @@ def _rows(text, part, count):
 def pin_proof(card, evidence):
     """Missing or ambiguous evidence is distinct from a contradicted part binding."""
     candidates = []
+    evidence = list(evidence)
+    for hit in list(evidence):
+        if not TABLE.search(hit.get('text','')) or not hit.get('line'):
+            continue
+        rest = sorted((h for h in evidence if h.get('path')==hit.get('path') and h.get('page')==hit.get('page')
+                       and h.get('document_hash')==hit.get('document_hash') and h.get('line',0)>hit['line']),
+                      key=lambda h:h['line'])
+        if rest and not TABLE.search(rest[0]['text']):
+            evidence.append(dict(hit,text=hit['text']+rest[0]['text'],continuation=rest[0]['id']))
     for hit in evidence:
         if not all(hit.get(k) for k in ('id','document_hash','page')):
             continue
@@ -82,6 +97,7 @@ def pin_proof(card, evidence):
         if wrong:
             raise ValueError('手册引脚表与器件库冲突，停止生成。请复核型号、封装及引脚 '+', '.join(wrong))
         candidates.append(dict(status='matched', part=card.part, column=rows[0][2],
+                               **({'continuation':hit['continuation']} if hit.get('continuation') else {}),
                                functions=functions, source_id=hit['id'], document_hash=hit['document_hash'],
                                page=hit['page'], url=card.source))
     if candidates and all(c['functions']==candidates[0]['functions'] for c in candidates):

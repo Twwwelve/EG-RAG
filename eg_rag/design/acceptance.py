@@ -35,6 +35,8 @@ def verify_delivery(task, knowledge, *, simulation=False):
         if board:
             keys.update({'pcb_validation','pcb_parity'})
         if kind == 'topology_pcb':
+            if design.get('family')=='multi':
+                keys.update({'circuit','bom','electrical','revisions'})
             if design.get('family') == 'signal_chain':
                 keys.update({'circuit','bom'})
                 if design.get('chain_plan'):
@@ -77,6 +79,26 @@ def verify_delivery(task, knowledge, *, simulation=False):
         raise ValueError('DRC 报告不完整或存在未解决项。')
     proof = {'passed':True, 'method':'产物 SHA256、网表、ERC' + ('、DRC' if board else ''),
              'design_id':identifier, 'requirements':design.get('requirements'), 'ignored_checks':drc.get('ignored_checks',[])}
+    if design.get('family')=='multi':
+        from .board_planner import select
+        from .m0 import compare_netlist
+        from .topologies import specification
+        from ..integrations.kicad import digest
+        request = '\n'.join([task.get('goal',''),task.get('acceptance',''),*task.get('feedback',[])])
+        target=select(request)
+        revisions=json.loads(checked_files['revisions'].read_text(encoding='utf8'))
+        report=json.loads(checked_files['electrical'].read_text(encoding='utf8'))
+        if (not revisions or revisions!=design['revisions'] or revisions[-1]['violations']
+                or report!=design['electrical'] or report['status']!='within_limits'
+                or report['netlist_sha256']!=digest(checked_files['netlist'])):
+            raise ValueError('板内电气核验及修订与最终网表不一致。')
+        target.update(straps=revisions[-1]['straps'],pullup=revisions[-1]['pullup'],
+                      layout=revisions[-1].get('layout',0))
+        spec=specification(**target)
+        if (json.loads(checked_files['circuit'].read_text(encoding='utf8'))!=json.loads(json.dumps(spec))
+                or not compare_netlist(spec,checked_files['netlist'])['passed']):
+            raise ValueError('同板需求、器件或网表与实际修订不符。')
+        proof.update(modules=target['modules'],revisions=len(revisions),electrical=report['status'])
     if design.get('family') == 'signal_chain':
         from .m0 import compare_netlist
         from .topologies import specification

@@ -31,11 +31,14 @@ def place(root,directory,options):
     settings.m_CopperEdgeClearance=mm(.5)
     cls=settings.m_NetSettings.GetDefaultNetclass()
     cls.SetClearance(mm(.2));cls.SetTrackWidth(mm(.2));cls.SetViaDiameter(mm(.6));cls.SetViaDrill(mm(.3))
-    if spec['name']=='TMP102AIDRLR':
+    if spec.get('clearance_mm')==.15:
         settings.m_MinClearance=mm(.15);cls.SetClearance(mm(.15))
     nets={};pin_nets={}
     for node in netlist.findall('./nets/net'):
         name=node.attrib['name']
+        if name.startswith('unconnected-'):
+            # KiCad XML decodes pin names, whereas PCB parity uses escaped net syntax.
+            name=name.replace('/','{slash}')
         net=pcb.NETINFO_ITEM(board,name,len(nets)+1);board.Add(net);nets[name]=net
         for pin in node.findall('node'):pin_nets[pin.attrib['ref']+'.'+pin.attrib['pin']]=name
     width=options['width_mm'];height=options['height_mm'];x0=y0=50
@@ -74,7 +77,7 @@ def place(root,directory,options):
             endpoint=ref+'.'+pad.GetNumber()
             if endpoint in pin_nets:pad.SetNet(nets[pin_nets[endpoint]])
         reference=fp.Reference();reference.SetTextSize(point(1,1));reference.SetTextThickness(mm(.15));reference.SetLayer(pcb.F_SilkS)
-        reference.SetPosition(point(positions[ref][0],positions[ref][1]-(2.6 if ref in ('U1','J1') else 1.8)))
+        reference.SetPosition(point(positions[ref][0],positions[ref][1]-(3.3 if ref in spec.get('port_sides',{}) else 2.6 if ref in ('U1','J1') else 1.8)))
         fp.Value().SetVisible(False)
     for start,end in [((x0,y0),(x0+width,y0)),((x0+width,y0),(x0+width,y0+height)),
                       ((x0+width,y0+height),(x0,y0+height)),((x0,y0+height),(x0,y0))]:

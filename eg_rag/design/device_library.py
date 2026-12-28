@@ -1,5 +1,5 @@
 """Versioned generator qualifications. These bounds are not datasheet guarantees."""
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 import json
 
@@ -54,6 +54,28 @@ ACTIVE = {
          ('vdd','V+','up'),('sda','SDA','left')),
         'https://www.ti.com/lit/ds/symlink/tmp102.pdf', ('TMP102',), (1.4, 3.6)),
 }
+# Validated symbol and pad bindings are library data. The planner uses roles only.
+CONVERTERS = (
+    Device('ADS1115IDGSR','Analog_ADC:ADS1115IDGS','Package_SO:TSSOP-10_3x3mm_P0.5mm',
+           (('address','ADDR','right'),('alert','ALERT/RDY','right'),('gnd','GND','down'),
+            *((f'ain{i}',f'AIN{i}','left') for i in range(4)),
+            ('vdd','VDD','up'),('sda','SDA','right'),('scl','SCL','right')),
+           'https://www.ti.com/lit/ds/symlink/ads1115.pdf',('ADS1115',),(2,5.5)),
+)
+REGULATORS = {
+    3.3: ACTIVE['ldo'],
+    3.0: replace(ACTIVE['ldo'],part='TLV75530PDBVR',symbol='Regulator_Linear:TLV75530PDBV',
+                 aliases=('TLV755P','TLV75530PDBV'),supply=(3.3,5.5)),
+}
+MODULES = {'amplify':(ACTIVE['amplifier'],),'temperature':(ACTIVE['i2c_temperature'],),
+           'sample':CONVERTERS,'regulate':tuple(REGULATORS.values())}
+# Minimum copper gap qualified by the local two-layer process, indexed by footprint.
+FINE_PITCH = {'Package_TO_SOT_SMD:SOT-563','Package_SO:TSSOP-10_3x3mm_P0.5mm'}
+
+
+def board_clearance(parts):
+    return .15 if any(p['footprint'] in FINE_PITCH for p in parts) else .2
+
 PASSIVES = {
     kind: Device(kind, 'Device:'+kind, lib+'_0603_1608Metric',
                  (('a','','left'),('b','','right')), 'docs/signal-chain.md')
