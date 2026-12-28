@@ -133,10 +133,10 @@ def run_case(request, base, case, question):
     print('verified',case,board['simulation']['measured'],board['pcb']['tracks'],board['pcb']['vias'],flush=True)
 
 
-def main():
+def main(cases=CASES, runner=run_case):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--live',action='store_true',required=True)
-    parser.add_argument('--case',choices=list(EXPECTED))
+    parser.add_argument('--case',choices=[name for name,_ in cases])
     args = parser.parse_args()
     if not __debug__:
         raise RuntimeError('Run with assertions enabled')
@@ -165,11 +165,11 @@ def main():
     failures = []
     with patch('eg_rag.api.service.api_chat',live), web_client(config) as request:
         assert request('/api/monitor')['summary']['runs']==0
-        for case,question in CASES:
+        for case,question in cases:
             if args.case and args.case!=case:
                 continue
             try:
-                run_case(request,base,case,question)
+                runner(request,base,case,question)
             except Exception as exc:
                 import traceback
                 print(case,type(exc).__name__,traceback.extract_tb(exc.__traceback__)[-1].lineno,flush=True)

@@ -73,7 +73,7 @@ def _project(board, facts, knowledge):
         store = DesignArtifacts(knowledge)
         original = store.get(board['design_id'])
         for field in ('session_id','status','component_values','pin_networks','requirements','calculations',
-                      'fact_sources','checks','pcb','simulation'):
+                      'fact_sources','checks','pcb','simulation','electrical'):
             if board.get(field)!=original.get(field):
                 raise ValueError('工程回执与留存版本不一致')
         xml,_ = store.file(board['design_id'],'netlist')
@@ -82,6 +82,18 @@ def _project(board, facts, knowledge):
     if not board['checks'].get('netlist_passed') or not board['checks'].get('passed'):
         raise ValueError('网表未通过核验')
     lines = [f"已生成并核验 **{board['title']}**。"]
+    audit = board.get('electrical')
+    if audit:
+        from ..design.electrical import describe
+        if audit['status']!='within_limits' or audit['netlist_sha256']!=source['netlist_sha256']:
+            raise ValueError('电气核验未通过或网表已变化')
+        for fields in audit['sources'].values():
+            for row in fields.values():
+                if knowledge is not None and knowledge.read(row['id'])['document_hash']!=row['hash']:
+                    raise ValueError('接口手册版本已变化')
+        lines.append(describe(audit))
+    elif board.get('kind')=='topology_pcb':
+        lines.append('未绑定板外接口，尚未核验与外部器件的电气兼容性。')
     for label,field in [('设计条件','requirements'),('标称计算','calculations')]:
         items = _fields(ref+'/'+field,board[field])
         facts.extend(items)

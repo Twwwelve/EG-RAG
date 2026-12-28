@@ -14,6 +14,8 @@ def assess(run):
     if run.get('empty_retrievals',0): flag('retrieval','知识检索返回空结果')
     if run.get('retrieval_failures'): flag('retrieval','资料检索失败')
     if run.get('retrieval_fallbacks'): flag('retrieval','检索组件不可用，已降级')
+    if any(s.get('stage')=='electrical' and s.get('passed') is False for s in run.get('support_checks',[])):
+        flag('quality','电气条件不满足或待核实，已暂缓交付')
     if any(s.get('stage')=='engineering' and s.get('passed') is False for s in run.get('support_checks',[])):
         flag('quality','工程事实与回执不一致，已拦截')
     if run.get('citations',0)>run.get('valid_citations',0): flag('citation','存在未知证据引用')

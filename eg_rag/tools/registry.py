@@ -176,7 +176,8 @@ def execute_tool(knowledge, name, arguments, *, context=None):
         context = context or {}
         return DesignArtifacts(knowledge, context.get('emit')).build_topology(arguments, context.get('session_id'),
                                                          simulation=context.get('simulation', False),
-                                                         plan=context.get('chain_plan'))
+                                                         plan=context.get('chain_plan'), peer=context.get('peer',''),
+                                                         request=context.get('request',''))
     if name == 'search_manufacturer':
         from ..integrations.manufacturer import discover
         if 'query' not in arguments or set(arguments) - {'query', 'part'}:

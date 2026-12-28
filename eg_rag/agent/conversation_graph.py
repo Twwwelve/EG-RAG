@@ -13,6 +13,7 @@ from ..tools.registry import KICAD_PROJECT_NAMES, execute_tool, tool_failed
 from ..memory.conditions import Conditions, FIELDS
 from .turn_reuse import TurnReads
 from .engineering_facts import verified_answer
+from ..design.electrical import split_request, describe, external_conditions
 from .application_checks import check_application, topic_for
 from .cad_capabilities import bind_pin_networks, cad_kind, check_revision_inputs, check_topology_inputs, simulation_gap, simulation_requested, topology_family
 from .analog_goal import followup as chain_followup, plan_summary, proposal, resolve_arguments
@@ -204,7 +205,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if cad_kind(request) != 'kicad_revision':
             if (requested_cad(request) or simulation_requested(request) or knowledge.config.get('_task_family')
                     or re.search(r'方案|规划|设计|映射|信号调理|如何实现|怎么实现',request)):
-                plan = proposal(request) or {}
+                plan = proposal(split_request(request)[0] or request) or {}
             if not plan and not knowledge.config.get('goal_mode') and state.get('turns'):
                 plan = chain_followup(state['turns'][-1],question) or {}
             if plan:
@@ -284,6 +285,10 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
 
     def model(state):
         request = knowledge.config.get('_task_request') or state['question']
+        blocked = next((d['electrical'] for d in state.get('designs',[])
+                        if d.get('electrical') and d['electrical']['status']!='within_limits'),None)
+        if blocked:
+            return {'messages':[*state['messages'],{'role':'assistant','content':describe(blocked)}]}
         plan = state.get('chain_plan',{})
         # The checked project, its manual and the simulation already supply
         # the delivery fields. Do not ask the model to transcribe the netlist.
@@ -381,6 +386,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             context += '\n按用户指定顺序组合分压、一阶 RC 低通和同相放大或跟随。增益是放大级增益。确认供电、输入范围及各级目标，缺项再询问。'
         elif family_for(state):
             context += '\n可用 build_topology_project 生成指定范围内的同相放大器、3.3V LDO、I²C 温度外设。无法确定目标时先询问具体器件和所需产物。'
+        if family_for(state) and split_request(request)[1]:
+            context += '\n外接、下游、主控等为板外条件。按本板需求调用 build_topology_project，参数只填板端值。工具会自动读取原始问题核对外部接口，先运行 CAD 检查，电气不通过将自动阻止交付。'
         if any(d.get('pin_networks') for d in state.get('designs',[])):
             context += '\n本轮工程接线以核验通过的 pin_networks 为准。不要自行从多型号手册重排引脚。用户未询问接线时省略引脚表。'
         if wants_simulation(state):
@@ -586,9 +593,16 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                     if not plan:
                         check_topology_inputs(knowledge.config.get('_task_request') or state['question'], arguments)
                     ran_design=True
+                    request = knowledge.config.get('_task_request') or state['question']
                     result = execute_tool(knowledge, name, arguments, context={
-                        'session_id': state.get('session_id'), 'simulation': wants_simulation(state), 'chain_plan':plan, 'emit':emit})
+                        'session_id': state.get('session_id'), 'simulation': wants_simulation(state), 'chain_plan':plan, 'emit':emit,
+                        'request':request, 'peer':external_conditions(request,state.get('turns',[]),arguments['family'])})
                     designs.append(result)
+                    audit = result.get('electrical')
+                    if audit:
+                        emit('claim_support',stage='electrical',passed=audit['status']=='within_limits',
+                             findings=[c['name'] for c in audit['checks'] if not c['passed']]+audit['missing'],
+                             retained=audit['checks'])
                     evidence.update({item['id']:item for item in result['evidence']})
                 elif name in KICAD_PROJECT_NAMES:
                     if not project_turn(state) or can_design(state) or family_for(state):
@@ -676,6 +690,9 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         return {**update, "answer": answer, "status": "completed", "turns": [*state.get("turns", []), turn]}
 
     def validate(state):
+        if any(d.get('electrical') and d['electrical']['status']!='within_limits'
+               for d in state.get('designs',[])):
+            return {'status':'validated','delivery_error':'外部电气接口未通过核验'}
         draft = state['messages'][-1]['content']
         question = state['question']
         plan = state.get('chain_plan',{})

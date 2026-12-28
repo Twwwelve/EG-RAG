@@ -181,7 +181,7 @@ class DesignArtifacts:
         self.save(record)
         return self.public(record)
 
-    def build_topology(self, arguments, session_id, *, simulation=False, plan=None):
+    def build_topology(self, arguments, session_id, *, simulation=False, plan=None, peer='', request=''):
         from .topologies import specification
         started=time.monotonic()
         spec=specification(**arguments)
@@ -263,6 +263,23 @@ class DesignArtifacts:
             if not report['passed']:
                 record['error'] = 'CAD 核验已完成，所需简化仿真未通过。' + report.get('error','')
                 record['status'] = 'failed'
+        if peer and record['status']=='verified':
+            from .electrical import inspect_interface
+            try:
+                audit = inspect_interface(self,directory,record,source['evidence'][0],peer,request)
+            except (ValueError, KeyError, IndexError, TypeError, OSError, sqlite3.Error) as exc:
+                if getattr(exc,'agent_control',False):
+                    raise
+                audit = dict(status='unknown',checks=[],nets={},sources={},
+                             missing=['接口手册读取或参数匹配失败，请核对外接器件规格'])
+            audit.update(netlist_sha256=record['fact_sources']['netlist_sha256'])
+            record['external_request'] = peer
+            record['electrical'] = audit
+            (directory/'reports/electrical.json').write_text(
+                json.dumps(audit,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf8')
+            if audit['status']!='within_limits':
+                record.update(status='failed',error='外部电气接口未通过核验')
+                entries = {}  # retain the private audit, publish no manufacturing files
         record['elapsed_seconds'] = round(time.monotonic()-started, 2)
         violations=result.get('erc_violations',[])
         for severity in ('error','warning'):

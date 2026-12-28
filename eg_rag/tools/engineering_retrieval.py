@@ -22,9 +22,37 @@ def models(text):
     return {m.group().upper() for m in MODEL.finditer(PACKAGE.sub(' ', text))}
 
 
+def cover_models(group):
+    """A series title can omit the exact variants listed in the PDF masthead."""
+    cover = next((r for r in group if r.get('page')==1 and r.get('line')==1),None)
+    if not cover:
+        return set()
+    header = cover['text'].strip().partition('\n')[0].strip()
+    parts = re.split(r'\s*[,、/]\s*',header)
+    if 1<=len(parts)<=20 and all(MODEL.fullmatch(p) for p in parts):
+        return models(header)
+    return set()
+
+
+def supply_rows(query, requested, eligible, metadata):
+    """Reserve one relevant recommended row per requested part, not absolute ratings."""
+    if (not requested or not re.search(r'供电|电源电压|supply (?:voltage|range)',query,re.I)
+            or re.search(r'绝对最大|极限|absolute max|纹波|抑制|电流|功耗|current|psrr',query,re.I)):
+        return []
+    chosen = {}
+    for row in eligible:
+        if (not row['heading'].lower().endswith('recommended operating conditions')
+                or not re.search(r'^PARAMETER: (?:(?:V\+|VDD|VS|VCC|VIN)\s+)?(?:supply voltage|power supply|input voltage)(?:$| \()',row['text'],re.I|re.M)
+                or not re.search(r'^MIN [\d.]+ V\nMAX [\d.]+ V|^MIN [\d.]+ V\nNOMINAL [\d.]+ V\nMAX [\d.]+ V',row['text'],re.M)):
+            continue
+        for part in set(metadata[row['id']]['models']).intersection(requested):
+            chosen.setdefault(part,row)
+    return list({chosen[k]['id']:chosen[k] for k in sorted(chosen)}.values())
+
+
 def prepare(db, rows):
     """Persist derived context without rewriting source chunks or citation IDs."""
-    signature = hashlib.sha256((VERSION + json.dumps([(r['id'],r['title'],r['heading']) for r in rows])).encode()).hexdigest()
+    signature = hashlib.sha256((VERSION + '/cover1' + json.dumps([(r['id'],r['title'],r['heading']) for r in rows])).encode()).hexdigest()
     db.execute('CREATE TABLE IF NOT EXISTS engineering_context (id TEXT PRIMARY KEY, data TEXT)')
     db.execute('CREATE VIRTUAL TABLE IF NOT EXISTS engineering_fts USING fts5(id UNINDEXED, title, body)')
     old = db.execute("SELECT value FROM settings WHERE key='engineering_signature'").fetchone()
@@ -36,6 +64,7 @@ def prepare(db, rows):
         db.execute('DELETE FROM engineering_context'); db.execute('DELETE FROM engineering_fts')
         for group in docs.values():
             identity = models(group[0]['title']) | models(group[0]['path'].split('/')[-1])
+            identity.update(cover_models(group))
             # Source headings carrying identity can enrich pages that omit the device name.
             source = next((r['text'] for r in group if '来源' in r['heading']), '')[:1200]
             for row in group:
@@ -208,11 +237,15 @@ def search(kb, query, limit, part='', path=None, page=None):
                 reranked=len(pool)
                 values=list(scorer.rerank(query,[rerank_view(r,query) for r in pool],batch_size=4))
                 candidates=[r for _,r in sorted(zip(values,pool),key=lambda pair:-float(pair[0]))]+unique[len(pool):]
+        priority = supply_rows(query,filters['models'],eligible,metadata)
+        reserved = {r['id'] for r in priority}
+        candidates = priority + [r for r in candidates if r['id'] not in reserved]
         results=[]
         for row in candidates[:limit]:
             evidence=kb.evidence(db,row)
             evidence['device_context']={k:v for k,v in metadata[row['id']].items() if k!='context'}
             evidence['retrieval']={'strategy':'adaptive','filters':filters,'warnings':warnings[row['id']],
+                                   'reserved_supply_row':row['id'] in reserved,
                                    'eligible_chunks':len(eligible),'reranked':reranked,
                                    'lexical_candidates':len(lexical),'dense_candidates':len(dense),
                                    'scoring_excerpt_chars':800 if reranked else None,
