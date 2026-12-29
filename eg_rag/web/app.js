@@ -258,7 +258,7 @@ function setPanelMode(mode) {
 }
 
 function primaryDesignFiles(design) {
-  return new Set(['preview', 'pcb_top', 'pcb_bottom', 'bom', 'bundle',
+  return new Set(['preview', 'pcb_top', 'pcb_bottom', 'bom', 'bundle', 'ir',
     ...(design.kind === 'kicad_revision' ? ['comparison'] : []),
     design.files.some(file => file.key === 'pcb_validation') ? 'pcb_validation' : 'validation']);
 }
@@ -285,6 +285,34 @@ function openArtifactShell(design, key) {
   const toolbar = $('#artifact-toolbar'); toolbar.replaceChildren();
   const download = element('a', '', '下载文件'); download.href = designAddress(design, key, true);
   download.target = '_blank'; download.rel = 'noopener'; toolbar.append(download);
+}
+
+function showCircuitIR(content, ir, design) {
+  const source = design.electrical?.rail_sources || {};
+  content.replaceChildren(element('h3', '', '电源域'));
+  for (const {net, v} of ir.rails) {
+    const driver = source[net] === 'external' ? '外部供电' : source[net];
+    content.append(element('p', '', [net, v + ' V', driver].filter(Boolean).join(' · ')));
+  }
+  content.append(element('h3', '', '器件与引脚'));
+  for (const {ref, value, pins} of ir.parts) {
+    const group = element('details', 'ir-part');
+    group.open = /^[UJ]/.test(ref);
+    group.append(element('summary', '', ref + ' · ' + value));
+    const table = element('table', 'netlist-changes');
+    const header = element('tr');
+    for (const label of ['引脚', '功能', '网络']) header.append(element('th', '', label));
+    table.append(header);
+    const roles = design.fact_sources?.manuals?.[ref]?.functions || {};
+    pins.forEach((net, i) => {
+      const row = element('tr');
+      row.append(element('td', '', ref + '.' + (i+1)), element('td', '', roles[i+1] || '—'),
+        element('td', '', net === 'NC' ? '未连接' : net));
+      table.append(row);
+    });
+    group.append(table);
+    content.append(group);
+  }
 }
 
 async function openDesignFile(design, key, mode = 'preview') {
@@ -325,6 +353,19 @@ async function openDesignFile(design, key, mode = 'preview') {
         element('p', '', '原理图警告 ' + p.issues.length + ' · PCB 违规 ' + p.details.totalCount));
       for (const issue of p.issues) content.append(element('p', 'reference-warning', issue.rule));
       content.append(element('p', 'task-muted', '解压完整工程后，在嘉立创专业版打开 .eprj3 文件。'));
+    } else if (key === 'ir') {
+      const ir = await api(designAddress(design, key));
+      if (request === state.artifact) showCircuitIR(content, ir, design);
+    } else if (key === 'selection' && design.circuit_ir) {
+      const {purchase} = await api(designAddress(design, key));
+      if (request !== state.artifact) return;
+      content.replaceChildren(element('h3', '', '芯片采购'));
+      for (const p of Object.values(purchase)) {
+        content.append(element('strong', '', p.mpn + ' · ' + p.code),
+          element('p', '', '需要 ' + p.required + ' 件 · ¥' + p.unit + ' × ' + p.buy + ' = ¥' + p.total),
+          element('p', 'task-muted', '库存 ' + p.stock + ' · ' + (p.snapshot ? '当日快照 ' : '查询 ') + p.checked));
+      }
+      content.append(element('p', 'task-muted', '不含阻容、连接器和运费。'));
     } else if (key === 'selection') {
       const {candidates, catalog} = await api(designAddress(design, key));
       if (request !== state.artifact) return;
@@ -550,8 +591,13 @@ function designCard(design) {
     editor.title = '在标准版选择「文件 → 打开 → 嘉立创EDA」，导入下载的 JSON';
     actions.append(source, editor);
   }
+  if (keys.has('ir')) {
+    const pins = element('button', '', '引脚与网络');
+    pins.onclick = () => openDesignFile(design, 'ir');
+    actions.append(pins);
+  }
   if (keys.has('selection')) {
-    const compare = element('button', '', '选型比较');
+    const compare = element('button', '', design.circuit_ir ? '芯片采购' : '选型比较');
     compare.onclick = () => openDesignFile(design, 'selection');
     secondary.append(compare);
   }

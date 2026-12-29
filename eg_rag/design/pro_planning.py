@@ -7,29 +7,7 @@ from ..integrations.lcsc import requested
 BLOCKS = ('regulate','amplify','sample','temperature')
 PRIORITIES = ('cost','accuracy','power','margin')
 FIELDS = ('supply_v','output_v','input_min_v','input_max_v','gain','min_bits','speed_khz','bus_pf')
-TOOL = {'type':'function','function':{
-    'name':'build_topology_project',
-    'description':'按需求选择同板功能模块并提交可核验的工程计划。由工具查原厂手册、选料、连线、创建专业版原理图和 PCB。',
-    'parameters':{'type':'object','additionalProperties':False,'required':['family','intent'],'properties':{
-        'family':{'type':'string','enum':['multi']},
-        'intent':{'type':'object','additionalProperties':False,
-            'required':['blocks','priorities','supply_v','speed_khz','bus_pf'],
-            'properties':{
-                'blocks':{'type':'array','items':{'type':'string','enum':list(BLOCKS)}},
-                'priorities':{'type':'array','items':{'type':'string','enum':list(PRIORITIES)}},
-                **{k:{'type':'number'} for k in FIELDS}}}}}}}
 
-PROMPT = """你负责嘉立创 EDA 专业版新工程的功能规划。理解用户的场景，自主选择必要模块和优先级。
-有实际出图需求且条件齐备时，只调用一次 build_topology_project，family=multi，传 intent 对象。
-blocks 按供电和信号流选择，regulate 为板上固定 LDO，amplify 为同相运放或缓冲，
-sample 为单端电压数字化 ADC，temperature 为数字测温，至少两个不同模块，后两者可共用 I²C。
-从较高电源获得低压轨时可以主动加入稳压器。只指定外部供电时不要自填内部轨电压。
-supply_v 外部电源，output_v 仅限用户指定的稳压输出，ADC 前原始输入范围用 input_min_v 和 input_max_v，
-均换算到 V。运放增益 gain 只支持 1（跟随）、2、3、11。min_bits 仅填用户要求的最低 ADC 位数。
-speed_khz 为 I²C 时钟 kHz，bus_pf 为总线电容 pF。priorities 依次列出用户关心的成本 cost、精度 accuracy、
-功耗 power、余量 margin，无偏好用空数组。未指定的可选字段省略，不用零或 null 占位。
-缺少外部供电、模拟输入范围、放大倍数或总线条件时只问缺项。禁止擅自增加功能、猜测参数、忽略额外需求。
-如果只是咨询、条件不符或超出能力，直接简短说明，不调用出图工具。不能自行宣称已经出图。"""
 
 def continue_request(question,turns):
     # Only resume a pending request for conditions in this same conversation.
@@ -45,7 +23,7 @@ def candidate(text):
     return requested(text) and not re.search(
         r'标准版|(?:不要|不用|无需|禁止|先不|暂不).{0,12}(?:生成|出图|画|制板|嘉立创)|只(?:要|需|给)?(?:方案|解释|分析)|'
         r'(?:怎么|如何|是否|能否|可以吗|为什么).{0,12}(?:生成|画|出图|设计|做)|(?:支持|能做|可以做).{0,16}(?:吗|[?？])|(?:导入|修改|编辑|重布线).{0,8}(?:原有|已有|现有)', text,re.I
-    ) and bool(re.search(r'生成|出图|画|绘制|帮.{0,5}做|做[个一张块出成]|出[个一张块]|请.{0,20}做|想.{0,14}板|落板|设计|布线|交付|导出|给我|需要|想要|build|design|draw|create',text,re.I))
+    ) and bool(re.search(r'生成|出图|画|绘制|完成|帮.{0,5}做|做[个一张块出成]|出[个一张块]|请.{0,20}做|想.{0,14}板|落板|设计|布线|交付|导出|给我|需要|想要|build|design|draw|create',text,re.I))
 
 
 _NUM=r'(?:\d+(?:\.\d+)?|\.\d+)'

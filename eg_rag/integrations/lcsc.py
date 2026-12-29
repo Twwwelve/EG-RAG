@@ -83,7 +83,7 @@ def requested(text):
     return bool(re.search(r'(?:嘉?立创\s*(?:EDA\s*)?(?:专业版|Pro)|(?:J?LCEDA|EasyEDA)[\s-]*Pro|嘉立创\s*EDA(?!\s*标准版))',text,re.I))
 
 
-def catalog_quotes(catalog,roles,text,directory):
+def catalog_quotes(catalog,roles,text,directory,*,counts=None):
     from .pro import LIB
     from ..design.device_library import MODULES
     numbers=re.findall(r'(?:采购数量|板数|采购)\s*[：:]?\s*([+-]?\d+(?:\.\d+)?)',text)
@@ -128,7 +128,7 @@ def catalog_quotes(catalog,roles,text,directory):
             failed.append(key)
             continue
         try:
-            parts[key]=order(part['mpn'],qty,part['package'],part['code'],offers=offers)
+            parts[key]=order(part['mpn'],qty*(counts[key] if counts else 1),part['package'],part['code'],offers=offers)
         except ValueError:
             failed.append(key)
     return dict(currency='CNY',quantity=qty,parts=parts,excluded=failed)

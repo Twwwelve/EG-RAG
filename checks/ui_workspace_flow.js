@@ -66,6 +66,16 @@ async function exercise() {
     check(diff.querySelector('tbody tr')?.textContent === 'TP3.1/Signals/A/Signals/B', 'actual pin/net delta');
     check(diff.textContent.includes('过孔 1 → 2') && diff.textContent.includes('未选中网络的铜箔核对一致'),
       'board change audit');
+    const design = {design_id:'graph',title:'双通道',kind:'topology_pcb',status:'verified',circuit_ir:{version:1},
+      files:[{key:'ir',label:'Circuit IR'},{key:'selection',label:'芯片采购'}],
+      electrical:{rail_sources:{P:'external'}},fact_sources:{manuals:{U1:{functions:{1:'OUT'}}}}};
+    const card = designCard(design);
+    check([...card.querySelectorAll('button')].some(b=>b.textContent==='引脚与网络'),'IR action missing');
+    await openDesignFile(design,'ir');
+    check(diff.textContent.includes('P · 3.3 V · 外部供电') && diff.textContent.includes('U1.1OUTSIG') &&
+      diff.textContent.includes('未连接') && diff.scrollWidth<=diff.clientWidth+2,'Circuit IR readback');
+    await openDesignFile(design,'selection');
+    check(diff.textContent.includes('需要 2 件'),'IR purchase display');
     const failure = document.createElement('section');
     renderNetlistChanges(failure,{passed:false,changed_pins:[{pin:'TP5.1',before:'B',after:'B',expected:'A'}]});
     check(failure.textContent.includes('引脚连接相同') && failure.textContent.includes('预期为 A') &&
@@ -129,6 +139,12 @@ async function run() {
         '" height="773" style="border:0" src="/?'+mode+'"></iframe></body>');
     }
     if (url.pathname.startsWith('/api/')) {
+      if(url.pathname.startsWith('/api/designs/graph/files/')) {
+        res.setHeader('Content-Type','application/json');
+        return res.end(JSON.stringify(url.pathname.endsWith('/ir') ?
+          {rails:[{net:'P',v:3.3}],parts:[{ref:'U1',value:'AMP',pins:['SIG','NC']}]} :
+          {purchase:{AMP:{mpn:'AMP',required:2,buy:2,unit:1,total:2,code:'C1',stock:20,checked:'today'}}}));
+      }
       if(url.pathname === '/api/designs/rerouted/files/comparison') {
         res.setHeader('Content-Type','application/json');
         return res.end(JSON.stringify({passed:true,changed_pins:[

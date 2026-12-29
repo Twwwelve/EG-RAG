@@ -193,6 +193,12 @@ class DesignArtifacts:
                 raise ValueError('嘉立创专业版当前只开放多器件同板设计。')
             return self._attempt(arguments,session_id,simulation=simulation,plan=plan,peer=peer,request=request)
         intent=arguments.get('intent')
+        if isinstance(intent,dict) and 'version' in intent:
+            from .pro_planning import candidate
+            from .ir_build import build
+            if simulation or plan or not candidate(request) or set(arguments)!={'family','intent'}:
+                raise ValueError('需要明确的专业版新工程及完整 Circuit IR')
+            return build(self,intent,request,session_id)
         if intent is not None:
             from .pro_planning import bind,candidate
             if not candidate(request):
@@ -276,7 +282,8 @@ class DesignArtifacts:
                     assumptions=[spec['drawing_notes']],requirements=spec['requirements'],evidence=source['evidence'],
                     elapsed_seconds=round(time.monotonic()-started,2),not_validated=['实物功能、热性能和制造验收'])
         if multi:
-            record['title']='多器件采集板 · '+' + '.join(arguments['modules'].values())
+            record['title']=('Circuit IR · '+' + '.join(p['value'] for p in spec['components'] if p['ref'][0]=='U')
+                             if 'ir' in multi else '多器件采集板 · '+' + '.join(arguments['modules'].values()))
             record['not_validated']=['外部主控限值、整板仿真、动态负载、热性能、制造和实物功能']
         if spec.get('blocks'):
             record.update(title='模拟信号链 · '+spec['name'],blocks=spec['blocks'],
@@ -321,7 +328,13 @@ class DesignArtifacts:
             if not report['passed']:
                 record['error'] = 'CAD 核验已完成，所需简化仿真未通过。' + report.get('error','')
                 record['status'] = 'failed'
-        if multi:
+        if multi and 'ir' in multi:
+            if passed:
+                from .ir_build import deliver
+                deliver(directory,record,multi,spec,entries,BUILD_LOCK)
+            else:
+                entries={}
+        elif multi:
             from .board_checks import audit_board
             audit=None
             if passed:

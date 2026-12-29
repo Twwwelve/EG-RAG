@@ -464,8 +464,14 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             context += '\n本轮为最终答复。依据已有工具回执的结果、单位及来源直接回答；缺失的检查写明未核实。'
         if native:
             # One tool contract; never synthesize an assistant call on its behalf.
-            selected_prompt=pro_planning.PROMPT
+            from ..design.circuit_ir import PROMPT
+            selected_prompt=PROMPT
             context='检索片段只作参考。仅从本轮需求中提取数值。缺实参先问。'
+            if re.search('成本|预算|库存|有货|便宜|省钱|省就省|价格|报价|采购',request):
+                from ..design.ir_build import pricing_hint
+                offers=pricing_hint(knowledge.config_directory,request)
+                context+='优先满足电气需求，再按用户偏好选料。以下为每板各一颗的商城参考，实际按数量复核。'+json.dumps(offers)
+                emit('planning_quotes',parts=list(offers))
         messages = [{"role": "system", "content": selected_prompt}, {"role": "system", "content": context}, *state["messages"][1:]]
         if native:
             current=max(i for i,m in enumerate(messages) if m['role']=='user')

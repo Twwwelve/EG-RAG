@@ -136,7 +136,11 @@ def check_topology_inputs(request, arguments):
         from ..design.pro_planning import bind,candidate
         if candidate(request):
             if set(arguments)!={'family','intent'}:
-                raise ValueError('请根据原文规划 blocks、priorities 和全部必要工况，传入 intent。')
+                raise ValueError('请在 intent 中提交完整 Circuit IR，包括所有器件和引脚网络。')
+            if isinstance(arguments['intent'],dict) and 'version' in arguments['intent']:
+                from ..design.ir_checks import audit
+                audit(arguments['intent'],request)
+                return
             bind(request,arguments['intent'])
             return
         if not onboard(request) or set(arguments)!={'family'}:

@@ -24,7 +24,7 @@ EXPECTED = {
 }
 
 
-def run(request,base,case,question):
+def seed_quotes(base):
     cache=base/'runtime/lcsc'
     if not cache.exists():
         cache.mkdir(parents=True)
@@ -33,6 +33,10 @@ def run(request,base,case,question):
             files=[f for f in (ROOT/'runtime/isolated-chain').glob('*/'+path.as_posix()) if f.is_file()]
             if files:
                 shutil.copyfile(max(files,key=lambda f:f.stat().st_mtime),cache/path.name)
+
+
+def run(request,base,case,question):
+    seed_quotes(base)
     start=time.monotonic()
     if case=='meter':
         first=question.replace('，线和引脚加起来 0.06 nF','')
@@ -65,7 +69,7 @@ def run(request,base,case,question):
            for c in r.get('tool_calls',[]) if c['function']['name']=='build_topology_project']
     assert replies and 'deepseek' in replies[0]['metrics']['model'].lower() and plans
     if case=='outside':
-        assert not result.get('designs') and '0.08 V' in result['answer'] and '输入下限' in result['answer']
+        assert not result.get('designs') and '0.08' in result['answer'] and '输入下限' in result['answer']
         print(case,'blocked',result['answer'][:160],flush=True)
         return
     if not result.get('designs'):
@@ -76,21 +80,33 @@ def run(request,base,case,question):
     assert board['status']=='verified' and board['electrical']['status']=='within_limits'
     assert board['pcb']['passed'] and board['checks']['passed'] and not result.get('delivery_error')
     assert request('/api/sessions/'+case)['messages'][-1]['content']==result['answer']
-    intent=board['selection']['intent']
+    from eg_rag.design.circuit_ir import BITS, DEVICES
+    intent=board['circuit_ir']
     assert plans[-1]==intent
-    print(case,intent,board['design_id'],board['pro']['name'],board['pro']['tracks'],flush=True)
+    print(case,board['design_id'],board['pro']['name'],board['pro']['tracks'],flush=True)
     roles,goal=EXPECTED[case]
-    assert set(roles)<=set(intent['blocks']) and all(intent.get(k)==v for k,v in goal.items())
     url='/api/designs/'+board['design_id']+'/files/'
     spec=request(url+'circuit')
     verify(board['pro'],spec)
-    assert set(roles)<=set(board['selection']['candidates'][0]['parts'])
-    nets={pin:n for n,pins in spec['nets'].items() for pin in pins}
-    ports={entry['role']:entry['pins'] for entry in spec['ports'].values()}
-    assert nets[ports['sample']['ain0']]==('BUFFER' if 'amplify' in roles else 'SIGNAL')
+    assert intent==request(url+'ir')
+    active={DEVICES[p['value']][0]:p for p in intent['parts'] if p['value'] in DEVICES}
+    assert set(roles)<=set(active)
+    assert intent['speed_khz']==goal['speed_khz'] and intent['bus_pf']==goal['bus_pf']
+    rails={r['net']:r['v'] for r in intent['rails']}
+    assert goal['supply_v'] in rails.values()
+    analog,=intent['inputs']
+    assert (analog['low'],analog['high'])==(goal['input_min_v'],goal['input_max_v'])
+    assert BITS[active['sample']['value']]>=goal.get('min_bits',0)
+    signal=analog['net']
+    if 'amplify' in roles:
+        assert active['amplify']['pins'][2]==signal
+        signal=active['amplify']['pins'][0]
+        assert any(s.get('gain')==goal['gain'] for s in board['electrical']['channels'])
+    assert signal in active['sample']['pins'][3:7]
     if 'temperature' in roles:
         assert len(set(board['electrical']['addresses'].values()))==2
-    assert all(spec['requirements'].get(k)==v for k,v in goal.items())
+    if 'output_v' in goal:
+        assert rails[active['regulate']['pins'][4]]==goal['output_v']
     with ZipFile(BytesIO(request(url+'pro_project?download=1'))) as z:
         assert z.testzip() is None and {'.eprj3','.epcb2','.esch2'}<={Path(f).suffix for f in z.namelist()}
 

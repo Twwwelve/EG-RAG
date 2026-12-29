@@ -81,6 +81,11 @@ def generate(spec):
 
 
 def verify(result,spec):
+    if spec.get('name')=='CircuitIR':
+        expected={pin:net for net,pins in spec['nets'].items() for pin in pins}
+        expected.update(dict.fromkeys(spec['no_connect'],'NC'))
+        if result.get('readback')!={'原理图':expected,'PCB':expected}:
+            raise ValueError('专业版原理图或 PCB 回读与 Circuit IR 不符')
     counts=sum(len(c['pins']) for c in spec['components'])
     details=result['details']
     if (result['schPins']!=counts or result['pcbPins']!=counts or result['parts']!=len(spec['components'])

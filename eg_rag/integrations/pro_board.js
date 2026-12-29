@@ -56,7 +56,9 @@ await openDoc(board.schematic.page[0].uuid);
 await eda.sch_Document.waitForAllDocsConsistent();
 await eda.sch_Document.save();
 await new Promise(resolve=>eda.sys_Timer.setTimeoutTimer('settle',2000,resolve));
+const readback={};
 function validate(raw,stage){
+  const pinMap={};
   const components=Object.values(JSON.parse(raw).components);
   if(components.length!==input.parts.length)throw Error(stage+' 元件数 '+components.length);
   let pins=0;
@@ -66,9 +68,11 @@ function validate(raw,stage){
     for(const [num,net] of Object.entries(part.nets)){
       const pin=(comp.pinInfoMap||comp.pins||{})[num];
       if(!pin || (pin.net||'')!==net)throw Error(stage+' 网络 '+part.ref+'.'+num+' '+pin?.net+' expected '+net);
+      pinMap[part.ref+'.'+num]=pin.net||'NC';
       pins++;
     }
   }
+  readback[stage]=pinMap;
   return pins;
 }
 const schPins=validate(await eda.sch_Netlist.getNetlist(),'原理图');
@@ -108,4 +112,4 @@ const drc=await eda.pcb_Drc.check(true,false,false);
 const details=await eda.pcb_Drc.checkDetailed();
 const tracks=(await eda.pcb_PrimitiveLine.getAll()).length;
 await eda.pcb_Document.zoomToBoardOutline();
-return {issues,details,name,uid,schPins,pcbPins,schDrc,drc,route,tracks,parts:input.parts.length,pcb:board.pcb.uuid};
+return {readback,issues,details,name,uid,schPins,pcbPins,schDrc,drc,route,tracks,parts:input.parts.length,pcb:board.pcb.uuid};

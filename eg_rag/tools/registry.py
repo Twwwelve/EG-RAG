@@ -148,7 +148,7 @@ TOOLS = KNOWLEDGE_TOOLS + [REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH, TOP
 
 def tools_for_turn(config):
     if config.get('_pro_planning'):
-        from ..design.pro_planning import TOOL
+        from ..design.circuit_ir import TOOL
         return [TOOL]
     selected = list(KNOWLEDGE_TOOLS)
     if config.get('_engineering'):

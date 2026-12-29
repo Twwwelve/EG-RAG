@@ -16,6 +16,9 @@ def numbered(values):
     return {str(i):v for i,v in enumerate(values,1)}
 
 def specification(family, **req):
+    if family=='circuit_ir':
+        from .circuit_ir import compile_spec
+        return compile_spec(**req)
     if family=='multi':
         from .assembly import compose
         return compose(**req)
