@@ -7,6 +7,7 @@ const byCode = new Map(devices.map(d=>[d.otherProperty['Supplier Part'],d]));
 for(const part of input.parts){
   const device=byCode.get(part.code);
   if(!device?.footprintUuid || !device.symbolUuid ||
+     (part.symbol && (part.symbol!==device.symbolUuid || part.footprint!==device.footprintUuid)) ||
      device.otherProperty['Manufacturer Part']?.toUpperCase()!==part.mpn.toUpperCase())
     throw Error('专业版器件、封装或订货号不一致 '+part.code);
 }

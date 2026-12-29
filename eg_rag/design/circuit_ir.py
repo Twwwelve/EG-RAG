@@ -5,7 +5,7 @@ import math
 import re
 
 from .assembly import numbered, place_clusters
-from .device_library import MODULES, PASSIVES, board_clearance
+from .device_library import Device, MODULES, PASSIVES, board_clearance
 from .m0 import validate_spec
 from ..integrations.pro import LIB
 
@@ -57,7 +57,7 @@ parts 每项 ref 位号、value 库键、pins 按物理脚号从 1 开始的网�
 """+'\n'.join(f"{key} ({','.join(p[0] for p in card.pins)}) "+(
     f'固定输出 {OUTPUT[key]} V' if key in OUTPUT else f'{BITS[key]} 位' if key in BITS else role)
     for key,(role,card) in DEVICES.items())+"""
-最多4颗U、2个J、12个阻容，总数≤18。连接器位号J1、J2，value按脚数用J3至J6，pins每项一个外部端子。含外部输入电源、GND、总线、模拟输入或输出。所有地叫 GND。rails 为全部正电源网络及标称 V（不含地），其中外部供电须有用户依据。LDO使能接vin、第4脚NC，输入输出各单独2.2uF到地。其余每颗IC各一颗100nF到地。电容位号C。
+最多4颗U、2个J、12个阻容，总数≤18。连接器位号J1、J2，value按脚数用J3至J6，pins每项一个外部端子。含外部输入电源、GND、总线、模拟输入或输出。所有地叫 GND。除地之外每个外部网络只在连接器上出现一次，不重复引出电源。rails 为全部正电源网络及标称 V（不含地），其中外部供电须有用户依据。LDO使能接vin、第4脚NC，输入输出各单独2.2uF到地。其余每颗IC各一颗100nF到地。电容位号C。
 inputs 为连接器引入的每路模拟输入 net、low、high，单位 V，不含内部信号、电源和输出。仅非负单端，不能虚构范围。跟随器负端与输出直接连，同相放大用两个电阻反馈，输入≥0.1 V，输出距电源≥0.2 V。允许独立RC低通、分压。电阻位号R，阻值从库选。
 I²C 信号名 SDA、SCL，共用同一电源域，电阻各一只上拉到该域，建议100kHz用4700，400kHz按电容选择。speed_khz与bus_pf必须来自需求；无总线时均为0。地址脚按GND、正电源分别对应0x48、0x49，防止冲突。alert、nc写NC。ADC空闲输入接GND。禁止擅自换条件、增加功能或忽略约束。"""
 
@@ -66,7 +66,31 @@ def number(x):
     return type(x) in (int,float) and abs(x)<1e6 and math.isfinite(x)
 
 
-def validate(ir):
+def devices_for(approved):
+    # Approved entries are private tool context, not accepted as model parameters.
+    devices=DEVICES.copy()
+    for key,item in (approved or {}).items():
+        require(key not in LIB and key==item['part'] and re.fullmatch('[A-Z0-9]{4,32}',key),'入库料号异常')
+        role=item['role']
+        require(role in ('amplify','regulate') and re.fullmatch(
+            r'(?:Amplifier_Operational|Regulator_Linear):[A-Za-z0-9_-]+',item['symbol'])
+            and item['footprint']==MODULES[role][0].footprint,'器件库路径不受支持')
+        devices[key]=(role,Device(key,item['symbol'],item['footprint'],tuple(map(tuple,item['pinmap'])),
+                      item['source'],tuple(item['aliases']),tuple(item['supply']),
+                      input_floor=.1 if role=='amplify' else 0,headroom=.2 if role=='amplify' else 0))
+    return devices
+
+
+def tool_for(approved):
+    from copy import deepcopy
+    schema=deepcopy(TOOL)
+    fields=schema['function']['parameters']['properties']['intent']['properties']
+    fields['parts']['items']['properties']['value']['enum'].extend(sorted(approved))
+    return schema
+
+
+def validate(ir,approved=None):
+    devices=devices_for(approved)
     require(isinstance(ir,dict) and set(ir)==set(SCHEMA['required']) and type(ir['version']) is int
             and ir['version']==1,'版本或字段错误')
     for k,n in [('parts',18),('rails',5),('inputs',8)]:
@@ -81,12 +105,12 @@ def validate(ir):
     nets=Counter()
     for item in ir['parts']:
         key,ref,pins=item['value'],item['ref'],item['pins']
-        require(isinstance(key,str) and key in LIB,'未知器件')
-        group='U' if key in DEVICES else 'C' if key in CAPS else 'R' if key in RESISTORS else 'J'
+        require(isinstance(key,str) and (key in LIB or key in devices),'未知器件')
+        group='U' if key in devices else 'C' if key in CAPS else 'R' if key in RESISTORS else 'J'
         require(isinstance(ref,str) and re.fullmatch(group+r'[1-9]\d?',ref) and ref not in refs,'位号重复或类型不符')
         refs.add(ref)
         groups[group]+=1
-        count=len(DEVICES[key][1].pins) if group=='U' else int(key[1]) if group=='J' else 2
+        count=len(devices[key][1].pins) if group=='U' else int(key[1]) if group=='J' else 2
         require(isinstance(pins,list) and len(pins)==count and all(map(label,pins)),ref+' 引脚数或网络名错误')
         require(group=='U' or 'NC' not in pins,ref+' 不允许 NC')
         if group in 'RC':
@@ -112,8 +136,9 @@ def connections(ir):
     return {p['ref']+'.'+str(i):net for p in ir['parts'] for i,net in enumerate(p['pins'],1)}
 
 
-def compile_spec(ir,layout=0):
-    validate(ir)
+def compile_spec(ir,layout=0,approved=None):
+    validate(ir,approved)
+    library=devices_for(approved)
     parts,positions,sides,ports,clusters=[],{},{},{},{}
     nets=defaultdict(list)
     nc=[]
@@ -129,7 +154,7 @@ def compile_spec(ir,layout=0):
         positions[ref]=xy
     for i,p in enumerate(devices):
         ref=p['ref']
-        role,card=DEVICES[p['value']]
+        role,card=library[p['value']]
         x,y=76.2+101.6*(i%2),55.88+55.88*(i//2)
         bx,by=16+19*(i%2),11+17*(i//2)
         add(p,card,(x,y),(bx,by))
@@ -168,5 +193,7 @@ def compile_spec(ir,layout=0):
               board=dict(width_mm=50,height_mm=40),external_power_nets=list(dict.fromkeys(external)),
               clearance_mm=board_clearance(parts),requirements={k:ir[k] for k in ('rails','inputs','speed_khz','bus_pf')},
               calculations={},sources=sources)
+    if approved:
+        spec['native_parts']={key:entry['native'] for key,entry in approved.items()}
     validate_spec(spec)
     return spec

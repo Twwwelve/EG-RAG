@@ -113,6 +113,8 @@ class ConditionMismatch(ValueError):
 class ConversationState(TypedDict, total=False):
     chain_plan: dict
     pro_request: str
+    admitted: dict
+    admission_errors: list
     claim_result: dict
     direct_request: dict
     manual_request: dict
@@ -278,7 +280,14 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                 if direct:
                     checked = [hit for hit in candidates if hit.get('spec')][:4]
                     messages.append({'role':'assistant', 'content':' '.join('[' + hit['id'] + ']' for hit in checked)})
-        return {"pro_request":native_request, "messages": messages, "evidence": {hit['id']: hit for hit in candidates}, 'candidates': candidates,
+        admitted,issues={},[]
+        if native_request:
+            from ..design.admission import discover
+            from ..design.chat import DesignArtifacts
+            admitted,issues=discover(DesignArtifacts(knowledge,emit),native_request)
+            if admitted or issues:
+                emit("device_admission",accepted=list(admitted),rejected=issues)
+        return {"admitted":admitted,"admission_errors":issues,"pro_request":native_request, "messages": messages, "evidence": {hit['id']: hit for hit in candidates}, 'candidates': candidates,
                 'lookup_ids': [hit['id'] for hit in candidates], 'delivery_repairs': 0,
                 'support_required': False, 'support_retried': False, 'claim_result': {}, 'manual_request': {}, 'direct_request': {},
                 'unchecked_proposal': False,
@@ -465,7 +474,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if native:
             # One tool contract; never synthesize an assistant call on its behalf.
             from ..design.circuit_ir import PROMPT
-            selected_prompt=PROMPT
+            from ..design.admission import prompt
+            selected_prompt=PROMPT+prompt(state.get('admitted',{}),state.get('admission_errors',[]))
             context='检索片段只作参考。仅从本轮需求中提取数值。缺实参先问。'
             if re.search('成本|预算|库存|有货|便宜|省钱|省就省|价格|报价|采购',request):
                 from ..design.ir_build import pricing_hint
@@ -493,7 +503,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         stage = 'followup' if any(m['role']=='tool' for m in messages[current+1:]) else 'generation'
         emit('model_started', final_answer=final_answer)
         try:
-            message = chat(compact_evidence(messages, references), {**knowledge.config, '_engineering': engineering, '_cad_enabled': cad, '_pro_planning':native,
+            message = chat(compact_evidence(messages, references), {**knowledge.config, '_engineering': engineering, '_cad_enabled': cad, '_pro_planning':native, '_admitted':state.get('admitted',{}),
                                       '_simulation_family':simulation_family(state), '_kicad_project': imported, '_topology_family':family_for(state), '_budget_context': True, '_final_answer': final_answer,
                                       '_planned_chain':bool(plan.get('selected')),
                                       '_verify_before_display': native or wants_simulation(state) or engineering or lookup or bool(state.get('lookup_ids') or state.get('designs'))})
@@ -625,11 +635,11 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                         raise ValueError('请先核查有争议的设计条件。')
                     request=board_request(state)
                     if not plan:
-                        check_topology_inputs(request, arguments)
+                        check_topology_inputs(request, arguments, state.get('admitted'))
                     ran_design=True
                     result = execute_tool(knowledge, name, arguments, context={
                         'session_id': state.get('session_id'), 'simulation': wants_simulation(state), 'chain_plan':plan, 'emit':emit,
-                        'request':request, 'peer':external_conditions(request,state.get('turns',[]),arguments['family'])})
+                        'admitted':state.get('admitted'), 'request':request, 'peer':external_conditions(request,state.get('turns',[]),arguments['family'])})
                     designs.append(result)
                     audit = result.get('electrical')
                     if audit:

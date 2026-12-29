@@ -73,7 +73,7 @@ def _project(board, facts, knowledge):
         store = DesignArtifacts(knowledge)
         original = store.get(board['design_id'])
         for field in ('session_id','status','component_values','pin_networks','requirements','calculations',
-                      'fact_sources','checks','pcb','simulation','electrical','revisions','selection','pro','circuit_ir'):
+                      'fact_sources','checks','pcb','simulation','electrical','revisions','selection','pro','circuit_ir','admitted'):
             if board.get(field)!=original.get(field):
                 raise ValueError('工程回执与留存版本不一致')
         xml,_ = store.file(board['design_id'],'netlist')
@@ -86,13 +86,16 @@ def _project(board, facts, knowledge):
         from ..design.circuit_ir import compile_spec,connections,require
         from ..integrations.pro import verify
         ir=board['circuit_ir']
-        spec=compile_spec(ir)
+        spec=compile_spec(ir,approved=board.get('admitted'))
         verify(board['pro'],spec)
         require(board['electrical']['nets']==connections(ir) and source.get('manuals')
                 and board['requirements']==spec['requirements'],'交付图与电气回执不符')
         if knowledge is not None:
             import json
-            for key,expected in [('ir',ir),('pro',board['pro']),('electrical',board['electrical'])]:
+            receipts=[('ir',ir),('pro',board['pro']),('electrical',board['electrical'])]
+            if board.get('admitted'):
+                receipts.append(('admission',board['admitted']))
+            for key,expected in receipts:
                 file,_=store.file(board['design_id'],key)
                 require(json.loads(file.read_text('utf8'))==expected,'回执已变化 '+key)
         pro=board['pro']
@@ -105,8 +108,12 @@ def _project(board, facts, knowledge):
                 lines.append(f"{c['ref']} 将 {c['src']} 接至 {c['out']}，标称直流增益 {c.get('gain',c.get('ratio')):g}。")
             if 'pin' in c:
                 lines.append(f"{c['src']} 接 {c['ref']}.{c['pin']}。")
+        for mpn,entry in board.get('admitted',{}).items():
+            lines.append(f"本轮接入 {mpn}，{entry['native']['package']}，引脚按[原厂手册]({entry['source']})第 {entry['pins']['page']} 页核对。")
         for o in board['selection']['purchase'].values():
             label='当日快照' if o.get('snapshot') else '商城查询'
+            if o.get('reference_price'):
+                label+='，详情页参考价，未核实阶梯价'
             lines.append(f"{o['mpn']}（{o['code']}）需 {o['required']} 件，按 {o['buy']} 件计 ¥{o['total']:g}，"
                          f"库存记录 {o['stock']} 件，{label} {o['checked']}，不含阻容及运费。")
     if board.get('family')=='multi':

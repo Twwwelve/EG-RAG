@@ -1,5 +1,6 @@
 """Local ONNX semantic retrieval, persistent embeddings and reciprocal-rank fusion."""
 import logging
+import os
 import sqlite3
 import threading
 from contextlib import closing
@@ -45,6 +46,38 @@ def reranker(name, cache):
         raise ValueError('重排序模型正在准备，请等待权重下载和校验完成后再对比。当前混合检索可正常使用。')
     args = {'specific_model_path':str(local)} if name == 'BAAI/bge-reranker-v2-m3-int8' and (local/'onnx/model_int8.onnx').exists() else {}
     return TextCrossEncoder(model_name=name, cache_dir=cache, threads=4, **args)
+
+def _available_commit():
+    """Commit headroom on Windows, including the page file."""
+    if os.name!='nt':
+        return None
+    import ctypes
+    class MemoryStatus(ctypes.Structure):
+        _fields_=[('length',ctypes.c_uint32),('load',ctypes.c_uint32),
+                  ('physical',ctypes.c_uint64),('available',ctypes.c_uint64),
+                  ('total_commit',ctypes.c_uint64),('free_commit',ctypes.c_uint64),
+                  ('total_virtual',ctypes.c_uint64),('free_virtual',ctypes.c_uint64),
+                  ('extended',ctypes.c_uint64)]
+    status=MemoryStatus()
+    status.length=ctypes.sizeof(status)
+    if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return status.free_commit
+
+
+def release_for_cad():
+    """Drop idle model references under pressure. Active searches retain theirs."""
+    free=_available_commit()
+    if free is None or free>=3*1024**3:
+        return False
+    with LOCK:
+        if not encoder.cache_info().currsize and not reranker.cache_info().currsize:
+            return False
+        encoder.cache_clear()
+        reranker.cache_clear()
+    import gc
+    gc.collect()
+    return True
+
 
 def settings(kb):
     return {'embedding_model': kb.config.get('embedding_model', 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2'),

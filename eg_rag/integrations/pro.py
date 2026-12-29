@@ -17,10 +17,11 @@ def payload(spec):
     for i,c in enumerate(spec['components']):
         ref=c['ref']
         key='J'+str(len(c['pins'])) if ref.startswith('J') else c['value']
-        if key not in LIB:
+        binding=LIB.get(key) or spec.get('native_parts',{}).get(key)
+        if not binding:
             raise ValueError('缺少专业版器件绑定 '+key)
         x,y=spec['layout'][ref]
-        parts.append(dict(**LIB[key],ref=ref,value=c["value"],x=210+340*(i%3),y=700-150*(i//3),
+        parts.append(dict(**binding,ref=ref,value=c["value"],x=210+340*(i%3),y=700-150*(i//3),
                           bx=round(x/.0254),by=-round(y/.0254)-(len(c['pins'])-1)*50 if ref.startswith('J') else -round(y/.0254),
                           nets={p:nets[ref+'.'+p] for p in c['pins']}))
     return dict(parts=parts)
@@ -39,6 +40,8 @@ def cli(*args):
     except (OSError,subprocess.TimeoutExpired,json.JSONDecodeError) as e:
         raise ValueError('专业版 CLI 启动或通信失败') from e
     if not result.get('ok'):
+        if 'render-process-gone: oom' in str(result.get('error')):
+            raise ValueError('嘉立创专业版可用内存不足，未交付工程。释放内存后请重试。')
         raise ValueError('专业版 '+str(result.get('error'))[:320])
     return result['value']
 
@@ -70,10 +73,19 @@ def project_file(name):
     return path
 
 
+def search_devices(queries):
+    if not 1<=len(queries)<=8 or not all(re.fullmatch('[A-Z0-9]{3,32}',q) for q in queries):
+        raise ValueError('无效器件搜索词')
+    with window() as session:
+        return cli('invoke','--session',session,'--code-file',str(Path(__file__).with_name('pro_discover.js').resolve()),
+                   '--args',json.dumps({'queries':queries}),'--timeout','90000')
+
+
 def generate(spec):
     data=payload(spec)
     with window() as session:
-        data.update(cli('invoke','--session',session,'--code',CREATE))
+        # A cold editor may exceed the CLI's 60 s default before it returns a project ID.
+        data.update(cli('invoke','--session',session,'--code',CREATE,'--timeout','180000'))
     path=project_file(data['name'])
     with window('--path',str(path)) as session:
         return cli('invoke','--session',session,'--code-file',str(Path(__file__).with_name('pro_board.js').resolve()),

@@ -48,10 +48,11 @@ def check(case,ir,board):
         assert ir['speed_khz']==400 and ir['bus_pf']==84
 
 
-def run(request,base,case,question):
-    seed_quotes(base)
+def run(request,base,case,question,validate_case=check,*,snapshots=True):
+    if snapshots:
+        seed_quotes(base)
     start=time.monotonic()
-    job=request('/api/messages',dict(question=question+'允许当日快照。',session_id=case))
+    job=request('/api/messages',dict(question=question+('允许当日快照。' if snapshots else ''),session_id=case))
     for _ in range(400):
         state=request('/api/jobs/'+job['job_id'])
         if state['status'] not in ('queued','running'):
@@ -80,7 +81,7 @@ def run(request,base,case,question):
     spec=request(url+'circuit')
     assert {pin:net for net,pins in spec['nets'].items() for pin in pins} | dict.fromkeys(spec['no_connect'],'NC')==connections(ir)
     assert board['electrical']['nets']==connections(ir)
-    check(case,ir,board)
+    validate_case(case,ir,board)
     verify(board['pro'],spec)
     with ZipFile(BytesIO(request(url+'pro_project?download=1'))) as z:
         assert z.testzip() is None and {'.eprj3','.epcb2','.esch2'}<={Path(f).suffix for f in z.namelist()}

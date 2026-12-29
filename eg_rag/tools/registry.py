@@ -148,8 +148,8 @@ TOOLS = KNOWLEDGE_TOOLS + [REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH, TOP
 
 def tools_for_turn(config):
     if config.get('_pro_planning'):
-        from ..design.circuit_ir import TOOL
-        return [TOOL]
+        from ..design.circuit_ir import tool_for
+        return [tool_for(config.get('_admitted') or {})]
     selected = list(KNOWLEDGE_TOOLS)
     if config.get('_engineering'):
         selected.extend([REVIEW_TOOL, SOURCE_CATALOG, MANUFACTURER_SEARCH])
@@ -185,6 +185,7 @@ def execute_tool(knowledge, name, arguments, *, context=None):
         return DesignArtifacts(knowledge, context.get('emit')).build_topology(arguments, context.get('session_id'),
                                                          simulation=context.get('simulation', False),
                                                          plan=context.get('chain_plan'), peer=context.get('peer',''),
+                                                         approved=context.get('admitted'),
                                                          request=context.get('request',''))
     if name == 'search_manufacturer':
         from ..integrations.manufacturer import discover

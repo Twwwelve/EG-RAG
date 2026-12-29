@@ -130,7 +130,7 @@ def cad_kind(request, explicit='auto'):
     return 'topology_pcb' if topology_family(request) else 'unsupported_cad'
 
 
-def check_topology_inputs(request, arguments):
+def check_topology_inputs(request, arguments, approved=None):
     """Compare unambiguous physical values before launching EDA, independent of planner text."""
     if arguments.get('family')=='multi':
         from ..design.pro_planning import bind,candidate
@@ -139,7 +139,7 @@ def check_topology_inputs(request, arguments):
                 raise ValueError('请在 intent 中提交完整 Circuit IR，包括所有器件和引脚网络。')
             if isinstance(arguments['intent'],dict) and 'version' in arguments['intent']:
                 from ..design.ir_checks import audit
-                audit(arguments['intent'],request)
+                audit(arguments['intent'],request,approved=approved)
                 return
             bind(request,arguments['intent'])
             return

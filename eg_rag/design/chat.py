@@ -186,7 +186,7 @@ class DesignArtifacts:
         self.save(record)
         return self.public(record)
 
-    def build_topology(self, arguments, session_id, *, simulation=False, plan=None, peer='', request=''):
+    def build_topology(self, arguments, session_id, *, simulation=False, plan=None, peer='', request='', approved=None):
         from ..integrations import lcsc
         if arguments.get('family')!='multi':
             if lcsc.requested(request):
@@ -198,6 +198,8 @@ class DesignArtifacts:
             from .ir_build import build
             if simulation or plan or not candidate(request) or set(arguments)!={'family','intent'}:
                 raise ValueError('需要明确的专业版新工程及完整 Circuit IR')
+            if approved:
+                return build(self,intent,request,session_id,approved)
             return build(self,intent,request,session_id)
         if intent is not None:
             from .pro_planning import bind,candidate

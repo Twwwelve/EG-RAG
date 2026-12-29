@@ -12,7 +12,7 @@ def manual_rows(kb, anchor):
         rows = db.execute("""SELECT c.* FROM chunks c JOIN documents d ON c.path=d.path
             WHERE c.path=? AND d.hash=? AND (EXISTS (SELECT 1 FROM datasheet_rows s WHERE s.id=c.id)
             OR c.text LIKE '%VIH%' OR c.text LIKE '%VIL%' OR c.text LIKE '%absolute input voltage%'
-            OR c.text LIKE '%supply voltage%') ORDER BY c.page,c.line""",
+            OR c.text LIKE '%supply voltage%' OR c.text LIKE '%IOL%' OR c.text LIKE '%output logic%') ORDER BY c.page,c.line""",
             (anchor['path'],anchor['document_hash']))
         return [kb.evidence(db,row) for row in rows]
 
@@ -68,6 +68,35 @@ class Limits:
         return tuple(self.bound(key+'_'+col,'Recommended Operating Conditions',pattern,'V',col)
                      for col in ('min','max'))
 
+    def _scaled_output(self,vdd):
+        # A pin may span several MIN/MAX rows. Require the SDA subheading, the
+        # table unit and a matching structured VOL row from this same revision.
+        grouped={}
+        for h in self.hits:
+            if h.get('document_hash') and not h.get('spec'):
+                grouped.setdefault((h['document_hash'],h['page']),{})[h['id']]=h
+        for (digest,page),group in grouped.items():
+            anchor=next((h for h in self.hits if h.get('document_hash')==digest and h['page']==page
+                         and re.fullmatch(r'V\s*OL Output logic SDA',h.get('spec',{}).get('parameter',''),re.I)
+                         and h['spec']['section'].lower().endswith('electrical characteristics')
+                         and h['spec']['unit']=='V' and 'max' in h['spec']['limits']),None)
+            if not anchor:
+                continue
+            chunks=sorted(group.values(),key=lambda h:h['line'])
+            text='\n'.join(h['text'] for h in chunks)
+            text=re.sub(r'(?<=\d)\n(?=\.\d)', '', text)
+            row=r'SDA\s+((V\+|VDD|VCC)\s*(<|≤|>|≥)\s*([\d.]+)\s*V,\s*IOL\s*=\s*([\d.]+)\s*mA)\s+0\s+(0\.\d+)\s*×\s*\(\2\)\s+VOL\s+Output logic\s+V\b'
+            for m in re.finditer(row,text,re.I):
+                threshold=float(m[4])
+                if not {'<':vdd<threshold,'≤':vdd<=threshold,'>':vdd>threshold,'≥':vdd>=threshold}[m[3]]:
+                    continue
+                factor,current=float(m[6]),float(m[5])
+                if not 0<factor<1 or not 0<current<1e6:
+                    continue
+                self.used.update(group)
+                yield ((round(factor*vdd,12),current),anchor,
+                       f'SDA {m[1]}, MAX {factor:g} × {m[2]} at {vdd:g} V '+anchor['spec'].get('defaults',''))
+
     def low_output(self, vdd):
         choices = []
         for h in self.hits:
@@ -83,4 +112,9 @@ class Limits:
             pair = (float(s['limits']['max']),float(m[3]))
             if all(math.isfinite(n) and n>0 for n in pair):
                 choices.append((pair,h,s['conditions']+' '+s.get('defaults','')))
-        return self.unique('vol_v_iol_ma',choices)
+        choices.extend(self._scaled_output(vdd))
+        result=self.unique('vol_v_iol_ma',choices)
+        if result and '×' in choices[0][2]:
+            self.sources['vol_v_iol_ma']['fragments']=[i for i,h in self.used.items()
+                    if h['page']==choices[0][1]['page'] and not h.get('spec')]
+        return result

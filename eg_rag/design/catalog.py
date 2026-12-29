@@ -74,14 +74,14 @@ def evidence(store,url):
     anchor = store._lookup('build_topology_project','read_url',url=url,query=query,limit=8)['evidence'][0]
     with closing(store.knowledge.connect()) as db:
         rows = db.execute("""SELECT c.* FROM chunks c JOIN documents d ON c.path=d.path
-               WHERE c.path=? AND d.hash=? AND (c.page<=8 OR c.text LIKE '%Active%' OR c.text LIKE '%Production%'
+               WHERE c.path=? AND d.hash=? AND (c.page<=12 OR c.text LIKE '%Active%' OR c.text LIKE '%Production%'
                OR c.text LIKE '%Device Nomenclature%' OR c.text LIKE '%nominal output voltage%')
                ORDER BY c.page,c.line""",(anchor['path'],anchor['document_hash']))
         hits = [store.knowledge.evidence(db,r) for r in rows]
     return [h for h in hits if not h.get('spec')], manual_rows(store.knowledge,anchor)
 
 
-def extract(item,hits,rows):
+def extract(item,hits,rows,*,native=False):
     lines = [(' '.join(line.split()),h) for h in hits for line in h['text'].splitlines()]
     for left,right in zip(hits,hits[1:]):
         if (left['page']==right['page'] and left['document_hash']==right['document_hash']
@@ -127,7 +127,7 @@ def extract(item,hits,rows):
         if not output or not item['key'].startswith(family) or float(output[1])!=int(digits)/10:
             raise ValueError('输出电压编码不一致')
         v=float(output[1])
-        if not 2.5<=v<=3.3:
+        if not (1.2 if native else 2.5)<=v<=3.3:
             raise ValueError('输出不在已验证的电源范围')
         entry.update(output_v=v,supply=[max(lo,round(v+.3,3)),hi])
     proof=pin_proof(card(entry),hits)

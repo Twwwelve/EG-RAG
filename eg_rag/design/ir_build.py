@@ -16,15 +16,24 @@ def pricing_hint(directory,text):
                      snapshot=bool(o.get('snapshot')),checked=o['checked']) for key,o in quotes['parts'].items()}
 
 
-def build(store,ir,text,session):
-    audit(ir,text)
-    compile_spec(ir)
+def build(store,ir,text,session,approved=None):
+    from .admission import bind_manual
+    audit(ir,text,approved=approved)
+    approved={k:v for k,v in (approved or {}).items() if any(p['value']==k for p in ir['parts'])}
+    compile_spec(ir,approved=approved)
     modules={p['ref']:p['value'] for p in ir['parts'] if p['ref'].startswith('U')}
-    catalog=discover(store,{DEVICES[key][0] for key in modules.values()})
+    catalog=discover(store,{DEVICES[key][0] for key in modules.values() if key not in approved})
     entries={item['part']:item for item in catalog['items']}
     docs,proofs,evidence={},{},{}
     cache={}
     for ref,key in modules.items():
+        if key in approved:
+            if key not in cache:
+                doc,proof,hits=bind_manual(store,approved[key])
+                cache[key]=(doc,proof)
+                evidence.update(hits)
+            docs[ref],proofs[ref]=cache[key]
+            continue
         role,card=DEVICES[key]
         if key not in cache:
             bindings={}
@@ -38,13 +47,17 @@ def build(store,ir,text,session):
             cache[key]=(limits[role],pins[role])
             evidence.update(hits)
         docs[ref],proofs[ref]=cache[key]
-    audit(ir,text,docs)
+    audit(ir,text,docs,approved=approved)
     quotes=lcsc.catalog_quotes(dict(items=[dict(part=k) for k in cache]),[],text,
-                               store.knowledge.config_directory,counts=Counter(modules.values()))
+                               store.knowledge.config_directory,counts=Counter(modules.values()),
+                               bindings={k:v['native'] for k,v in approved.items()})
     require(not quotes['excluded'],'商城缺少符合用量的库存或报价 '+','.join(quotes['excluded']))
-    state=dict(ir=ir,text=text,docs=docs,proofs=proofs,evidence=evidence,quotes=quotes)
+    from ..tools.retrieval import release_for_cad
+    if release_for_cad() and store.emit:
+        store.emit('retrieval_cache_released',reason='cad_memory_pressure')
+    state=dict(ir=ir,approved=approved,text=text,docs=docs,proofs=proofs,evidence=evidence,quotes=quotes)
     for layout in range(2):
-        result=store._attempt(dict(family='circuit_ir',ir=ir,layout=layout),session,multi=state)
+        result=store._attempt(dict(family='circuit_ir',ir=ir,layout=layout,approved=approved),session,multi=state)
         if result['status']=='verified':
             return result
         if not (result.get('pcb',{}).get('violations') or result.get('pcb',{}).get('unconnected_count')):
@@ -55,17 +68,17 @@ def build(store,ir,text,session):
 def deliver(directory,record,state,spec,entries,lock):
     ir=state['ir']
     facts=json.loads((directory/'reports/engineering-facts.json').read_text('utf8'))
-    checked=audit(ir,state['text'],state['docs'],facts)
+    checked=audit(ir,state['text'],state['docs'],facts,approved=state['approved'])
     for doc in state['docs'].values():
         state['evidence'].update(doc.used)
     record['fact_sources']['manuals']=state['proofs']
-    record.update(circuit_ir=ir,electrical=checked,evidence=list(state['evidence'].values()),
+    record.update(admitted=state['approved'],circuit_ir=ir,electrical=checked,evidence=list(state['evidence'].values()),
                   selection={'purchase':state['quotes']['parts']})
     with lock:
         result=pro.generate(spec)
         pro.archive(result,spec,directory)
     record['pro']=result
-    for key,name,data in [('ir','Circuit IR',ir),('electrical','电气核验',checked),
+    for key,name,data in [('admission','器件来源',state['approved']),('ir','Circuit IR',ir),('electrical','电气核验',checked),
                           ('selection','芯片采购',record['selection'])]:
         (directory/(key+'.json')).write_text(json.dumps(data,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf8')
         entries[key]=(key+'.json',name,'application/json')

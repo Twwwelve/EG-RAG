@@ -3,11 +3,11 @@ from collections import Counter, defaultdict
 import math
 import re
 
-from .circuit_ir import BITS, DEVICES, OUTPUT, RESISTORS, connections, require, validate
+from .circuit_ir import BITS, devices_for, OUTPUT, RESISTORS, connections, require, validate
 from .electrical import Audit
 
 
-def grounded(ir, text, channels):
+def grounded(ir, text, channels, devices):
     from .pro_planning import _UNITS, _VALUES
     from .board_planner import functions
     from ..tools.engineering_retrieval import models
@@ -34,10 +34,13 @@ def grounded(ir, text, channels):
             require(field=='voltage','只支持明确的输入电压范围')
             ranges.add(tuple(row))
     parts=[p['value'] for p in ir['parts'] if p['ref'][0]=='U']
-    names={name for key in parts for name in (key,*DEVICES[key][1].aliases)}
-    requested=models(text)
+    names={name for key in parts for name in (key,*devices[key][1].aliases)}
+    from .admission import codes
+    from ..integrations.pro import LIB
+    names.update(LIB[key]['code'] for key in parts if key in LIB)
+    requested=models(text)|set(codes(text))
     require(not requested-names,'指定料号未满足 '+str(requested-names))
-    counts=Counter(DEVICES[key][0] for key in parts)
+    counts=Counter(devices[key][0] for key in parts)
     require(set(functions(text))<=set(counts),'遗漏明确要求的功能')
     if re.search('温度|测温',text):
         require(counts['temperature'],'遗漏测温')
@@ -54,7 +57,8 @@ def grounded(ir, text, channels):
         if re.search('跟随|缓冲',text):
             require({i['net'] for i in ir['inputs']}<=paths,'每路输入均需独立缓冲')
     if re.search('各带|分别供电|独立供电',text) and '运放' in text:
-        nets=[p['pins'][1] for p in ir['parts'] if p['value'] in DEVICES and DEVICES[p['value']][0]=='amplify']
+        nets=[p['pins'][next(i for i,k in enumerate(devices[p['value']][1].pins) if k[0]=='vdd')]
+              for p in ir['parts'] if p['value'] in devices and devices[p['value']][0]=='amplify']
         require(len(set(nets))==len(nets),'独立运放电源域要求不符')
     if seen['min_bits']:
         require(counts['sample'] and len(seen['min_bits'])==1 and not re.search('最多|至多|不得超过|必须是|不高于',text)
@@ -87,9 +91,11 @@ def grounded(ir, text, channels):
         require(any(c.get('pin')==pin for c in channels),'指定采样脚未接入 '+pin)
 
 
-def audit(ir,text,docs=None,actual=None):
+def audit(ir,text,docs=None,actual=None,approved=None):
     from .board_checks import bus_limits,addresses
-    validate(ir)
+    validate(ir,approved)
+    devices=devices_for(approved)
+    outputs={**OUTPUT,**{k:e["output_v"] for k,e in (approved or {}).items() if "output_v" in e}}
     a=Audit()
     plan=connections(ir)
     if actual is not None:
@@ -128,7 +134,7 @@ def audit(ir,text,docs=None,actual=None):
             steps.append(dict(ref=ref,cap_nf=100 if key=='100nF' else 2200))
         if ref[0]!='U':
             continue
-        role,card=DEVICES[key]
+        role,card=devices[key]
         d=dict(zip((r[0] for r in card.pins),pins))
         require(d['gnd']=='GND' and all((n=='NC')==(p in ('nc','alert')) for p,n in d.items()),ref+' 地或 NC 错误')
         supply=d.get('vdd',d.get('vin'))
@@ -139,12 +145,12 @@ def audit(ir,text,docs=None,actual=None):
         if docs:
             doc=docs[ref]
             require(doc.ref==key,ref+' 手册型号不符')
-            limits=(doc.expression('supply',r'Supply Voltage VDD ([\d.]+) [—-] ([\d.]+) V(?: Note \d+)?','Power Supply')
+            limits=doc.recommended if hasattr(doc,'recommended') else (doc.expression('supply',r'Supply Voltage VDD ([\d.]+) [—-] ([\d.]+) V(?: Note \d+)?','Power Supply')
                     if role=='amplify' else doc.supply(role=='regulate'))
             a.window(ref+' 手册供电',v,v,limits or (None,None))
         if role=='regulate':
             out=d['out']
-            require(out not in sources and rails.get(out)==OUTPUT[key] and d['enable']==supply,ref+' 输出电源域冲突、输出电压或使能错误')
+            require(out not in sources and rails.get(out)==outputs[key] and d['enable']==supply,ref+' 输出电源域冲突、输出电压或使能错误')
             sources[out]=ref
             regs[out]=supply
         if role=='amplify':
@@ -258,7 +264,10 @@ def audit(ir,text,docs=None,actual=None):
         used.add(n)
     require(set(external)<=set(rails)|{'GND','SDA','SCL'}|spans.keys(),'未定义外部端口')
     require(set(spans)<=used|(external.keys()-valid),'存在未使用的信号')
-    grounded(ir,text,steps)
+    if re.search('零漂|自动调零',text):
+        require(amps and all('zero_drift' in (approved or {}).get(p['value'],{}).get('sources',{})
+                             for p in parts if p['ref'] in amps),'缺少原厂零漂声明')
+    grounded(ir,text,steps,devices)
     report=a.report({k:d.sources for k,d in (docs or {}).items()},plan)
     require(report['status']=='within_limits','；'.join([c['name']+f" {c['value']:g} > {c['limit']:g} {c['unit']}" for c in a.checks if not c['passed']]+a.missing))
     report.update(scope='onboard',addresses={k:hex(addr) for k,addr in ids.items()},channels=steps,
