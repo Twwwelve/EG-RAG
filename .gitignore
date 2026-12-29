@@ -26,3 +26,4 @@ vault/.obsidian/
 # Local knowledge and evaluation outputs
 /vault/
 /benchmarks/
+/tools/lceda/

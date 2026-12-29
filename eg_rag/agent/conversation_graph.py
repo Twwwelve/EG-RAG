@@ -286,6 +286,25 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
 
     def model(state):
         request = knowledge.config.get('_task_request') or state['question']
+        from ..integrations.lcsc import requested
+        if (requested(request) and family_for(state)=='multi' and not state.get('review_required')
+                and not wants_simulation(state) and not state.get('chain_plan')
+                and re.match(r'\s*(?:请)?生成(?:嘉?立创|LCEDA)',request,re.I)
+                and not re.search('解释|如何|为什么|能否|是否|修改|不要|不用|只给|另外|并且|如果|？|[?]',request)):
+            last=state['messages'][-1]
+            if last['role']=='user':
+                from uuid import uuid4
+                call={'id':uuid4().hex,'type':'function','function':{
+                    'name':'build_topology_project','arguments':json.dumps({'family':'multi'})}}
+                emit('cad_dispatch',name='build_topology_project',target='lceda_pro')
+                return {'messages':[*state['messages'],{'role':'assistant','content':None,'tool_calls':[call]}]}
+            if (last['role']=='tool' and last.get('tool_call_id') and len(state['messages'])>=2
+                    and any(c['id']==last['tool_call_id'] and c['function']['name']=='build_topology_project'
+                            for c in state['messages'][-2].get('tool_calls',[]))
+                    and not state.get('designs')):
+                issue=json.loads(last['content']).get('error','未取得专业版工程回执')
+                return {'messages':[*state['messages'],{'role':'assistant','content':'生成未完成。'+issue}],
+                        'delivery_error':issue}
         blocked = next((d['electrical'] for d in state.get('designs',[])
                         if d.get('electrical') and d['electrical']['status']!='within_limits'),None)
         if blocked:
@@ -693,6 +712,10 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         return {**update, "answer": answer, "status": "completed", "turns": [*state.get("turns", []), turn]}
 
     def validate(state):
+        # Preserve a deterministic failure or task hand-off. It has no factual
+        # answer to adjudicate, and delivery_error still blocks acceptance.
+        if state.get('delivery_error'):
+            return {'status':'validated'}
         if any(d.get('electrical') and d['electrical']['status']!='within_limits'
                for d in state.get('designs',[])):
             return {'status':'validated','delivery_error':'电气接口未通过核验'}

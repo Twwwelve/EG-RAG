@@ -187,14 +187,21 @@ class DesignArtifacts:
         return self.public(record)
 
     def build_topology(self, arguments, session_id, *, simulation=False, plan=None, peer='', request=''):
+        from ..integrations import lcsc
         if arguments.get('family')!='multi':
+            if lcsc.requested(request):
+                raise ValueError('嘉立创专业版当前只开放多器件同板设计。')
             return self._attempt(arguments,session_id,simulation=simulation,plan=plan,peer=peer,request=request)
         if simulation or plan or set(arguments)!={'family'}:
             raise ValueError('多器件板仅接受原始目标，暂不支持整板仿真。')
         from .board_planner import select,catalog_roles
         from .catalog import discover
         from .board_checks import collect
-        catalog=discover(self,catalog_roles(request))
+        roles=catalog_roles(request)
+        catalog=discover(self,roles)
+        if lcsc.requested(request) or '立创商城' in request:
+            catalog['quotes']=lcsc.catalog_quotes(catalog,roles,request,self.knowledge.config_directory)
+            catalog['native']=lcsc.requested(request)
         selection={'catalog':catalog}
         selected=select(request,catalog,selection)
         docs,proofs,evidence=collect(self,selected)
@@ -334,6 +341,14 @@ class DesignArtifacts:
                 (directory/'selection.json').write_text(json.dumps(selection,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf8')
                 record['selection']={k:v for k,v in selection.items() if k!='catalog'}
                 entries['selection']=('selection.json','选型比较','application/json')
+                if selection['catalog'].get('native'):
+                    from ..integrations import pro
+                    with BUILD_LOCK:
+                        native=pro.generate(spec)
+                        pro.archive(native,spec,directory)
+                    record['pro']=native
+                    entries.update(pro=('pro.json','专业版核验','application/json'),
+                                   pro_project=('JLCEDA-Pro.zip','嘉立创专业版工程','application/zip'))
         if peer and record['status']=='verified':
             from .electrical import inspect_interface
             try:

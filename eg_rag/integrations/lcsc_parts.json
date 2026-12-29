@@ -1,0 +1,89 @@
+{
+  "2200": {
+    "mpn": "0603WAF2201T5E",
+    "code": "C4190"
+  },
+  "2700": {
+    "mpn": "0603WAF2701T5E",
+    "code": "C13167"
+  },
+  "3300": {
+    "mpn": "0603WAF3301T5E",
+    "code": "C22978"
+  },
+  "3900": {
+    "mpn": "0603WAF3901T5E",
+    "code": "C23018"
+  },
+  "4700": {
+    "mpn": "0603WAF4701T5E",
+    "code": "C23162"
+  },
+  "J3": {
+    "mpn": "GPHA101-0302A001A1BA",
+    "code": "C7434480"
+  },
+  "J4": {
+    "mpn": "GPHA101-0402A001A1BA",
+    "code": "C7434478"
+  },
+  "J5": {
+    "mpn": "GPHA101-0502A001A1BA",
+    "code": "C7434483"
+  },
+  "J6": {
+    "mpn": "GPHA101-0602A001A1BA",
+    "code": "C7434490"
+  },
+  "100nF": {
+    "mpn": "CC0603KRX7R9BB104",
+    "code": "C14663"
+  },
+  "2.2uF": {
+    "mpn": "CL10A225KP8NNNC",
+    "code": "C1607"
+  },
+  "10k": {
+    "mpn": "0603WAF1002T5E",
+    "code": "C25804"
+  },
+  "20k": {
+    "mpn": "0603WAF2002T5E",
+    "code": "C4184"
+  },
+  "MCP6001R": {
+    "mpn": "MCP6001RT-I/OT",
+    "code": "C154973",
+    "package": "SOT-23-5"
+  },
+  "ADS1015IDGSR": {
+    "mpn": "ADS1015IDGSR",
+    "code": "C193969",
+    "package": "VSSOP-10"
+  },
+  "ADS1115IDGSR": {
+    "mpn": "ADS1115IDGSR",
+    "code": "C37593",
+    "package": "VSSOP-10"
+  },
+  "TMP102AIDRLR": {
+    "mpn": "TMP102AIDRLR",
+    "code": "C99269",
+    "package": "SOT-563"
+  },
+  "TLV75528PDBVR": {
+    "mpn": "TLV75528PDBVR",
+    "code": "C2868951",
+    "package": "SOT-23-5"
+  },
+  "TLV75530PDBVR": {
+    "mpn": "TLV75530PDBVR",
+    "code": "C507268",
+    "package": "SOT-23-5"
+  },
+  "TLV75533PDBVR": {
+    "mpn": "TLV75533PDBVR",
+    "code": "C404027",
+    "package": "SOT-23-5"
+  }
+}

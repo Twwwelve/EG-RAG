@@ -119,6 +119,7 @@ def select(text,catalog=None,report=None):
     if 'power' in priorities and 'bus_pf' not in g:
         raise ValueError('缺少可比的功耗工况。')
     quotes=(catalog or {}).get('quotes',{}).get('parts',{})
+    local=(catalog or {}).get('quotes',{}).get('currency')=='CNY'
     choices=[]
     for cards in product(*(library[r] for r in roles)):
         by_role=dict(zip(roles,cards))
@@ -147,21 +148,33 @@ def select(text,catalog=None,report=None):
         if bindings:
             plan['bindings']=bindings
         prices=[quotes.get(item['part'],{}).get('unit') for item in bindings.values()]
+        if local:
+            if any(c.part not in quotes for c in cards):
+                continue
+            prices=[quotes[c.part]['total'] for c in cards]
         cost=round(sum(prices),5) if prices and all(type(x) in (int,float) and math.isfinite(x) and x>0 for x in prices) else None
+        if local and not cost:
+            continue
         # Compare the same two asserted pull-ups for every rail. Actual R follows the bus audit.
         power=round(2000*rail**2/4700,5) if plan['pullup'] else None
         margin=round(rail-g.get('input_max_v',0)*g.get('gain',1)-(amp.headroom if amp else 0),6)
         row=dict(parts=plan['modules'],rail=rail,cost_usd=cost,pullups_mw=power,headroom_v=margin,
                  bits=adc.get('bits'),gain_error_pct=adc.get('gain_error_pct'),adc_mw=adc.get('power_mw'))
+        if local:
+            row.update(cost_usd=None,cost_cny=cost)
         rank=dict(cost=(cost if cost is not None else math.inf,),power=(power or 0,adc.get('power_mw',0)),
                   accuracy=(adc.get('gain_error_pct',0),-adc.get('bits',0)),margin=(-margin,))
         score=tuple(rank[k] for k in priorities+['margin','accuracy','cost'])
         choices.append((score,plan,row))
     if not choices:
+        if local:
+            raise ValueError('没有同时满足电气要求、立创商城报价及库存的方案，未生成工程。未取得有效报价的器件：'+'、'.join(catalog['quotes']['excluded']))
         raise ValueError('无满足供电、分辨率、型号及模拟输出余量的组合，未修改输入范围或增益。')
     choices.sort(key=lambda v:v[0])
-    if 'cost' in priorities and not any(row['cost_usd'] is not None for _,_,row in choices):
+    if not local and 'cost' in priorities and not any(row['cost_usd'] is not None for _,_,row in choices):
         raise ValueError('无同一采购口径的有效报价，无法比较成本。')
     if report is not None:
         report.update(priorities=priorities or ['margin','accuracy','cost'],candidates=[c[2] for c in choices])
+        if local:
+            report['purchase']={name:quotes[name] for name in choices[0][1]['modules'].values()}
     return choices[0][1]

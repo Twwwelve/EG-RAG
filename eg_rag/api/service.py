@@ -135,6 +135,8 @@ class AgentService:
                     job['phase']='正在生成原理图和 PCB，执行自动布局 / 布线 / DRC'
                 if kind=='tool_started' and details.get('name') in {'import_kicad_project', 'edit_kicad_project'}:
                     job['phase']='正在检查 KiCad 原理图和 PCB'
+                if kind=='tool_started' and details.get('name')=='build_topology_project':
+                    job['phase']='正在核对器件、生成工程并检查布线'
                 if kind == "tool_result":
                     job["events"].append({"tool": details.get("name"), "failed": tool_failed(details.get('result'))})
                 self.job_changed.notify_all()

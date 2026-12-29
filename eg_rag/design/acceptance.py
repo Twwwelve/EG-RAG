@@ -39,6 +39,8 @@ def verify_delivery(task, knowledge, *, simulation=False):
                 keys.update({'circuit','bom','electrical','revisions'})
                 if 'selection' in design:
                     keys.update({'selection','lceda'})
+                    if 'pro' in design:
+                        keys.update({'pro','pro_project'})
             if design.get('family') == 'signal_chain':
                 keys.update({'circuit','bom'})
                 if design.get('chain_plan'):
@@ -91,7 +93,16 @@ def verify_delivery(task, knowledge, *, simulation=False):
             from ..integrations.lceda import check
             frozen=json.loads(checked_files['selection'].read_text(encoding='utf8'))
             comparison={}
-            target=select(request,frozen.pop('catalog'),comparison)
+            from ..integrations import pro,lcsc
+            catalog=frozen.pop('catalog')
+            if lcsc.requested(request) or catalog.get('native') or 'pro' in design:
+                if not design.get('pro') or catalog.get('quotes',{}).get('currency')!='CNY':
+                    raise ValueError('缺少专业版回执或商城报价')
+                native=json.loads(checked_files['pro'].read_text(encoding='utf8'))
+                if native!=design['pro']:
+                    raise ValueError('专业版回执已变化')
+                pro.verify(native,json.loads(checked_files['circuit'].read_text(encoding='utf8')))
+            target=select(request,catalog,comparison)
             if comparison!=frozen or comparison!=design['selection']:
                 raise ValueError('候选排序或选择条件与工程不符。')
             check(json.loads(checked_files['lceda'].read_text(encoding='utf8')),

@@ -316,21 +316,37 @@ async function openDesignFile(design, key, mode = 'preview') {
     } else if (key === 'pdf') {
       const frame = element('iframe'); frame.title = design.title + ' · PDF'; frame.src = designAddress(design, key);
       content.replaceChildren(frame);
+    } else if (key === 'pro') {
+      const p = await api(designAddress(design, key));
+      if (request !== state.artifact) return;
+      content.replaceChildren(element('h3', '', '嘉立创 EDA 专业版'),
+        element('p', '', p.name + ' · ' + p.parts + ' 个器件'),
+        element('p', '', '原理图与 PCB 各核对 ' + p.pcbPins + ' 个引脚 · ' + p.tracks + ' 段走线'),
+        element('p', '', '原理图警告 ' + p.issues.length + ' · PCB 违规 ' + p.details.totalCount));
+      for (const issue of p.issues) content.append(element('p', 'reference-warning', issue.rule));
+      content.append(element('p', 'task-muted', '解压完整工程后，在嘉立创专业版打开 .eprj3 文件。'));
     } else if (key === 'selection') {
       const {candidates, catalog} = await api(designAddress(design, key));
       if (request !== state.artifact) return;
-      content.replaceChildren(element('p', 'task-muted', '首项为入选方案 · USD / 100 件档单价'));
+      const shop = catalog.quotes?.currency === 'CNY';
+      const label = shop ? '立创商城 · ' + catalog.quotes.quantity + ' 套芯片小计（元）' : 'USD / 100 件档单价';
+      content.replaceChildren(element('p', 'task-muted', '首项为入选方案 · ' + label));
       const list = element('ol', 'artifact-archive');
       for (const row of candidates) {
         const item = element('li');
         item.append(element('strong', '', Object.values(row.parts).join(' + ')));
-        const fields = [row.rail + ' V', '参考价 ' + (row.cost_usd ?? '未知')];
+        const fields = [row.rail + ' V', '参考价 ' + (row.cost_cny ?? row.cost_usd ?? '未知')];
         if (row.pullups_mw != null) fields.push('上拉 ' + row.pullups_mw.toFixed(2) + ' mW');
         if (row.bits) fields.push(row.bits + ' 位', '参考增益误差上限 ' + row.gain_error_pct + '%', '模拟余量 ' + row.headroom_v + ' V');
         item.append(element('div', '', fields.join(' · ')));
         list.append(item);
       }
-      content.append(list, element('p', 'task-muted', '仅比较 ADC 和稳压器参考价。上拉按两根 4.7 kΩ 同时拉低估算。'));
+      content.append(list, element('p', 'task-muted', shop ? '芯片小计不含阻容、排针和运费。' : '仅比较 ADC 和稳压器参考价。上拉按两根 4.7 kΩ 同时拉低估算。'));
+      if (shop) for (const part of Object.values(catalog.quotes.parts)) {
+        const when = part.snapshot ? '快照 · 库存待复核' : '查询';
+        content.append(element('p', 'task-muted', part.mpn + ' · ' + part.code + ' · ¥' + part.unit +
+          ' × ' + part.buy + ' · 库存 ' + part.stock + ' · ' + when + ' ' + part.checked));
+      }
       for (const part of catalog.items.filter(p => p.role === 'sample')) {
         content.append(element('p', 'task-muted', part.part + ' · ' + part.reference_v + ' V，' + part.reference_sps +
           ' SPS，' + part.temp_c + ' °C，±' + part.fsr + ' V · 手册参考功耗 ' + part.power_mw + ' mW'));
@@ -453,6 +469,13 @@ function designCard(design) {
   const metrics = element('div', 'design-checks');
   metrics.append(element('span', '', `网表 · ${checks.netlist_passed === true ? '一致' : checks.netlist_passed === false ? '不一致' : '未完成'}`),
     element('span', '', checks.erc_exit_code == null ? 'ERC · 未完成' : `ERC · ${checks.erc_errors ?? 0} 错误 / ${checks.erc_warnings ?? 0} 警告`));
+  if (design.pro) {
+    const p = design.pro;
+    card.append(element('p', 'design-parameters',
+      '嘉立创专业版 · ' + p.pcbPins + ' 个引脚 · ' + p.tracks + ' 段走线 · 原理图警告 ' + p.issues.length +
+      ' · PCB DRC ' + (p.drc ? '通过' : '未通过')));
+    metrics.prepend(element('strong', '', 'KiCad 核验与预览'));
+  }
   card.append(metrics);
   if (isBoard) {
     const pcb = design.pcb || {};
@@ -507,7 +530,16 @@ function designCard(design) {
     if (!download) link.onclick = (event) => { event.preventDefault(); openDesignFile(design, key); };
     (['preview','bundle'].includes(key) ? actions : secondary).append(link);
   }
-  if (keys.has('lceda')) {
+  if (keys.has('pro_project')) {
+    const native = element('a', '', '下载嘉立创专业版工程');
+    native.href = designAddress(design, 'pro_project', true);
+    native.download = 'JLCEDA-Pro.zip';
+    native.title = '完整解压后，在专业版打开文件夹中的 .eprj3 文件';
+    actions.append(native);
+    const info = element('button', '', '专业版核验');
+    info.onclick = () => openDesignFile(design, 'pro');
+    secondary.append(info);
+  } else if (keys.has('lceda')) {
     const source = element('a', '', '下载嘉立创原理图');
     source.href = designAddress(design, 'lceda', true);
     source.download = 'LCEDA.json';
