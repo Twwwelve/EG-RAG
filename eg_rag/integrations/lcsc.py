@@ -27,7 +27,7 @@ def parse(html, model):
         if (p.get('isShowPrice') is not True or p.get('hasStockNow')!='yes'
                 or p.get('productStockStatus')!='yes' or rec.get('isGuidePrice')):
             continue
-        tiers=[(int(t['startPurchasedNumber']),int(t['endPurchasedNumber']),float(t['productPrice']))
+        tiers=[[int(t['startPurchasedNumber']),int(t['endPurchasedNumber']),float(t['productPrice'])]
                for t in p['productPriceList'] if t.get('productPrice')]
         offers.append(dict(mpn=p['productModel'],code=p['productCode'],package=p['encapsulationModel'],
                     stock=min(int(p['validStockNumber']),int(p['stockNumber'])),minimum=int(p['minBuyNumber']),
@@ -75,7 +75,12 @@ def order(model,qty,package='',expected_code=None,*,offers=None):
 
 
 def requested(text):
-    return bool(re.search(r'(?:嘉?立创\s*(?:EDA\s*)?专业版|LCEDA[\s-]*Pro)',text,re.I))
+    if re.search(r'标准版|(?:不要|不用|无需|禁止)\s*(?:用)?嘉立创',text):
+        return False
+    if ('嘉立创' in text and not re.search('打样|下单|贴片|代工|商城|KiCad|嘉立创原理图',text,re.I)
+            and re.search('电路板|PCB|布线|工程',text,re.I)):
+        return True
+    return bool(re.search(r'(?:嘉?立创\s*(?:EDA\s*)?(?:专业版|Pro)|(?:J?LCEDA|EasyEDA)[\s-]*Pro|嘉立创\s*EDA(?!\s*标准版))',text,re.I))
 
 
 def catalog_quotes(catalog,roles,text,directory):

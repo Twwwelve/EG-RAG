@@ -92,14 +92,20 @@ def select(text,catalog=None,report=None):
     if catalog is not None:
         for role in ('sample','regulate'):
             library[role]=tuple(card(e) for e in entries.values() if e['role']==role)
-    bits=re.findall(r'(?:ADC\s*)?(?:分辨率)?\s*(?:至少|最低|不低于|≥)?\s*(\d+)\s*(?:位|bits?\b)',text,re.I)
-    if bits and (len(set(bits))!=1 or 'sample' not in functions(text) or not catalog
-                 or re.search('最多|至多|不得超过|必须是|不高于',text)):
-        raise ValueError('请明确 ADC 最低分辨率。')
-    clean=re.sub(r'\d+\s*(?:位|bits?\b)','',text,flags=re.I)
-    roles,g,names = requirements(clean,library)
-    if bits:
-        g['min_bits']=int(bits[0])
+    intent=(catalog or {}).get('intent')
+    if intent is not None:
+        from .pro_planning import bind
+        roles,g,priorities=bind(text,intent)
+        names=models(text)
+    else:
+        bits=re.findall(r'(?:ADC\s*)?(?:分辨率)?\s*(?:至少|最低|不低于|≥)?\s*(\d+)\s*(?:位|bits?\b)',text,re.I)
+        if bits and (len(set(bits))!=1 or 'sample' not in functions(text) or not catalog
+                     or re.search('最多|至多|不得超过|必须是|不高于',text)):
+            raise ValueError('请明确 ADC 最低分辨率。')
+        clean=re.sub(r'\d+\s*(?:位|bits?\b)','',text,flags=re.I)
+        roles,g,names = requirements(clean,library)
+        if bits:
+            g['min_bits']=int(bits[0])
     if re.search(r'(?:预算|不超过|低于|小于|≤)\s*[\d.]+\s*(?:美?元|USD|[μum]?W)|[¥$￥]|[\d.]+\s*(?:μA|uA|mW|μW)',text,re.I):
         raise ValueError('选型仅支持相对优先级，暂不能保证指定预算或整板功耗。')
     supply = g['supply_v']
@@ -113,7 +119,8 @@ def select(text,catalog=None,report=None):
              ('accuracy',r'高精度|精度优先|精度最高|高分辨率'),
              ('margin',r'余量优先|裕量优先|最大余量|余量最大')]
     matches=[(m.start(),key) for key,pat in metrics if (m:=re.search(pat,text))]
-    priorities=[key for _,key in sorted(matches)]
+    if intent is None:
+        priorities=[key for _,key in sorted(matches)]
     if 'accuracy' in priorities and 'sample' not in roles:
         raise ValueError('精度比较目前需要板载 ADC。')
     if 'power' in priorities and 'bus_pf' not in g:
@@ -121,6 +128,8 @@ def select(text,catalog=None,report=None):
     quotes=(catalog or {}).get('quotes',{}).get('parts',{})
     local=(catalog or {}).get('quotes',{}).get('currency')=='CNY'
     choices=[]
+    missing_quotes=set()
+    floor_errors=set()
     for cards in product(*(library[r] for r in roles)):
         by_role=dict(zip(roles,cards))
         if names-{v for c in cards for v in (c.part,*c.aliases)}:
@@ -135,6 +144,7 @@ def select(text,catalog=None,report=None):
             continue
         amp=by_role.get('amplify')
         if amp and g['input_min_v']<amp.input_floor:
+            floor_errors.add(f"{amp.part} 当前设计规则要求输入下限至少 {amp.input_floor:g} V，实际要求为 {g['input_min_v']:g} V")
             continue
         if g.get('input_max_v',0)*g.get('gain',1)>rail-(amp.headroom if amp else 0):
             continue
@@ -149,7 +159,9 @@ def select(text,catalog=None,report=None):
             plan['bindings']=bindings
         prices=[quotes.get(item['part'],{}).get('unit') for item in bindings.values()]
         if local:
-            if any(c.part not in quotes for c in cards):
+            unavailable={c.part for c in cards if c.part not in quotes}
+            if unavailable:
+                missing_quotes.update(unavailable)
                 continue
             prices=[quotes[c.part]['total'] for c in cards]
         cost=round(sum(prices),5) if prices and all(type(x) in (int,float) and math.isfinite(x) and x>0 for x in prices) else None
@@ -167,14 +179,18 @@ def select(text,catalog=None,report=None):
         score=tuple(rank[k] for k in priorities+['margin','accuracy','cost'])
         choices.append((score,plan,row))
     if not choices:
-        if local:
-            raise ValueError('没有同时满足电气要求、立创商城报价及库存的方案，未生成工程。未取得有效报价的器件：'+'、'.join(catalog['quotes']['excluded']))
+        if missing_quotes:
+            raise ValueError('电气条件匹配，但以下器件未取得符合采购数量的立创商城报价与库存，未生成工程。'+'、'.join(sorted(missing_quotes)))
+        if floor_errors:
+            raise ValueError('；'.join(sorted(floor_errors))+'。请更换前端方案，不能擅自提高输入下限。')
         raise ValueError('无满足供电、分辨率、型号及模拟输出余量的组合，未修改输入范围或增益。')
     choices.sort(key=lambda v:v[0])
     if not local and 'cost' in priorities and not any(row['cost_usd'] is not None for _,_,row in choices):
         raise ValueError('无同一采购口径的有效报价，无法比较成本。')
     if report is not None:
         report.update(priorities=priorities or ['margin','accuracy','cost'],candidates=[c[2] for c in choices])
+        if intent is not None:
+            report['intent']=intent
         if local:
             report['purchase']={name:quotes[name] for name in choices[0][1]['modules'].values()}
     return choices[0][1]

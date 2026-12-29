@@ -89,6 +89,18 @@ def _project(board, facts, knowledge):
             winner=candidates[0]
             if winner['parts']!=board['revisions'][-1]['modules']:
                 raise ValueError('实际工程与候选不一致')
+            if comparison.get('intent'):
+                names={'regulate':'稳压','amplify':'电压跟随' if comparison['intent'].get('gain')==1 else '同相放大','sample':'模拟采样','temperature':'测温'}
+                chosen=winner['parts']
+                roles=comparison['intent']['blocks']
+                lines.append('模型规划了'+'、'.join(names[r] for r in roles)+'。')
+                if 'regulate' in chosen:
+                    lines.append(f"板载 {chosen['regulate']} 提供 {winner['rail']:g} V 电源。")
+                if 'sample' in chosen:
+                    via='经过 '+chosen['amplify']+' 后' if 'amplify' in chosen else '直接'
+                    lines.append('模拟信号'+via+'接入 '+chosen['sample']+' 的 AIN0。')
+                if {'temperature','sample'}<=chosen.keys():
+                    lines.append('测温和采样共用 I²C，总线地址已检查。')
             labels=dict(cost='成本',accuracy='ADC 精度',power='功耗',margin='余量')
             lines.append('共 '+str(len(candidates))+' 个可选组合，依次比较'+'、'.join(labels[k] for k in comparison['priorities'])+'。')
             table=['| ADC / 稳压器 | 参考价 USD | ADC 位数 | 参考增益误差上限 | 上拉功耗 mW | 上端余量 V |\n|---|---:|---:|---:|---:|---:|']

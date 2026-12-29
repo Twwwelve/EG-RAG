@@ -81,7 +81,8 @@ def chain_stages(text):
 
 
 def topology_family(request):
-    if onboard(request):
+    from ..design.pro_planning import candidate
+    if candidate(request) or onboard(request):
         return 'multi'
     request = split_request(request)[0] or request
     parts = models(request)
@@ -119,6 +120,9 @@ def cad_kind(request, explicit='auto'):
         return 'kicad_revision' if explicit in {'auto','kicad_revision'} else 'unsupported_cad'
     if explicit.startswith('tmp117_'):
         return explicit if not models(request) or tmp117_only(request) else 'unsupported_cad'
+    from ..design.pro_planning import candidate
+    if candidate(request):
+        return 'topology_pcb'
     if explicit == 'auto' and not requested_cad(request):
         return None
     if explicit == 'auto' and tmp117_only(request):
@@ -129,6 +133,12 @@ def cad_kind(request, explicit='auto'):
 def check_topology_inputs(request, arguments):
     """Compare unambiguous physical values before launching EDA, independent of planner text."""
     if arguments.get('family')=='multi':
+        from ..design.pro_planning import bind,candidate
+        if candidate(request):
+            if set(arguments)!={'family','intent'}:
+                raise ValueError('请根据原文规划 blocks、priorities 和全部必要工况，传入 intent。')
+            bind(request,arguments['intent'])
+            return
         if not onboard(request) or set(arguments)!={'family'}:
             raise ValueError('同板需求只能提交 family=multi，器件和网络由规划器按原始要求选择。')
         return

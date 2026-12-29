@@ -192,13 +192,25 @@ class DesignArtifacts:
             if lcsc.requested(request):
                 raise ValueError('嘉立创专业版当前只开放多器件同板设计。')
             return self._attempt(arguments,session_id,simulation=simulation,plan=plan,peer=peer,request=request)
-        if simulation or plan or set(arguments)!={'family'}:
+        intent=arguments.get('intent')
+        if intent is not None:
+            from .pro_planning import bind,candidate
+            if not candidate(request):
+                raise ValueError('未请求专业版新工程')
+            roles,_,_=bind(request,intent)
+            if 'regulate' not in roles:
+                roles.append('regulate')
+        else:
+            roles=None
+        if simulation or plan or set(arguments)-{'family','intent'}:
             raise ValueError('多器件板仅接受原始目标，暂不支持整板仿真。')
         from .board_planner import select,catalog_roles
         from .catalog import discover
         from .board_checks import collect
-        roles=catalog_roles(request)
+        roles=roles or catalog_roles(request)
         catalog=discover(self,roles)
+        if intent is not None:
+            catalog['intent']=intent
         if lcsc.requested(request) or '立创商城' in request:
             catalog['quotes']=lcsc.catalog_quotes(catalog,roles,request,self.knowledge.config_directory)
             catalog['native']=lcsc.requested(request)

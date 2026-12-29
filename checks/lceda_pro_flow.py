@@ -23,6 +23,8 @@ class ProFlow(unittest.TestCase):
         data=dict(props=dict(pageProps=dict(soData=dict(searchResult=dict(productRecordList=records)))))
         offers=lcsc.parse('<script id="__NEXT_DATA__">'+json.dumps(data)+'</script>','ABC')
         self.assertEqual(len(offers),1)
+        # Fresh quotes must compare exactly with the persisted project receipt.
+        self.assertEqual(offers,json.loads(json.dumps(offers)))
         self.assertEqual(lcsc.order('ABC',1,offers=offers)['total'],6.8)
         self.assertEqual(lcsc.order('ABC',10,'VSSOP-10','C123',offers=offers)['total'],28)
         for args in [(21,), (2,'SOT-23'), (2,'','C456')]:
