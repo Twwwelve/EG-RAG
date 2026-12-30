@@ -21,7 +21,7 @@ def asks_for_candidate(question):
     if LOOKUP.search(question) and re.search(r'区分|区别|分清|差异', question):
         text = re.sub(r'推荐的?(?=标称|典型|最小|最大|工作范围)', '', text)
     # "如何选择器件和电阻" requests selection criteria; a numeric offer is still checked on delivery.
-    text = re.sub(r'(?:如何|怎样|怎么)选择', '', text)
+    text = re.sub(r'(?:如何|怎样|怎么)选[择取]?(?!\s*\d)', '', text)
     supplied_change = re.search(r'如果|假设|现(?:在)?把|已经|换成|改为|设为|调整为', text)
     explicit_choice = re.search(r'推荐|建议|请.{0,6}选择|给.{0,6}(阻值|取值|方案)', text)
     if supplied_change and not explicit_choice and re.search(r'能否|是否|能.{0,5}吗|能据此|能直接', text):
@@ -35,9 +35,14 @@ def offers_candidate(answer, question=''):
         condition = re.escape(match[1].strip())
         answer = re.sub(r'(?:改为|设为|调整为|换成)\s*'+condition+r'\s*(?:时|后|的情况下)', '', answer)
 
-    for clause in re.split(r'[。；;！？]', answer):
+    # A supply in a heading and "选择运放" in the next sentence are not a
+    # recommendation to change the supply. Keep actual component choices intact.
+    answer = re.sub(r'\[([a-f0-9]{24})\]', '', answer)
+    for clause in re.split(r'[。；;！？]|\n\s*\n', answer):
         if not AMOUNT.search(clause):
             continue
+        clause = re.sub(r'选[用择](?=(?:合适的?|适合的?)?(?:运放|器件|芯片|模块|放大器|传感器|比较器|转换器|稳压器))', '', clause)
+        clause = re.sub(r'(?<=[Vv])\s*(?:下|时)?可用(?=\s*(?:$|[，,）)]))', '', clause)
         component_clause = re.sub(r'[+−-]?\d+(?:\.\d+)?\s*(?:°\s*[CF]|℃|℉)', '', clause)
         if ADVICE.search(re.sub(r'可用(?=的?(?:闭环)?带宽)', '', RATING.sub('',clause))) or re.search(
             r'(?:电阻|电容|电感|上拉|阻值|\b[RC]\d*)\s*(?:宜|应|可)?(?:取|设为|至少|至多|[<>≤≥])', component_clause, re.I

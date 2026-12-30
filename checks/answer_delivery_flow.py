@@ -6,9 +6,11 @@ from unittest.mock import patch
 from pathlib import Path
 
 from eg_rag.agent import run_query
+from eg_rag.agent.answer_intent import wants_excerpt
+from eg_rag.agent.answer_stream import CheckedPreview
 from eg_rag.tools.answer_checks import LOOKUP, asks_for_candidate, candidate_receipt, citation_gap, offers_candidate
 from eg_rag.tools.circuit_review import calculate
-from eg_rag.agent.claim_support import assess_claims, check_verdict, deliver_claims, support_request
+from eg_rag.agent.claim_support import assess_claims, check_verdict, deliver_claims, review_messages, support_request
 from eg_rag.tools.knowledge import Knowledge
 
 
@@ -32,6 +34,91 @@ class AnswerDeliveryFlow(unittest.TestCase):
         self.assertTrue(LOOKUP.search(question))
         self.assertFalse(asks_for_candidate(question))
         self.assertTrue(asks_for_candidate(question + '再建议一个新的电容取值。'))
+
+    def test_selection_is_not_a_setpoint_and_numeric_changes_stay_gated(self):
+        question = '3.3 V 电源下要放大慢速传感器信号，该怎样选择运放？'
+        for draft in ('在 3.3 V 电源下，选择运放主要看以下几点。', '供电范围 1.8–5.5 V，3.3 V 可用。',
+                      '供电为 3.3 V。\n\n## 选择建议\n\n核对共模范围。'):
+            self.assertFalse(offers_candidate(draft, question))
+        for draft in ('选择运放后，建议把供电改为 5 V。', '选用 4.7 kΩ 反馈电阻。', '上拉电阻可用 2.2 kΩ。'):
+            self.assertTrue(offers_candidate(draft, question))
+
+    def test_compact_review_retries_quote_only_without_showing_the_passage(self):
+        hit = self.kb.search('NE555',limit=1)[0]
+        final = '定时电阻与定时电容共同决定脉冲持续时间。'
+        reviews = []
+        def client(messages, config):
+            if not config.get('_claim_support'):
+                if messages[-1]['role'] == 'user':
+                    return call('read_evidence', chunk_id=hit['id'])
+                return {'content':'\n\n'.join(['解释脉宽的依据。']*6)+f" [{hit['id']}]"}
+            reviews.append(messages[0]['content'])
+            request = json.loads(messages[-1]['content'])
+            row = {'block':6, 'verdict':'conditional', 'quotes':[{'id':1, 'quote':'单稳态主要由定时电阻和电容决定脉宽'}]}
+            if len(reviews) == 2:
+                row['answer'] = final
+            self.assertIn('answer', reviews[-1])
+            self.assertEqual(len(request['blocks']), 6)
+            return {'content':json.dumps({'checks':[row]})}
+        result = run_query(self.kb, 'NE555 的单稳态脉宽由什么决定？', chat=client)
+        self.assertEqual(len(reviews), 2)
+        self.assertEqual(result['answer'], final+f" [{hit['id']}]")
+
+    def test_summary_filter_rejects_copied_text_unsupported_values_and_partial_json(self):
+        key = 'b'*24
+        raw = '低压传感器信号调理需要考虑输入共模范围、所需输出摆幅和实际负载，不能仅凭轨到轨标记判断。'
+        req = support_request('请根据资料原文总结如何选型，不需要原文。','候选', {key:{'text':raw}}, [])
+        self.assertFalse(wants_excerpt(req['question']))
+        self.assertFalse(wants_excerpt('给我根据原文概括一下'))
+        for answer in (raw, '资料原文：'+raw, '最大供电为 12 V。', '建议改为 4.7 kΩ。', ''):
+            row = {'block':1, 'verdict':'conditional', 'quotes':[{'id':key,'line':1}], 'answer':answer}
+            preview = CheckedPreview(req)
+            payload = json.dumps({'checks':[row]},ensure_ascii=False)
+            self.assertEqual(''.join(preview(ch) for ch in payload), '')
+        req['question'] = '请贴出对应原文。'
+        self.assertTrue(wants_excerpt(req['question']))
+        self.assertIn(raw, CheckedPreview(req)(payload))
+        req['question'] = '如何选型？'
+        req['withhold_proposal'] = True
+        row['answer'] = '先对照实际负载检查输出摆幅。'
+        checked = CheckedPreview(req)
+        delivery = json.dumps({'checks':[row]},ensure_ascii=False)
+        self.assertEqual(checked(delivery[:-3]), '')
+        self.assertEqual(checked(delivery[-3:]), row['answer']+f' [{key}]')
+        self.assertIn('只保留有依据的定性分析', review_messages(req)[0]['content'])
+
+    def test_verified_condition_does_not_duplicate_a_whole_manual_sentence(self):
+        key = 'a'*24
+        raw = 'With VCC = 5 V the maximum input current is 3 mA.'
+        req = support_request('查资料给出输入电流上限。', '电流上限', {key:{'text':raw}}, [])
+        req['source_info'] = {key:{'page':4}}
+        refs = [{'id':1, 'line':1}]
+        row = {'block':1, 'verdict':'conditional', 'answer':'VCC = 5 V 时输入电流最大为 3 mA。',
+               'scope':{'kind':'max', 'conditions':refs}, 'quotes':refs}
+        text = CheckedPreview(req)(json.dumps({'checks':[row]}))
+        self.assertIn('VCC = 5 V', text)
+        self.assertEqual(text.count('3 mA'), 1)
+        self.assertNotIn('With VCC', text)
+        row['answer'] = '输入电流最大为 3 mA。'
+        self.assertIn('VCC = 5 V', CheckedPreview(req)(json.dumps({'checks':[row]})))
+
+    def test_concept_can_stream_and_failure_never_dumps_a_manual(self):
+        def concept(messages, config):
+            self.assertFalse(config['_verify_before_display'])
+            return {'content':'负反馈让输出偏差减小。'}
+        self.assertIn('负反馈', run_query(self.kb, '负反馈电路的原理是什么？', chat=concept)['answer'])
+        hit = self.kb.search('NE555', limit=1)[0]
+        self.kb.config['max_model_calls'] = 3
+        def missing(messages, config):
+            if config.get('_claim_support'):
+                return {'content':'invalid'}
+            if messages[-1]['role']=='user':
+                return call('read_evidence',chunk_id=hit['id'])
+            return {'content':'未核验的草稿。 [' + hit['id'] + ']'}
+        answer = run_query(self.kb, 'NE555 单稳态电路的原理是什么？', chat=missing)['answer']
+        self.assertIn('不能确认', answer)
+        self.assertNotIn(hit['text'], answer)
+        self.assertNotIn('未核验的草稿', answer)
 
     def test_supplementary_search_keeps_each_manual_with_its_own_device(self):
         from eg_rag.integrations.datasheets import evidence_text
@@ -68,6 +155,7 @@ class AnswerDeliveryFlow(unittest.TestCase):
                 part_id, lines = next(iter(request['sources'].items()))
                 line = next(i for i,text in enumerate(lines, 1) if '脉宽' in text)
                 return {'content': json.dumps({'checks':[{'block':1,'verdict':'conditional',
+                                          'answer':'定时电阻与电容共同决定单稳态脉宽。',
                                           'quotes':[{'id':part_id,'line':line}]}]})}
             stages.append('search')
             self.assertEqual(len(stages), 1)
@@ -242,7 +330,8 @@ class AnswerDeliveryFlow(unittest.TestCase):
                 self.assertEqual(set(request['sources']), {hit['id']})
                 self.assertTrue(config['_verify_before_display'])
                 if request['blocks'][0]['text'] == bad:
-                    checks = [{'block':1,'verdict':'conditional','quotes':[{'id':hit['id'],'quote':'迟滞有助于抑制阈值附近的抖动'}]},
+                    checks = [{'block':1,'verdict':'conditional','answer':'迟滞有助于抑制阈值附近的抖动，仍不能保证按键只触发一次。',
+                               'quotes':[{'id':hit['id'],'quote':'迟滞有助于抑制阈值附近的抖动'}]},
                               {'block':1,'verdict':'gap','need':'circuit','target':'是否只触发一次','missing':'按键事件间隔'}]
                 else:
                     self.fail('无需为单条无依据推论重写整份回答')
@@ -285,7 +374,7 @@ class AnswerDeliveryFlow(unittest.TestCase):
     def test_spec_lookup_preserves_accepted_claim_and_actual_circuit_question(self):
         hit = self.kb.search('NE555',limit=1)[0]
         claim = '单稳态主要由定时电阻和电容决定脉宽'
-        raw = {'id':'e'*24,'text':'Fixture: operating voltage at 25 C is 5 V.','title':'NE555 manual'}
+        raw = {'id':'e'*24,'text':'Fixture: operating voltage at 25 °C is 5 V.','title':'NE555 manual'}
         def chat(messages, config):
             if not config.get('_claim_support'):
                 if messages[-1]['role']=='user':
@@ -293,7 +382,8 @@ class AnswerDeliveryFlow(unittest.TestCase):
                 return {'content':claim+'，所以不会有误差。 [bad-ref]'}
             data = json.loads(messages[-1]['content'])
             if data.get('manual'):
-                rows = [{'block':1,'verdict':'conditional','quotes':[{'id':raw['id'],'line':1}]}]
+                rows = [{'block':1,'verdict':'conditional','answer':'在 25 °C 下工作电压为 5 V。',
+                         'quotes':[{'id':raw['id'],'line':1}]}]
             else:
                 rows = [
                     {'block':1,'verdict':'supported','span':claim,'quotes':[{'id':hit['id'],'quote':claim}]},
@@ -372,6 +462,7 @@ class AnswerDeliveryFlow(unittest.TestCase):
                 request = json.loads(messages[-1]['content'])
                 receipt_questions.append(request['question'])
                 return {'content':json.dumps({'checks':[{'block':1, 'verdict':'conditional',
+                        'answer':'不能忽略负载，传播时间取决于供电与负载。',
                         'quotes':[{'id':key,'line':1}]}]})}
             if messages[-1]['role']=='user' and 'NE555' in messages[-1]['content']:
                 return call('read_evidence',chunk_id=key)

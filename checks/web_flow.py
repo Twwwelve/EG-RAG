@@ -20,6 +20,81 @@ from eg_rag.memory.conversations import Conversations
 
 
 class WebFlow(unittest.TestCase):
+    def test_selection_stream_releases_checked_conclusions_before_review_finishes(self):
+        waiting, release = threading.Event(), threading.Event()
+        (self.root / 'vault/运放.md').write_text(
+            '# 低压运放选型\n慢速传感器信号放大应先核对输入共模和输出摆幅，输出摆幅与负载有关。\n'
+            '慢速信号也要关注失调及其温漂。', encoding='utf8')
+        self.knowledge.index()
+        question = '3.3 V 电源下要放大慢速传感器信号，该怎样选择运放？'
+        first = '先按信号范围筛选输入共模和输出摆幅，输出端要按实际负载核对。'
+        second = '慢速测量还要比较失调和温漂。'
+        payloads = []
+
+        class Review(io.BytesIO):
+            headers = {'Content-Type':'text/event-stream'}
+
+            def __iter__(self):
+                def packet(text, finish=None):
+                    delta = {'content':text, 'reasoning_content':'private'}
+                    return ('data: '+json.dumps({'choices':[{'delta':delta, 'finish_reason':finish}]})+'\n').encode()
+                def check(answer, line):
+                    return json.dumps({'block':1, 'verdict':'conditional', 'answer':answer,
+                                       'quotes':[{'id':1, 'line':line}]}, ensure_ascii=False)
+                prefix = '{"checks":['+check(first, 1)
+                for piece in (prefix[:8], prefix[8:-3], prefix[-3:]):
+                    yield packet(piece)
+                    yield b'\n'
+                waiting.set()
+                release.wait(8)
+                yield packet(','+check(second, 2)+']}', 'stop')
+                yield b'\n'
+                yield b'data: [DONE]\n'
+                yield b'\n'
+
+        def fake(request, **kwargs):
+            payloads.append(json.loads(request.data))
+            if len(payloads) == 1:
+                draft = '在 3.3 V 电源下，选择运放要先看输入共模和输出摆幅。未核验草稿。'
+                return io.BytesIO(json.dumps({'choices':[{'message':{'role':'assistant','content':draft}}]}).encode())
+            return Review()
+
+        with AgentHTTPServer(('127.0.0.1', 0), self.config_path) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            base = f'http://127.0.0.1:{server.server_port}'
+            try:
+                with patch('eg_rag.integrations.llm.urllib.request.urlopen', side_effect=fake), \
+                     patch.object(server.service.reviewer, 'submit'):
+                    req = urllib.request.Request(base+'/api/messages',
+                        data=json.dumps({'question':question, 'session_id':'selection'}).encode(),
+                        headers={'Content-Type':'application/json'})
+                    with opener.open(req, timeout=5) as response:
+                        job_id = json.load(response)['job_id']
+                    self.assertTrue(waiting.wait(6))
+                    self.assertTrue(payloads[-1]['stream'])
+                    self.assertEqual(payloads[-1]['response_format']['type'], 'json_object')
+                    self.assertIn('筛选顺序', payloads[-1]['messages'][0]['content'])
+                    with opener.open(base+'/api/jobs/'+job_id+'/stream', timeout=6) as stream:
+                        event = json.loads(stream.readline().decode().removeprefix('data: '))
+                        self.assertEqual(event['status'], 'running')
+                        self.assertRegex(event['preview'], '^'+first+r' \[[a-f0-9]{24}\]$')
+                        release.set()
+                        events = [json.loads(line.decode().removeprefix('data: '))
+                                  for line in stream if line.startswith(b'data: ')]
+                        self.assertEqual(events[-1]['status'], 'completed')
+                    with opener.open(base+'/api/sessions/selection', timeout=5) as response:
+                        answer = json.load(response)['messages'][-1]['content']
+                    self.assertTrue(answer.startswith(event['preview']))
+                    self.assertIn(second, answer)
+                    self.assertNotRegex(answer, '未核验草稿|资料原文|private|慢速传感器信号放大应|checks|quotes')
+                    self.assertEqual(len(payloads), 2)
+            finally:
+                release.set()
+                server.shutdown()
+                thread.join(timeout=3)
+
     def test_running_job_exposes_text_delta_before_history_is_finalized(self):
         waiting, release = threading.Event(), threading.Event()
 

@@ -666,9 +666,19 @@ function renderMessages(scroll = true) {
   if (scroll) $('#conversation-scroll').scrollTop = $('#conversation-scroll').scrollHeight;
 }
 
+let previewFrame = null;
 function renderReplyPreview(text, follow = true) {
+  if (previewFrame !== null) cancelAnimationFrame(previewFrame);
+  previewFrame = null;
+  if (!text) { $('#reply-preview')?.remove(); return; }
+  previewFrame = requestAnimationFrame(() => {
+    previewFrame = null;
+    paintReplyPreview(text, follow);
+  });
+}
+
+function paintReplyPreview(text, follow) {
   let preview = $('#reply-preview');
-  if (!text) { preview?.remove(); return; }
   const scroll = $('#conversation-scroll');
   const nearEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 100;
   if (!preview) {
@@ -678,7 +688,8 @@ function renderReplyPreview(text, follow = true) {
       element('div', 'reply-preview-text'));
     $('#messages').append(preview);
   }
-  preview.lastElementChild.textContent = text;
+  // Evidence links become interactive when the completed turn has its source map.
+  preview.lastElementChild.replaceChildren(markdown(text.replace(/[ \t]*\[[a-f0-9]{24}\]/g, '')));
   if (follow && nearEnd) scroll.scrollTop = scroll.scrollHeight;
 }
 
@@ -922,6 +933,7 @@ async function poll(id, jobId, workspaceId) {
   const path = '/api/jobs/' + encodeURIComponent(jobId);
   const showProgress = job => {
     if (active()) $('#working-label').textContent = job.phase;
+    if (job.status === 'completed') return;
     if ((job.preview || '') !== (state.previews.get(key) || '')) update(job.preview);
   };
   try {

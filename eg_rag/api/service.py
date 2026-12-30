@@ -129,6 +129,12 @@ class AgentService:
                 job["phase"] = phases.get(kind, job["phase"])
                 if kind == 'model_started' or (kind == 'model_response' and details.get('tool_calls')):
                     job['preview'] = ''
+                if kind == 'model_started' and details.get('purpose') == 'claim_support':
+                    job['phase'] = '正在核对结论和适用条件'
+                if kind == 'claim_support' and details.get('error'):
+                    job['preview'] = ''
+                if kind == 'tool_started' and details.get('name') in {'search_knowledge', 'read_evidence', 'read_url'}:
+                    job['phase'] = '正在查找依据'
                 if kind=='tool_started' and details.get('name')=='build_tmp117_schematic':
                     job['phase']='正在生成原理图并运行网表核验 / ERC'
                 if kind=='tool_started' and details.get('name')=='build_tmp117_pcb':

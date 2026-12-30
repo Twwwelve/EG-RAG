@@ -41,8 +41,13 @@ class CircuitKnowledgeFlow(unittest.TestCase):
                     self.assertNotIn('TMP117', messages[0]['content'])
                     self.assertFalse(any('tmp117' in t['function']['name'] for t in tools_for_turn(config)))
                     self.assertIn(expected, messages[-1]['content'])
-                    return {'content': '已取得候选资料。'}
-                self.assertIn(expected, ask(self.kb, question, chat=client)['evidence'][0]['title'])
+                    if config.get('_claim_support'):
+                        return {'content':json.dumps({'checks':[{'block':1, 'verdict':'conditional',
+                                'answer':f'{expected} 可列入候选，需再核对负载。', 'quotes':[{'id':1, 'line':1}]}]})}
+                    return {'content': f'已取得候选 {expected} 的资料。'}
+                result = ask(self.kb, question, chat=client)
+                self.assertIn(expected, result['evidence'][0]['title'])
+                self.assertIn(f'{expected} 可列入候选', result['answer'])
 
     def test_pack_install_preserves_edits(self):
         target = self.kb.vault / '电路参考/RC一阶低通滤波.md'

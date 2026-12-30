@@ -75,7 +75,18 @@ def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_token
         allow_tools = False
         max_tokens = min(max_tokens or 4096, 4096)
     if config.get('_verify_before_display'):
-        on_delta = None
+        # Drafts and internal tool messages are private. During a review the
+        # graph supplies a per-call filter that releases only checked answers.
+        project = config.get('_preview_filter')
+        publish = on_delta
+        if config.get('_claim_support') and callable(project) and publish is not None:
+            def on_delta(fragment):
+                if fragment is None:
+                    publish(None)
+                elif delta := project(fragment):
+                    publish(delta)
+        else:
+            on_delta = None
     from ..config.settings import effective_model
     config=effective_model(config)
     base_env = config.get("api_base_env", "EG_RAG_API_BASE")

@@ -1798,4 +1798,4 @@ dialog::backdrop {
   .reasoning-trigger,.task-mode-button { min-height:44px; min-width:44px; }
   .composer-bottom { gap:4px; }
 }
-.reply-preview-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.reply-preview-text { overflow-wrap: anywhere; }
