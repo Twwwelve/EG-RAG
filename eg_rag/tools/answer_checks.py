@@ -22,6 +22,11 @@ def asks_for_candidate(question):
         text = re.sub(r'推荐的?(?=标称|典型|最小|最大|工作范围)', '', text)
     # "如何选择器件和电阻" requests selection criteria; a numeric offer is still checked on delivery.
     text = re.sub(r'(?:如何|怎样|怎么)选[择取]?(?!\s*\d)', '', text)
+    # Asking about a trend is not an instruction to pick a new component value.
+    # Numeric proposals in an answer still go through offers_candidate.
+    if (re.search(r'是否|会不会|吗|会怎样|影响|代价|变化|趋势|优缺点|取舍', text)
+            and not re.search(r'推荐|建议|给[出我]|请.{0,8}(?:调整|修改|设计)|选取|选用|多少|取值|计算|复算', text)):
+        text = re.sub(r'(?:减小|增大)(?!至|到|\s*\d)', '', text)
     text = re.sub(r'(?:不要|不用|别|无需|不必|不需要|不)(?:再)?(?:推荐|建议|指定|给出|调整|改动)[^，,。；;\n]*', '', text)
     supplied_change = re.search(r'如果|假设|现(?:在)?把|已经|换成|换为|改为|改成|设为|调整为', text)
     explicit_choice = re.search(r'推荐|建议|请.{0,6}选择|给.{0,6}(阻值|取值|方案)', text)

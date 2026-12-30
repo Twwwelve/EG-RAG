@@ -79,7 +79,7 @@ def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_token
         # graph supplies a per-call filter that releases only checked answers.
         project = config.get('_preview_filter')
         publish = on_delta
-        if config.get('_claim_support') and callable(project) and publish is not None:
+        if (config.get('_claim_support') or config.get('_final_answer')) and callable(project) and publish is not None:
             def on_delta(fragment):
                 if fragment is None:
                     publish(None)

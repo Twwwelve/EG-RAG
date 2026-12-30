@@ -8,6 +8,7 @@ from ..tools.application_evidence import verify_limit_direction
 from ..tools.answer_checks import citation_gap, offers_candidate
 from .answer_intent import response_guidance, wants_excerpt
 from .reasoning import REVIEW, check_inference
+from .engineering_reply import validate_strength
 from ..tools.datasheet_values import AMOUNT, ASSIGNED, amount, condition_assignments, condition_covers, normalize, quantities, supported_quantities, tagged_limits
 from .datasheet_delivery import (
     DECISION, REUSE, applicable_table, available_columns, changed_row, deliver_table, matches_scope,
@@ -298,7 +299,15 @@ source_info 中 spec=true 的来源已解析为独立表格行。规格数值优
         prompt += '草稿中的新设计值没有计算回执。撤回新值，只保留有依据的定性分析。'
     if request.get('calculations'):
         prompt += '计算结果和数值达标判断由程序单独给出。仅核实用户另问的定性理由和器件依据，不重述计算。'
+    if request.get('objectives'):
+        prompt += ('\n本轮 blocks 是用户问题，替代草稿段号。按 block 编号依次回答每一项，不得合并编号。'
+                   '先用一短句总结直接判断并附证据，再另写原因、限制或方法。尽量使用不同的简短结论。'
+                   '若证据不足，返回该编号的 gap，不能跳过。不要照抄问题，不引入具体设计值。'
+                   '若提供 pending，只回答 pending 中的编号，不再重复之前已核实的结论。')
     visible = {**request, 'sources': indexed}
+    if request.get('objectives'):
+        visible.pop('objectives')
+        visible['blocks'] = [{'block': b['block'], 'text': b['text']} for b in request['blocks']]
     if request.get('qualitative'):
         visible['sources'] = {key:{n:line for n,line in enumerate(lines,1)} for key,lines in indexed.items()}
     if 'source_info' in request:
@@ -632,6 +641,8 @@ def assess_claims(content, request, *, quote_only=False, require_answer=False):
             if type(index) is not int or not 1 <= index <= len(request['blocks']):
                 raise ValueError('结论位置无效。')
             block = request['blocks'][index - 1]
+            if request.get('pending') and index not in request['pending']:
+                continue
             verdict = row['verdict']
             if verdict == 'table':
                 if request.get('qualitative'):
@@ -738,7 +749,20 @@ def assess_claims(content, request, *, quote_only=False, require_answer=False):
                     raise ValueError('缺少面向当前问题的独立结论')
             relation = ''
             if require_answer and paraphrased and (request.get('reasoning_check') or request.get('qualitative')):
-                relation = check_inference(prose, row, request, quotes)
+                validate_strength(prose, request.get('reasoning_frame'))
+                try:
+                    relation = check_inference(prose, row, request, quotes)
+                except ValueError:
+                    # A standalone negative conclusion can survive an unsupported instruction.
+                    # Never strip a numeric limit, exception or condition from the conclusion.
+                    parts = re.split(r'[；;。]\s*(?=必须|务必|一定要|不得|至少需要)', prose, maxsplit=1)
+                    if (len(parts) != 2 or not re.search(r'不能保证|不代表|不等于|不足以|无法证明|不能据此', parts[0])
+                            or quantities(prose) or re.search(r'除非|例外|但|若|如果|仅当|条件下|前提|才可|才能|否则', parts[1])
+                            or copied_passage(parts[0], quotes)):
+                        raise
+                    head = parts[0]
+                    relation = check_inference(head, row, request, quotes)
+                    text = head.rstrip('。') + '。 ' + ' '.join(f'[{key}]' for key in quotes)
             try:
                 text, table = apply_scope(text, row, block, request, quotes, paraphrased=paraphrased)
             except ValueError as exc:
