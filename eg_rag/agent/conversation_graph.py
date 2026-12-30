@@ -17,6 +17,7 @@ from .answer_intent import response_guidance, wants_excerpt, qualitative
 from .reasoning import GUIDANCE, INFERENCE, check_direct, reasoning_question
 from .calculation_delivery import check_continuation, ideal_range, previous_calculation, repeat_arguments
 from .answer_stream import CheckedPreview, SentencePreview
+from . import worksheet
 from .engineering_reply import (causal_answer, causal_messages, conceptual, guidance, ledger, make_frame, principle_lookup,
                                 review_targets, unaddressed, validate_strength)
 from .engineering_facts import verified_answer
@@ -117,6 +118,8 @@ class ConditionMismatch(ValueError):
 
 
 class ConversationState(TypedDict, total=False):
+    input_scope: list
+    worksheet_rows: list
     reasoning_frame: dict
     answer_prefix: str
     chain_plan: dict
@@ -342,7 +345,10 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         prior = (state.get('turns') or [{}])[-1]
         frame = {} if (native_request or plan or requested_cad(question) or wants_excerpt(question)) else make_frame(
             question, prior.get('question', ''), engineering=needs_engineering_context(state))
-        return {"reasoning_frame": frame, "answer_prefix": "", "admitted":admitted,"admission_errors":issues,"pro_request":native_request, "messages": messages, "evidence": {hit['id']: hit for hit in candidates}, 'candidates': candidates,
+        history = worksheet.scope(question, {} if memory.get('forgotten_after') else prior)
+        if frame and len(history)>1:
+            frame['prior'] = '\n'.join(history[:-1])[-1200:]
+        return {"input_scope": history, "worksheet_rows": [], "reasoning_frame": frame, "answer_prefix": "", "admitted":admitted,"admission_errors":issues,"pro_request":native_request, "messages": messages, "evidence": {hit['id']: hit for hit in candidates}, 'candidates': candidates,
                 'lookup_ids': [hit['id'] for hit in candidates], 'delivery_repairs': 0,
                 'support_required': False, 'support_retried': False, 'claim_result': {}, 'manual_request': {}, 'direct_request': {},
                 'unchecked_proposal': False, 'checked_explanation':'',
@@ -371,6 +377,19 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if blocked:
             return {'messages':[*state['messages'],{'role':'assistant','content':describe(blocked)}]}
         plan = state.get('chain_plan',{})
+        design_memory = state.get('condition_memory',{})
+        if not (native or state.get('model_calls') or state.get('lookup_ids') or state.get('designs')
+                or design_memory.get('ambiguous') or design_memory.get('design') not in (None,'当前设计')
+                or state.get('reviews') or state.get('review_required') or knowledge.config.get('goal_mode')
+                or plan and not plan.get('error') or requested_cad(request) or wants_simulation(state)
+                or asks_for_candidate(request) or needs_candidate_search(state) or can_design(state)
+                or project_turn(state) or wants_excerpt(request)):
+            work = worksheet.sheet(state.get('input_scope') or [request])
+            if work:
+                answer, usage, rows, error = worksheet.run_sheet(
+                    work,state.get('reasoning_frame',{}),chat,knowledge.config,emit)
+                return {'messages':[*state['messages'],{'role':'assistant','content':answer}],
+                        'model_calls':len(usage),'usage':usage,'worksheet_rows':rows,'delivery_error':error}
         # The checked project, its manual and the simulation already supply
         # the delivery fields. Do not ask the model to transcribe the netlist.
         if (state['messages'][-1]['role']=='tool' and not state.get('review_required')
@@ -434,6 +453,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         frame = state.get('reasoning_frame', {})
         if (engineering or frame) and not (native or cad or wants_excerpt(state['question'])):
             context += '\n' + GUIDANCE + guidance(frame)
+            if len(state.get('input_scope', []))>1:
+                context += '\n按用户条件的先后顺序合并，同一对象的改动优先于历史；旧推导结果随输入变动失效。只回答本次所问。'
         if LOCAL_ONLY.search(state['question']):
             context += '\n仅使用本地资料，不访问外部地址。'
         if method:
@@ -889,9 +910,15 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             turn['pending_pro']=state['pro_request']
         if state.get('chain_plan'):
             turn['chain_plan'] = state['chain_plan']
+        if state.get('input_scope'):
+            turn['input_scope'] = state['input_scope']
+        if state.get('worksheet_rows'):
+            turn['worksheet_rows'] = state['worksheet_rows']
         return {**update, "answer": answer, "status": "completed", "turns": [*state.get("turns", []), turn]}
 
     def validate(state):
+        if state.get('worksheet_rows'):
+            return {'status':'validated'}
         # Preserve a deterministic failure or task hand-off. It has no factual
         # answer to adjudicate, and delivery_error still blocks acceptance.
         if state.get('delivery_error'):
@@ -1053,7 +1080,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             if frame and not CITATION.search(draft):
                 summary = ledger(frame, draft)
                 emit('engineering_coverage', **summary)
-                if (summary['missing'] and len(frame['facets']) > 1 and not state.get('delivery_repairs')
+                if (summary['missing'] and (len(frame['facets']) > 1 or len(frame['asks']) > 1)
+                        and not state.get('delivery_repairs')
                         and not state.get('review_required') and not knowledge.config.get('goal_mode')
                         and state['model_calls'] < knowledge.config.get('max_model_calls', 6)):
                     emit('verified_preview', text=draft)
@@ -1179,6 +1207,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                                         '_preview_filter':preview,
                                         '_verify_before_display':True, '_budget_context':True,
                                         '_short_verification':bool(qualitative(state['question']) or state.get('support_retried')),
+                                        '_multi_check':bool(request.get('questions') and len(request['blocks'])>1),
                                         'reasoning_effort':'low'})
             except (ValueError, OSError, RuntimeError) as exc:
                 if getattr(exc, 'agent_control', False):

@@ -27,7 +27,7 @@ FACETS = {
                    r'因为|由于|导致|可能|引起|影响|造成|来自|使得|例如|比如|会让|从而|也会|取决于|改变|减[少小]|增[加大]'),
     '限制或代价': (r'局限|代价|副作用|风险是什么|有什么风险|缺点|弊端|还不能|不能说明|缺什么|还缺|哪些限制',
                r'不能|无法|缺少|仍[需要]|还[需要]|代价|影响|风险|漏|降低|增[加大]|牺牲|限制|损失|延迟|丢|不代表|不足以|未必|不一定|不等于|不保证'),
-    '量值': (r'多少|给出.{0,6}(?:数值|范围)|写出.{0,8}范围|几[伏安欧]', r'\d|为零|没有余量|无法.{0,6}确定|尚缺|缺少'),
+    '量值': (r'多少|给出.{0,6}(?:数值|范围)|写出.{0,8}范围|几[伏安欧]|计算|估算|求出', r'\d|为零|没有余量|无法.{0,6}确定|尚缺|缺少'),
 }
 LIMITED = re.compile(r'无法|不能|不足|不代表|不等于|并非|未必|尚未|不一定|不能据此|没法|只能|仅能|不保证|不构成')
 LEAP = re.compile(
@@ -42,14 +42,14 @@ def make_frame(question, previous='', *, engineering=False):
     inherited = bool(previous and FOLLOW.search(question) and DOMAIN.search(previous))
     if not (engineering or DOMAIN.search(question) or inherited):
         return {}
-    if not (ASK.search(question) or INFERENCE.search(question)):
+    if not (ASK.search(question) or INFERENCE.search(question) or re.search(r'(?<!要)求|算|多大|给个|指出',question)):
         return {}
     frame = {'conditions': [], 'observations': [], 'assumptions': [], 'asks': []}
     for segment in re.split(r'[。！？?；;\n]|[，,]\s*(?=(?:并|请|还|再|同时|另|怎么|能否|能不能|是否|给|这|如何|哪些|要检查|可否|为何))', question):
         segment = segment.strip()
         if not segment or re.fullmatch(r'(?:请|只)?(?:查|查询|检索)(?:本地|一下|本地的)?(?:资料|知识库|手册)', segment):
             continue
-        if ASK.search(segment):
+        if ASK.search(segment) or re.search(r'(?<!要)求|算|多大|给个|指出',segment):
             key = 'asks'
         elif UNCERTAIN.search(segment):
             key = 'assumptions'
@@ -82,6 +82,7 @@ def guidance(frame):
     return ('\n按本轮问题逐项作答。检查每一问是否有结论和理由，不能判断的说明缺什么。'
             '严守题设，复述和假设不得升级为观察。不要隐含添加器件参数、实验条件或阈值。'
             '第一句直接回答，后续每点一两句，避免重复。'
+            + ('同类子问也须分别回答，保留明确数值、方向与条件，补充说明也须有依据。' if len(frame['asks'])>1 else '')
             + ('本轮需覆盖：' + '、'.join(frame['facets']) + '。' if frame['facets'] else '')
             + ('观察只能支持当前样本。至少保留一种替代解释，说明哪种对照结果支持或削弱假设，避免确证唯一原因。'
                if frame['observations'] or frame.get('prior') else ''))

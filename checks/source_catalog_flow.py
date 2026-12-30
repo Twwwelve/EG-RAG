@@ -43,6 +43,8 @@ class SourceCatalogFlow(unittest.TestCase):
                 def client(messages, settings):
                     self.assertNotIn('build_tmp117', str(tools_for_turn(settings)))
                     self.assertIn(want, messages[-1]['content'])
+                    if settings.get('_claim_support'):
+                        return {'content':'{"checks":[{"block":1,"verdict":"conditional","answer":"请核对候选器件的输出类型。","quotes":[{"id":1,"line":1}]}]}'}
                     return {'content': '已获得候选资料。'}
                 hits = ask(kb, query, chat=client)['evidence']
                 self.assertIn(want, hits[0]['title'])

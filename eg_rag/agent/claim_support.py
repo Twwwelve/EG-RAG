@@ -117,7 +117,7 @@ def plain_questions(question, *, default=True):
             else:
                 clauses.append(fragment.strip())
     asks = [s for s in clauses if re.search(
-        r'是否|能否|怎么|如何|什么|多少|哪|吗|请补查|请查|请给|给我|再给|给出|列出|注明|\b(?:can|does|what|how)\b', s, re.I
+        r'是否|能否|怎么|如何|什么|多少|哪|吗|请补查|请查|请给|给我|再给|给出|列出|注明|怎样|请说明|请判断|请比较|\b(?:can|does|what|how)\b', s, re.I
     ) and not re.fullmatch(r'请?(?:先)?查(?:资料|手册|原厂(?:资料|手册|电气特性表)|原厂数据手册)', s)]
     grouped = []
     for clause in asks:
@@ -283,6 +283,8 @@ source_info 中 spec=true 的来源已解析为独立表格行。规格数值优
                    'focus 可补全该项省略的参数。当前项的条件覆盖共同条件。'
                    '给每项独立的证据 ID，另一项的供电、负载、温区或参数不能用来填补这项。')
     if request.get('questions'):
+        prompt += ('逐项确认子问中的数值与判断都回答。要求给出数值时，单独回答能否满足仍缺该数值。'
+                   '本轮用户更新的条件覆盖此前同一参数，旧工况结论不可直接复用。')
         prompt += ('每个型号分别回答，引用必须直接支撑这个参数或关系。涉及输出、稳定性或原理时查阅相关正文。'
                    '若应用章节明确规定限值，引用该句作为 quotes 和 scope.conditions，按实际方向填写 scope.kind。'
                    '区分推荐表与应用条件。用户要求的比较需给出结论。')

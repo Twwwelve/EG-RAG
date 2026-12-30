@@ -73,7 +73,8 @@ def _read_stream(response, on_delta):
 def api_chat(messages, config, *, allow_tools=True, tool_schemas=None, max_tokens=None, temperature=None, on_delta=None):
     if config.get('_claim_support'):
         allow_tools = False
-        max_tokens = min(max_tokens or 4096, 4096)
+        ceiling = 6144 if config.get('_multi_check') else 4096
+        max_tokens = min(max_tokens or ceiling, ceiling)
     if config.get('_verify_before_display'):
         # Drafts and internal tool messages are private. During a review the
         # graph supplies a per-call filter that releases only checked answers.
