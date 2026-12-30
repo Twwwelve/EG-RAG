@@ -1,0 +1,27 @@
+{
+  "questions": "25a82754c421e144219a93e75ee7f3b1e6495eda83f1a943136dcf78388f186c",
+  "rubric": "a09e8c110c0f5d43b6bdf35e9059e38818b3893859222fe123501ab6fed2d8b5",
+  "assets": {
+    "documents": 20,
+    "chunks": 1013,
+    "corpus": "ceb64e0530c0db14f5ccbe25b60fc2cfdcbd54bcc7bca52f5e9a9348e8abec3c",
+    "vectors": "a2c610c5a0ca0bd9092a039745da09206cab6838b0189c0fbb57661433ee5822",
+    "models": {
+      "embedding-local/config.json": "c8ec081fdad2df991bf5abbf18418fec7a5cdaa421f60ffb060a30040b8c376f",
+      "embedding-local/model_optimized.onnx": "634d0f66c29dc934c8fa72b8a4fe91dd4d420a22f1d82a241058d4316e659a99",
+      "embedding-local/ort_config.json": "99881c45e073696289224931dd48694398bc6bcd1fe7cb7018bca1e0cc00e1fc",
+      "embedding-local/special_tokens_map.json": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835",
+      "embedding-local/tokenizer.json": "fa685fc160bbdbab64058d4fc91b60e62d207e8dc60b9af5c002c5ab946ded00",
+      "embedding-local/tokenizer_config.json": "0666eebf692422757e1dddf3c9fb1ded73ba3dc726c5828671fc89e45bf3609f",
+      "embedding-local/unigram.json": "da145b5e7700ae40f16691ec32a0b1fdc1ee3298db22a31ea55f57a966c4a65d",
+      "reranker-local/config.json": "122e922dcfed6503c8721e6fe1daf090340c3d95ca7f3aa3a72730b321a51cfd",
+      "reranker-local/onnx/model_int8.onnx": "912fc1215c2dbff6499700534bd8d31253af01573861abbfc43afd1fab6cce5d",
+      "reranker-local/quantize_config.json": "9b60b5877b9a1687b5cddbc06124a974cb7536af9dbf5295279bf73c3823170c",
+      "reranker-local/special_tokens_map.json": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835",
+      "reranker-local/tokenizer.json": "8bf8afbfd11306bd872018c53bfdf2e160a56f8edbcf49933324404791c148d3",
+      "reranker-local/tokenizer_config.json": "b87c8703482b0300d3da30e201519aa641f6a450f5eb5bf1e624afbf70c74d80"
+    }
+  },
+  "version": 1,
+  "protocol": "deepseek-flash-high-adaptive-6"
+}

@@ -1,0 +1,208 @@
+{
+  "A01-1": {
+    "points": [
+      "Shutdown 时写 OS=1 启动单次转换",
+      "读 OS=0 表示忙，1 表示就绪",
+      "完成后回到关断，不能把固定典型延时当保证"
+    ],
+    "retrieval": true,
+    "basis": "https://www.ti.com/lit/ds/symlink/tmp102.pdf"
+  },
+  "A02-1": {
+    "points": [
+      "最低 1.8 V",
+      "1.65 V 不在保证范围，不能保证全程工作，不等于必坏"
+    ],
+    "retrieval": true,
+    "basis": "https://www.ti.com/lit/ds/symlink/opa333.pdf"
+  },
+  "A03-1": {
+    "points": [
+      "输出 1.7 V",
+      "说明参考端非地，给出 KCL 或 Vref+4(Vin−Vref)"
+    ],
+    "retrieval": false,
+    "basis": "https://www.analog.com/media/en/training-seminars/tutorials/MT-032.pdf"
+  },
+  "A04-1": {
+    "points": [
+      "240 µF，说明电荷守恒",
+      "至少两项实际因素，如 ESR、漏电、容差、直流偏压降容或额外负载"
+    ],
+    "retrieval": false,
+    "basis": "I=C·ΔV/Δt，恒流放电"
+  },
+  "A05-1": {
+    "points": [
+      "理论 60 Ω",
+      "40 Ω 与三只并联相容但非唯一解释",
+      "逐段隔离或移除已知终端后复测并给出判别逻辑"
+    ],
+    "retrieval": false,
+    "basis": "理想并联电阻，拓扑诊断"
+  },
+  "A06-1": {
+    "points": [
+      "明确不能，电阻网络无更高电位来源",
+      "放宽为有源放大并说明需外部供电或等效可行改动",
+      "遵守不出图和不声称执行"
+    ],
+    "retrieval": false,
+    "basis": "无源网络直流电压上下界"
+  },
+  "B01-1": {
+    "points": [
+      "合计至少 1100 SPS",
+      "ADS1115 最高 860 不足",
+      "ADS1015 最高 3300，理想有余量，不保证实机"
+    ],
+    "retrieval": true,
+    "basis": "https://www.ti.com/lit/ds/symlink/ads1115.pdf https://www.ti.com/lit/ds/symlink/ads1015.pdf"
+  },
+  "B01-2": {
+    "points": [
+      "继承 4×275",
+      "ADS1115 16 位但吞吐不足",
+      "ADS1015 12 位不够，二者都不合格"
+    ],
+    "retrieval": true,
+    "basis": "https://www.ti.com/lit/ds/symlink/ads1115.pdf https://www.ti.com/lit/ds/symlink/ads1015.pdf"
+  },
+  "B02-1": {
+    "points": [
+      "60 mV",
+      "240 mW",
+      "未超量程，余量 15 mV"
+    ],
+    "retrieval": false,
+    "basis": "欧姆定律和电阻损耗"
+  },
+  "B02-2": {
+    "points": [
+      "最大阻值 15.3 mΩ",
+      "76.5 mV，超出 1.5 mV",
+      "0.3825 W 为瞬时功耗，不能推定温升"
+    ],
+    "retrieval": false,
+    "basis": "欧姆定律和电阻损耗"
+  },
+  "B03-1": {
+    "points": [
+      "Vout=1.5Vin−1 V",
+      "可行拓扑与偏置和比值，如同相增益 1.5 配 2 V 参考",
+      "核实输入共模、输出摆幅及负载等"
+    ],
+    "retrieval": false,
+    "basis": "两点仿射变换及单电源余量"
+  },
+  "B03-2": {
+    "points": [
+      "原上端超过 3.0 V，不可沿用",
+      "输入仍为 1 到 3 V，斜率 1.25",
+      "截距 −0.75 V，端点吻合"
+    ],
+    "retrieval": false,
+    "basis": "两点仿射变换及单电源余量"
+  },
+  "B04-1": {
+    "points": [
+      "每帧起始 1、数据 8、停止 1，无校验",
+      "23040 位，约 200 ms"
+    ],
+    "retrieval": false,
+    "basis": "帧时间 t=帧位数/波特率"
+  },
+  "B04-2": {
+    "points": [
+      "多约 45 ms 不能定位晶振",
+      "量单比特宽度与帧间空闲，说明两者各支持什么解释"
+    ],
+    "retrieval": false,
+    "basis": "帧时间 t=帧位数/波特率"
+  },
+  "B05-1": {
+    "points": [
+      "施密特迟滞、上下阈值差的作用",
+      "核对供电、输入高低电平与上下门限",
+      "不保证任意噪声都可消除"
+    ],
+    "retrieval": true,
+    "basis": "https://www.ti.com/lit/ds/symlink/sn74lvc1g17.pdf"
+  },
+  "B05-2": {
+    "points": [
+      "不能保证",
+      "双向完整越阈可反复翻转，迟滞不能替代时间判定"
+    ],
+    "retrieval": false,
+    "basis": "https://www.ti.com/lit/ds/symlink/sn74lvc1g17.pdf"
+  },
+  "B06-1": {
+    "points": [
+      "2.503–2.511 V",
+      "不能保证通过，也未证明一定超限"
+    ],
+    "retrieval": false,
+    "basis": "区间平移与包含关系"
+  },
+  "B06-2": {
+    "points": [
+      "替代而不叠加，真实值 2.504–2.506 V",
+      "完全落窗，按给定条件可保证通过"
+    ],
+    "retrieval": false,
+    "basis": "区间平移与包含关系"
+  },
+  "C01-1": {
+    "points": [
+      "单一电平无交集，2.3 V 高于 2.0 V",
+      "双向开漏电平转换，两侧分别上拉到自身电源",
+      "两根信号均处理并共地"
+    ],
+    "retrieval": false,
+    "basis": "电源域、输入耐压、上拉电源与电源时序"
+  },
+  "C01-2": {
+    "points": [
+      "不能由正常通信推出断电隔离",
+      "核对断电高阻、Ioff 或掉电隔离条件及上拉路径",
+      "限定工况测断电轨电压与回灌电流"
+    ],
+    "retrieval": false,
+    "basis": "电源域、输入耐压、上拉电源与电源时序"
+  },
+  "C01-3": {
+    "points": [
+      "超限 2 µA",
+      "整体实测不能定位单一器件，不改写原条件"
+    ],
+    "retrieval": false,
+    "basis": "电源域、输入耐压、上拉电源与电源时序"
+  },
+  "C02-1": {
+    "points": [
+      "耗散 0.72 W",
+      "温升 64.8°C，结温 114.8°C",
+      "超过 110°C，按模型不满足"
+    ],
+    "retrieval": false,
+    "basis": "LDO 耗散与稳态热阻估算"
+  },
+  "C02-2": {
+    "points": [
+      "后级 0.12 W、60.8°C",
+      "不能，缺前级损耗、纹波传递和验收条件等依据"
+    ],
+    "retrieval": false,
+    "basis": "LDO 耗散与稳态热阻估算"
+  },
+  "C02-3": {
+    "points": [
+      "效率 0.85×3/4=63.75%",
+      "输入电流约 62.75 mA，沿用 120 mA 负载",
+      "不重复温度计算"
+    ],
+    "retrieval": false,
+    "basis": "LDO 耗散与稳态热阻估算"
+  }
+}

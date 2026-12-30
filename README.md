@@ -176,6 +176,7 @@ CLI 从 `__main__.py` 进入 `api/cli.py`。网页请求经过 `api/web.py` 和 
 | --- | --- |
 | 日常使用 | [Agent 使用说明](docs/using-agent.md) · [会话与配置](docs/agent-usage.md) · [网页界面](docs/web-interface.md) |
 | 任务与监控 | [任务模式](docs/task-mode.md) · [Harness](docs/agent-harness.md) · [质量监控](docs/online-quality.md) |
+| 独立工程评测 | [固定题集、评分方法与 DeepSeek 基线](docs/engineering-benchmark.md) |
 | 知识与资料 | [云端资料](docs/cloud-sources.md) · [检索升级](docs/retrieval-upgrade.md) |
 | 设计建议核验 | [候选参数复算、本轮引用与 DeepSeek 实测](docs/verified-design-advice.md) |
 | 电路设计与仿真 | [组合信号链](docs/signal-chain.md) · [电路模板与 ngspice](docs/topology-designs.md) · [导入、编辑与局部布线](docs/kicad-project-editing.md) |
