@@ -7,6 +7,7 @@ from ..tools.engineering_retrieval import models
 from ..tools.application_evidence import verify_limit_direction
 from ..tools.answer_checks import citation_gap, offers_candidate
 from .answer_intent import response_guidance, wants_excerpt
+from .reasoning import REVIEW, check_inference
 from ..tools.datasheet_values import AMOUNT, ASSIGNED, amount, condition_assignments, condition_covers, normalize, quantities, supported_quantities, tagged_limits
 from .datasheet_delivery import (
     DECISION, REUSE, applicable_table, available_columns, changed_row, deliver_table, matches_scope,
@@ -285,6 +286,10 @@ source_info 中 spec=true 的来源已解析为独立表格行。规格数值优
                    '若应用章节明确规定限值，引用该句作为 quotes 和 scope.conditions，按实际方向填写 scope.kind。'
                    '区分推荐表与应用条件。用户要求的比较需给出结论。')
     prompt += '\n' + response_guidance(request['question'])
+    if request.get('qualitative') or request.get('reasoning_check'):
+        prompt += '\n' + REVIEW
+        if request.get('repair_reasons'):
+            prompt += '上次未通过的原因见 repair_reasons。按证据重新组织结论，不要重发原句。'
     prompt += ('\n各项按回答顺序输出，第一项直接解决核心问题，后续项补理由和限制。'
                'conditional 和 contradicted 每项必须写 answer，给用户一句独立、自然的结论。'
                'quotes 只供后台核验。answer 中写清决定结论的工况，不写引用编号、网址、未计算的新取值或无关参数。'
@@ -689,6 +694,8 @@ def assess_claims(content, request, *, quote_only=False, require_answer=False):
                 )
                 continue
             if verdict not in ('supported', 'conditional', 'contradicted'):
+                if request.get('reasoning_check'):
+                    raise ValueError('verdict 无效。用 supported、conditional、contradicted 或 gap，不填写推论类型。')
                 raise ValueError('结论判定无效。')
             quotes = checked_quotes(row, block, request)
             span = row.get('span', '')
@@ -729,6 +736,9 @@ def assess_claims(content, request, *, quote_only=False, require_answer=False):
                     paraphrased = False
                 elif not paraphrased or copied_passage(prose, quotes):
                     raise ValueError('缺少面向当前问题的独立结论')
+            relation = ''
+            if require_answer and paraphrased and (request.get('reasoning_check') or request.get('qualitative')):
+                relation = check_inference(prose, row, request, quotes)
             try:
                 text, table = apply_scope(text, row, block, request, quotes, paraphrased=paraphrased)
             except ValueError as exc:
@@ -745,7 +755,7 @@ def assess_claims(content, request, *, quote_only=False, require_answer=False):
             scope_kind = (row.get('scope') or {}).get('kind')
             scoped_columns = [scope_kind] if block.get('scope') and scope_kind in {'min','max','typical','nominal'} else []
             kept.append({'block': index, 'verdict': verdict, 'text': text, 'resolves': condition_names(row, request),
-                         'ordered': bool(request.get('qualitative')),
+                         'ordered': bool(request.get('qualitative')), 'relation':relation,
                          'decision':decision, 'scoped_columns':scoped_columns,
                          'table': None if request.get('manual') or quote_only else table})
         except (KeyError, TypeError, ValueError, AttributeError) as exc:

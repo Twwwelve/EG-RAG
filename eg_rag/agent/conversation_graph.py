@@ -14,6 +14,7 @@ from ..tools.registry import KICAD_PROJECT_NAMES, execute_tool, tool_failed
 from ..memory.conditions import Conditions, FIELDS
 from .turn_reuse import TurnReads
 from .answer_intent import response_guidance, wants_excerpt, qualitative
+from .reasoning import GUIDANCE, INFERENCE, check_direct, reasoning_question
 from .calculation_delivery import check_continuation, ideal_range, previous_calculation, repeat_arguments
 from .answer_stream import CheckedPreview
 from .engineering_facts import verified_answer
@@ -423,6 +424,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         lookup = bool(LOOKUP.search(state['question']))
         context += '\n' + response_guidance(state['question'])
         method = engineering and qualitative(state['question']) and not (cad or native or state.get('review_required'))
+        if engineering and not (native or cad or wants_excerpt(state['question'])):
+            context += '\n' + GUIDANCE
         if LOCAL_ONLY.search(state['question']):
             context += '\n仅使用本地资料，不访问外部地址。'
         if method:
@@ -587,7 +590,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             message = chat(compact_evidence(messages, references), {**knowledge.config, '_engineering': engineering, '_cad_enabled': cad, '_pro_planning':native, '_admitted':state.get('admitted',{}),
                                       '_simulation_family':simulation_family(state), '_kicad_project': imported, '_topology_family':family_for(state), '_budget_context': True, '_final_answer': final_answer,
                                       '_planned_chain':bool(plan.get('selected')),
-                                      '_verify_before_display': native or wants_simulation(state) or (engineering and not concept)
+                                      '_verify_before_display': native or wants_simulation(state) or (engineering and (not concept or reasoning_question(question)))
                                       or lookup or bool(state.get('lookup_ids') or state.get('designs'))})
         except Exception:
             emit("model_error", metrics={"stage":stage,"latency_ms": round((time.monotonic() - started) * 1000, 2)})
@@ -960,6 +963,19 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
         if strict and hits:
             return {'status':'needs_support', 'unchecked_proposal':unchecked_proposal,
                     'evidence':{**state['evidence'], **hits}, 'lookup_ids':list(hits)}
+        if (not strict and not hits and needs_engineering_context(state) and reasoning_question(question)
+                and not (state.get('designs') or state.get('simulation') or requested_cad(question))):
+            try:
+                check_direct(draft, {'question':question, 'previous_question':previous.get('question','')})
+            except ValueError as exc:
+                reason = str(exc)
+                emit('delivery_check', reason=reason)
+                if not state.get('delivery_repairs') and state['model_calls'] < knowledge.config.get('max_model_calls',6):
+                    return {'messages':[*state['messages'][:-1],{'role':'system','content':reason +
+                            '请核实依据或收窄结论，保留能确定的部分，并明确还需要验证什么。'}],
+                            'delivery_repairs':1,'status':'needs_revision'}
+                return {'messages':[*state['messages'][:-1],{'role':'assistant','content':
+                        '现有条件还不足以确认这个判断。'+reason}], 'status':'validated','delivery_error':reason}
         evidence, missing = reconcile_citations(knowledge, state['messages'][-1]['content'], state['evidence'])
         emit('citation_validation', missing=missing, reused=len(evidence)-len(state['evidence']))
         if not missing:
@@ -1051,6 +1067,8 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
             unchecked = bool(state.get('unchecked_proposal') and not manual)
             if unchecked:
                 request['withhold_proposal'] = True
+            if not wants_excerpt(state['question']) and (method or INFERENCE.search(state['question'])):
+                request['reasoning_check'] = True
             messages = review_messages(request, compact=state.get('support_retried', False) or state.get('status')=='direct_check')
             preview = None
             if not (state.get('designs') or state.get('reviews') or state.get('simulation')):
@@ -1089,6 +1107,9 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
                                        'missing':'按原条件对候选值的计算回执','query':'','part':''})
             if not result['kept'] and result['rejected'] and remaining and not state.get('support_retried'):
                 incomplete = True
+                if request.get('reasoning_check'):
+                    request['repair_reasons'] = list(dict.fromkeys(
+                        r['reason'] for r in result['rejected'] if r.get('reason')))[:4]
                 raise ValueError('尚缺核验后的回答，重新整理。')
             findings = [*result['gaps'], *result['rejected'],
                         *(c for c in result['kept'] if c['verdict'] in ('contradicted','conditional') and not manual)]
@@ -1121,7 +1142,7 @@ def build_graph(knowledge, chat, system_prompt, checkpointer=None, record=None, 
 
         if incomplete and remaining and not state.get('support_retried'):
             return {**updates, 'support_retried':True, 'status':'retry_support',
-                    'direct_request':request if request.get('questions') else {}}
+                    'direct_request':request if request.get('questions') or request.get('repair_reasons') else {}}
         if manual:
             if error:
                 return finish_claims(previous)
