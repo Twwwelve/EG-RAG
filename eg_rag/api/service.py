@@ -123,16 +123,26 @@ class AgentService:
             self.job_changed.notify_all()
             session_id = job["session_id"]
 
+        stable = ''
+        buffer = ''
+
         def record(kind, **details):
+            nonlocal stable, buffer
             phases = {"prepared": "正在思考", "retrieval": "正在分析资料", "model_response": "正在整理答复", "tool_result": "正在处理工具结果"}
             with self.lock:
                 job["phase"] = phases.get(kind, job["phase"])
+                if kind == 'verified_preview':
+                    stable = job['preview'] = details['text']
                 if kind == 'model_started' or (kind == 'model_response' and details.get('tool_calls')):
-                    job['preview'] = ''
+                    buffer = ''
+                    job['preview'] = stable
                 if kind == 'model_started' and details.get('purpose') == 'claim_support':
                     job['phase'] = '正在核对结论和适用条件'
-                if kind == 'claim_support' and details.get('error'):
-                    job['preview'] = ''
+                if kind == 'claim_support' and details.get('stage') in ('manual','draft'):
+                    if not details.get('error') and details.get('retained'):
+                        stable = job['preview']
+                    else:
+                        job['preview'] = stable
                 if kind == 'tool_started' and details.get('name') in {'search_knowledge', 'read_evidence', 'read_url'}:
                     job['phase'] = '正在查找依据'
                 if kind=='tool_started' and details.get('name')=='build_tmp117_schematic':
@@ -148,8 +158,10 @@ class AgentService:
                 self.job_changed.notify_all()
 
         def publish(fragment):
+            nonlocal buffer
             with self.lock:
-                job['preview'] = (job['preview'] + fragment) if fragment is not None else ''
+                buffer = buffer + fragment if fragment is not None else ''
+                job['preview'] = buffer if buffer.startswith(stable) else stable
                 self.job_changed.notify_all()
 
         chat = partial(api_chat, on_delta=publish)

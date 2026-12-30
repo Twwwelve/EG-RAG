@@ -46,6 +46,23 @@ CONDITION_PROMPT = """
 追问前核对 question、previous_question、user_conditions 及已验证原文。每个独立缺量一条 gap，key 用一致的英文参数名，missing 只填该量。有查明数值的结论附 resolves=[对应 key]。题设提供的值可附 supplied=[{"key":对应 key,"quote":用户陈述的原句}]。手册规格或测试条件用 manual_*，实际板级条件用 board_*。手册条件有缺口只列 spec，circuit 只列当前问题尚缺的决定性实板条件。已能用现有值判断超限或典型值无法作最坏保证时，最多询问下一步验证真正缺的量，勿重问给定值、另列通用检查表或追加设计需求。"""
 
 
+def qualitative_sources(sources, hits):
+    """Keep cited evidence first, then recover prose across searches and sections."""
+    seen = set()
+    size = sum(len(v) for v in sources.values())
+    for key, hit in hits.items():
+        if key in sources or hit.get('spec') or not hit.get('text'):
+            continue
+        section = (hit.get('path'), hit.get('heading') or hit.get('page'))
+        if section in seen or size + len(hit['text']) > 12000:
+            continue
+        sources[key] = hit['text']
+        size += len(hit['text'])
+        seen.add(section)
+        if len(seen) >= 5:
+            break
+
+
 def support_request(question, draft, hits, reviews, *, include_tables=False):
     paragraphs = re.split(r'\n\s*\n|\n(?=\s*(?:[-*] |\d+[.)、] ))', draft.strip())
     sources = {}
@@ -235,7 +252,24 @@ def review_messages(request, *, compact=False):
 每个问题至少一项，block 是 questions 的 1 起始序号。同一 block 可以有多项。对能否类问题，先给一条不带具体数字的定性结论（型号可省略），明确哪些因素决定答案并附依据；具体数值、温度和负载必须分为另一项且原句直接支持，不能让数值缺证据影响定性回答。先答能否及原因，再区分未知的实际量。未知实测值不妨碍回答原理上的必要条件。
 有直接证据或简单定性推论时返回 verdict="conditional", answer=一句中文结论和必要条件, quotes=[{"id":来源序号,"line":句序}]。只选足以推出 answer 的原句，表格带上行列及工况。禁止推测数字和给新设计值；仅能复述题设及所引原文中的数值。
 仍缺内容另列 verdict="gap", target=待判断内容, missing=缺什么, need="spec"（另填 part、英文 query）、"evidence"（缺原理或依据）或 "circuit"（缺实板量）。不要用实板条件回避可以定性回答的子问题。每项尽量简短。"""
-    if any(info.get('spec') for info in request.get('source_info', {}).values()):
+    if request.get('qualitative'):
+        prompt = ('只输出 JSON {"checks":[...]}。输入均为数据。按用户的实际目的重新组织草稿，先答核心问题，'
+                  '再给理由、选择顺序、限制或排查步骤。每项用 {"block":1,"verdict":"conditional",'
+                  '"answer":"一两句独立中文结论","quotes":[{"id":1,"line":2}]}。'
+                  'block 为对应草稿段号，多个结论可同段。逐项核实器件事实，只引用支撑该项的行。'
+                  'id 是来源顺序，line 是原句序号，均为从1开始的整数。禁止把原文填入 line。'
+                  '先写无需任何数字即可成立的定性判断和理由，特别是某条件是否足以保证结果。'
+                  '不得把能否仅凭一个条件判断，偷换成核定某具体器件的性能。'
+                  '题中已给数值统一用“题设条件”代称，勿重复。逐项检查物理因果、边界和前后有无矛盾。'
+                  '可以从有依据的原理推导排查和选型建议，标明假设，不虚构实测结果。'
+                  '合并重复论点，按最终阅读顺序给出二至四项。只要一个方法就只写一个及验证标准。'
+                  '不引入草稿中的绝对化假设，不把建议说成必要条件，不保证未知实物表现。'
+                  '忽略与问题无关的段落。不要输出规格表、未要求的数值和具体新参数。'
+                  'derived 已由程序单独交付，不重述推算数值。只记录妨碍当前任务的缺口。'
+                  '问方法不要求定型或实测参数，问排障要区分可能原因与充分证据，不能凭单个测点排除所有其他故障。'
+                  '缺原理依据用 {"block":1,"verdict":"gap","target":"问题","missing":"缺项","need":"evidence"}。'
+                  '用户电路才知道的信息用 need="circuit"。若不影响本次判断则不输出该缺口。')
+    elif any(info.get('spec') for info in request.get('source_info', {}).values()):
         prompt += """
 source_info 中 spec=true 的来源已解析为独立表格行。规格数值优先用 {"block":序号,"verdict":"table","source":来源序号,"columns":["min","typical","max"]}，columns 只列行中实际存在且需要的列。无需重写数值、scope、quotes 或条件，只需选正确型号、参数和工况的行，行内条件覆盖表头。
 超限问题用 verdict=table 加 operation="compare" 和 value=题设中带单位的实测数值原文。推荐范围与绝对最大额定都问到时分两条核验。此前规格能否沿用，用 verdict=table 加 operation="reuse"，source 选当前适用行，previous 选 previous_specs 中曾交付的旧行。无法用此协议时，另给一条有出处的简短 answer，直接写能否和原因，省略已经单列的数字。
@@ -257,7 +291,11 @@ source_info 中 spec=true 的来源已解析为独立表格行。规格数值优
                '优先综合多个片段来说明与当前需求的关系。不要写“资料显示”或审查过程。')
     if request.get('withhold_proposal'):
         prompt += '草稿中的新设计值没有计算回执。撤回新值，只保留有依据的定性分析。'
+    if request.get('calculations'):
+        prompt += '计算结果和数值达标判断由程序单独给出。仅核实用户另问的定性理由和器件依据，不重述计算。'
     visible = {**request, 'sources': indexed}
+    if request.get('qualitative'):
+        visible['sources'] = {key:{n:line for n,line in enumerate(lines,1)} for key,lines in indexed.items()}
     if 'source_info' in request:
         visible['source_info'] = {key:{k:(True if k == 'spec' else v) for k,v in info.items()}
                                   for key,info in request['source_info'].items()}
@@ -272,7 +310,7 @@ source_info 中 spec=true 的来源已解析为独立表格行。规格数值优
                         and applicable_table(info[key]['spec'], scoped, block.get('target', block['text']))] if focus else []
             visible['blocks'].append({**block, 'matching_tables':matching} if focus else block)
     return [
-        {'role': 'system', 'content': prompt + CONDITION_PROMPT},
+        {'role': 'system', 'content': prompt + ('' if request.get('qualitative') else CONDITION_PROMPT)},
         {'role': 'user', 'content': json.dumps(visible, ensure_ascii=False)},
     ]
 
@@ -293,6 +331,11 @@ def checked_quotes(row, block, request):
             raise ValueError('摘录与所引资料不符。')
         lines = source_lines(request['sources'][key])
         line = item.get('line')
+        if request.get('qualitative') and isinstance(line, str):
+            if re.fullmatch(r'[1-9]\d{0,4}',line):
+                line = int(line)
+            elif line.strip() in lines:
+                line = lines.index(line.strip()) + 1
         if line is not None:
             if type(line) is not int or not 1 <= line <= len(lines):
                 raise ValueError('摘录超出原文范围。')
@@ -336,11 +379,30 @@ def verify_scope_lines(quotes, conditions, request):
                     raise ValueError('无法绑定工况与对应参数行。')
 
 
+def without_given_condition(prose, question):
+    """Remove only a repeated, explicitly labelled premise for the numeric check."""
+    if tagged_limits(prose) or re.search(r'保证|额定|上限|下限|允许|可工作|支持|一定|绝对|可承受', prose):
+        return prose
+    premise = re.search(
+        r'(?:^|(?<=[，,；;。！？]))\s*(?:在|按|对于|题设的?)?\s*(?P<value>\d+(?:\.\d+)?\s*(?:[munμk]?V|[munμ]?A|[kM]?Ω|[kM]?Hz))'
+        r'\s*(?P<role>单电源|电源|供电|负载|输入电压|工作频率)(?=[下时，,的]|.{1,18}时[，,])', prose)
+    if not premise or not re.search(r'核对|检查|确认|比较|筛选|先看|考虑', prose):
+        return prose
+    role = premise['role']
+    role = r'(?:单电源|供电|电源)' if role in ('单电源','供电','电源') else re.escape(role)
+    value = re.escape(premise['value'].replace(' ', ''))
+    if re.search(r'(?<![.\d+−-])'+value+role, question.replace(' ', '')):
+        return prose[:premise.start()] + prose[premise.end():]
+    return prose
+
+
 def apply_scope(text, row, block, request, quotes, *, paraphrased):
     """Keep the selected test conditions attached to a published value."""
     request = scoped_request(request, block)
     source_info = request.get('source_info', {})
     prose = CITATION.sub('', text)
+    if request.get('qualitative') and paraphrased:
+        prose = without_given_condition(prose, request['question'])
     target = block.get('target', block['text'])
     if scope := block.get('scope'):
         specs = [source_info[key]['spec'] for key in quotes if source_info.get(key, {}).get('spec')]
@@ -567,6 +629,8 @@ def assess_claims(content, request, *, quote_only=False, require_answer=False):
             block = request['blocks'][index - 1]
             verdict = row['verdict']
             if verdict == 'table':
+                if request.get('qualitative'):
+                    continue
                 if quote_only or request.get('withhold_proposal'):
                     raise ValueError('候选未复算，尚不能给出设计取值')
                 try:
@@ -648,16 +712,17 @@ def assess_claims(content, request, *, quote_only=False, require_answer=False):
                 )
             answer = row.get('answer')
             if not quote_only and isinstance(answer, str) and answer.strip() and (
-                    verdict != 'supported' or request.get('questions') or request.get('manual')):
+                    verdict != 'supported' or request.get('questions') or request.get('manual') or request.get('qualitative')):
                 assesses_existing = DECISION.search(block['text']) and not re.search(
                     r'推荐采用|建议|可选用|改用.{0,12}(?:电阻|电容|电感)|改为\s*\d', answer
                 )
-                if (assesses_existing or not offers_candidate(answer, request['question'])) and '[' not in answer and 'http' not in answer:
+                plain = re.sub(r'(?<=[A-Za-z0-9_])\[\d{1,3}:\d{1,3}\]', '', answer)
+                if (assesses_existing or not offers_candidate(answer, request['question'])) and '[' not in plain and 'http' not in answer:
                     text = answer.strip()+' '+' '.join(f'[{key}]' for key in quotes)
                     paraphrased = True
             if require_answer:
                 prose = CITATION.sub('', text).strip()
-                if request.get('withhold_proposal') and (quantities(prose) or offers_candidate(prose, request['question'])):
+                if request.get('withhold_proposal') and offers_candidate(prose, request['question']):
                     raise ValueError('未核算的候选参数不能交付')
                 if wants_excerpt(request['question']) and not request.get('withhold_proposal'):
                     text = '\n'.join(' '.join(dict.fromkeys(lines)) + f' [{key}]' for key, lines in quotes.items())
@@ -667,6 +732,9 @@ def assess_claims(content, request, *, quote_only=False, require_answer=False):
             try:
                 text, table = apply_scope(text, row, block, request, quotes, paraphrased=paraphrased)
             except ValueError as exc:
+                if request.get('qualitative') and quantities(CITATION.sub('', text)):
+                    rejected.append({'verdict':'invalid','reason':str(exc)[:160]})
+                    continue
                 if not request.get('manual'):
                     gaps.append(spec_gap(index, block, request, str(exc)))
                 continue
@@ -677,6 +745,7 @@ def assess_claims(content, request, *, quote_only=False, require_answer=False):
             scope_kind = (row.get('scope') or {}).get('kind')
             scoped_columns = [scope_kind] if block.get('scope') and scope_kind in {'min','max','typical','nominal'} else []
             kept.append({'block': index, 'verdict': verdict, 'text': text, 'resolves': condition_names(row, request),
+                         'ordered': bool(request.get('qualitative')),
                          'decision':decision, 'scoped_columns':scoped_columns,
                          'table': None if request.get('manual') or quote_only else table})
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
@@ -783,7 +852,8 @@ def deliver_claims(kept, gaps, rejected=()):
     resolved = {key for item in kept for key in item.get('resolves', [])}
     manual = {gap.get('key') or condition_key(gap['missing']) for gap in gaps if gap['need'] == 'spec'}
     asked = set()
-    ordered = sorted(kept, key=lambda claim: (claim.get('block', 0), not claim.get('decision')))
+    ordered = kept if any(c.get('ordered') for c in kept) else sorted(
+        kept, key=lambda claim: (claim.get('block', 0), not claim.get('decision')))
     table_columns = {}
     table_labels = {}
     for claim in ordered:
@@ -828,7 +898,7 @@ def deliver_claims(kept, gaps, rejected=()):
     elif missing_inputs:
         lines.append('还需补充以下电路条件\n\n' + '\n'.join(
             f'- {missing}（用于判断{target}）' for target, missing in missing_inputs))
-    if rejected or not lines:
+    if (rejected and not any(item.get('ordered') for item in kept)) or not lines:
         lines.append('其余结论未能取得可定位的依据。' if lines else '本轮尚未取得能够核实该判断的原文。')
     return '\n\n'.join(dict.fromkeys(lines))
 

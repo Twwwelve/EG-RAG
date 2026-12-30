@@ -22,9 +22,10 @@ def asks_for_candidate(question):
         text = re.sub(r'推荐的?(?=标称|典型|最小|最大|工作范围)', '', text)
     # "如何选择器件和电阻" requests selection criteria; a numeric offer is still checked on delivery.
     text = re.sub(r'(?:如何|怎样|怎么)选[择取]?(?!\s*\d)', '', text)
-    supplied_change = re.search(r'如果|假设|现(?:在)?把|已经|换成|改为|设为|调整为', text)
+    text = re.sub(r'(?:不要|不用|别|无需|不必|不需要|不)(?:再)?(?:推荐|建议|指定|给出|调整|改动)[^，,。；;\n]*', '', text)
+    supplied_change = re.search(r'如果|假设|现(?:在)?把|已经|换成|换为|改为|改成|设为|调整为', text)
     explicit_choice = re.search(r'推荐|建议|请.{0,6}选择|给.{0,6}(阻值|取值|方案)', text)
-    if supplied_change and not explicit_choice and re.search(r'能否|是否|能.{0,5}吗|能据此|能直接', text):
+    if supplied_change and not explicit_choice and re.search(r'复算|核算|不变|满足|能否|是否|能.{0,5}吗|能据此|能直接', text):
         return False
     return bool(PARAMETER.search(text) and ADVICE.search(text))
 
@@ -38,13 +39,20 @@ def offers_candidate(answer, question=''):
     # A supply in a heading and "选择运放" in the next sentence are not a
     # recommendation to change the supply. Keep actual component choices intact.
     answer = re.sub(r'\[([a-f0-9]{24})\]', '', answer)
-    for clause in re.split(r'[。；;！？]|\n\s*\n', answer):
+    answer = re.sub(r'[*_\x60]', '', answer)
+    for clause in re.split(r'[。，,；;！？]|\n\s*\n', answer):
         if not AMOUNT.search(clause):
             continue
         clause = re.sub(r'选[用择](?=(?:合适的?|适合的?)?(?:运放|器件|芯片|模块|放大器|传感器|比较器|转换器|稳压器))', '', clause)
         clause = re.sub(r'(?<=[Vv])\s*(?:下|时)?可用(?=\s*(?:$|[，,）)]))', '', clause)
         component_clause = re.sub(r'[+−-]?\d+(?:\.\d+)?\s*(?:°\s*[CF]|℃|℉)', '', clause)
-        if ADVICE.search(re.sub(r'可用(?=的?(?:闭环)?带宽)', '', RATING.sub('',clause))) or re.search(
+        action = RATING.sub('',clause)
+        action = re.sub(r'可用(?=的?(?:闭环)?带宽)|建议(?:按|先|检查|核对|确认|查看)|选用了', '', action)
+        if any(re.match(r'\s*(?:[:：]|把|将|使用|用|采用|加|增加|更换为|换用)?\s*(?:(?:反馈|定时|负载|上拉|下拉|去耦|供电|电源|电阻|阻值|电容|电压|电流|频率|增益|[RCL]\d*)\s*)*'
+                        r'(?:[=:：]|取|取值|为|至少|不小于|不超过|[≤≥<>])?\s*[±+-]?\d', action[m.end():], re.I)
+               and AMOUNT.search(action[m.end():]) for m in ADVICE.finditer(action)) or re.search(
+            r'(?:建议|推荐|改用|增大到|减小到|选用|换用|recommend|suggest|use)\s*(?:一[个只颗]|a\s+)?\s*\d', action, re.I
+        ) or re.search(
             r'(?:电阻|电容|电感|上拉|阻值|\b[RC]\d*)\s*(?:宜|应|可)?(?:取|设为|至少|至多|[<>≤≥])', component_clause, re.I
         ):
             return True
@@ -83,9 +91,32 @@ ADJUSTABLE = {'i2c_pullup': ('pullup_ohm',), 'rc_lowpass': ('r_ohm','c_nf'),
               'voltage_divider': ('r_top_ohm','r_bottom_ohm'), 'noninverting_gain': ('rf_ohm','rg_ohm'),
               'buck_ccm': ('l_uh',)}
 LIMITS = {
-    'cutoff_hz': (r'截止频率', r'(?:kHz|Hz)', 'Hz'), 'loaded_v': (r'(?:带载)?输出电压', r'(?:mV|V)', 'V'),
+    'cutoff_hz': (r'截止频率', r'(?:kHz|Hz)', 'Hz'), 'loaded_v': (r'(?:带载)?输出(?:电压)?', r'(?:mV|V)', 'V'),
+    'time_constant_s': (r'时间常数', r'(?:[umnμ]?s)', 's'),
     'gain_v_per_v': (r'(?:闭环)?增益', r'(?:倍|V/V)', 'V/V'), 'ripple_pp_a': (r'(?:电感)?纹波(?:电流)?', r'(?:mA|A)', 'A')
 }
+
+
+def output_limits(calc, question):
+    limits = []
+    for field, (label, units, unit) in LIMITS.items():
+        if field not in calc['result']:
+            continue
+        pattern = label + r'\s*(?:能否|是否|应|须|必须|需|要|要求)*\s*(不超过|不得超过|不高于|至多|上限(?:为)?|<=|≤|低于|小于|<|不低于|不小于|不少于|至少|下限(?:为)?|>=|≥|高于|大于|>)\s*(\d+(?:\.\d+)?)\s*(' + units + ')'
+        for op, value, raw_unit in re.findall(pattern, unicodedata.normalize('NFKC',question), re.I):
+            relation = '<' if op in ('低于','小于','<') else '>' if op in ('高于','大于','>') else '>=' if op in ('不低于','不小于','不少于','至少','下限','下限为','>=','≥') else '<='
+            scale = {'khz':1000,'mv':.001,'ma':.001,'ms':.001,'μs':1e-6,'us':1e-6,'ns':1e-9}.get(raw_unit.lower(),1)
+            limits.append((field,relation,float(value)*scale,unit))
+    return check_bounds(calc, limits)
+
+
+def check_bounds(calc, limits):
+    checks = []
+    for field, op, bound, unit in limits:
+        value = calc['inputs'][field] if field in calc['inputs'] else calc['result'][field]
+        passed = {'<=':value<=bound, '>=':value>=bound, '<':value<bound, '>':value>bound}[op]
+        checks.append(dict(field=field, relation=op, bound=bound, unit=unit, passed=passed))
+    return checks
 
 
 def candidate_receipt(method, baseline, changes, question, calculate):
@@ -107,19 +138,8 @@ def candidate_receipt(method, baseline, changes, question, calculate):
         high = baseline['rise_limit_ns'] / (.0008473*baseline['bus_pf']*(1+tol))
         limits.extend([('pullup_ohm','>=',low,'Ω'), ('pullup_ohm','<=',high,'Ω')])
     else:
-        for field, (label, units, unit) in LIMITS.items():
-            if field not in calc['result']:
-                continue
-            pattern = label + r'\s*(?:应|须|必须|需|要)?\s*(不超过|不得超过|不高于|至多|上限(?:为)?|<=|≤|低于|<|不低于|不少于|至少|下限(?:为)?|>=|≥|高于|>)\s*(\d+(?:\.\d+)?)\s*(' + units + ')'
-            for op, value, raw_unit in re.findall(pattern, unicodedata.normalize('NFKC',question), re.I):
-                relation = '<' if op in ('低于','<') else '>' if op in ('高于','>') else '>=' if op in ('不低于','不少于','至少','下限','下限为','>=','≥') else '<='
-                scale = 1000 if raw_unit.lower()=='khz' else .001 if raw_unit.lower() in ('ma','mv') else 1
-                limits.append((field,relation,float(value)*scale,unit))
-    checks = []
-    for field, op, bound, unit in limits:
-        value = calc['inputs'][field] if field in calc['inputs'] else calc['result'][field]
-        passed = {'<=':value<=bound, '>=':value>=bound, '<':value<bound, '>':value>bound}[op]
-        checks.append(dict(field=field, relation=op, bound=bound, unit=unit, passed=passed))
+        return {'changes': changes, 'calculation': calc, 'limits': output_limits(calc, question)}
+    checks = check_bounds(calc, limits)
     return {'changes': changes, 'calculation': calc, 'limits': checks}
 
 

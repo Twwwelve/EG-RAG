@@ -4,6 +4,15 @@ import re
 from .harness import requested_cad
 
 
+def qualitative(question):
+    """Separate reasoning about a circuit from requests for rated values and comparisons."""
+    if wants_excerpt(question) or requested_cad(question) or re.search(
+            r'典型|最大|最小|额定|绝对最大|具体数值|多少|沿用|实测|超限|限值|全温|保证值|容差|计算|复算|核算|[<>≤≥]', question):
+        return False
+    return bool(re.search(r'如何选|怎样选|怎么选|取舍|选型思路|排查|故障|可能原因|示波器|'
+                          r'怎么验证|能保证|仅凭|只解释|原理|要考虑|注意什么|有什么不同|区别在哪|如何判断', question))
+
+
 def wants_excerpt(question):
     """Looking something up in a source is different from asking to see it."""
     if re.search(r'(?:不要|不用|不需要|别|无需|不想).{0,12}(?:原文|原句|摘录|照抄)|'
@@ -34,4 +43,7 @@ def response_guidance(question):
     style = ('按要求附上对应短原句，标明出处。' if wants_excerpt(question) else
              '用自己的话综合证据。不要照搬原句、标题、索引、检索过程或按资料顺序罗列。')
     return ('结合上文判断用户这次想完成什么，追问只补变化和影响，换话题不沿用旧任务。'
-            '尊重用户指定的格式与长度。' + answer_focus(question) + style)
+            '尊重用户指定的格式与长度。改写或举改写例时严格保真。示例用两句以内短原文，再删冗词。'
+            '原文未明确的日期、期限、数量、名称、页码、动作和承诺一律不添加，完成前对照检查。'
+            '只要求改写时只交付改写文本。代码只解释所需类型。'
+            '区分题设、目标、规格和你主动建议的新取值。只复算时不另选参数。' + answer_focus(question) + style)

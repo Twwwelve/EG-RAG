@@ -86,7 +86,8 @@ def _run_session(knowledge, question, session_id, chat, resume, record=None):
     run_directory = Path(knowledge.config.get("run_directory", knowledge.database.parent / "runs"))
     log = RunLog(run_directory, question, monitor_path=knowledge.config_directory / "runtime/observability.sqlite3")
     def emit(kind, **details):
-        log.record(kind, **details)
+        if kind != 'verified_preview':
+            log.record(kind, **details)
         if record is not None:
             record(kind, **details)
     try:

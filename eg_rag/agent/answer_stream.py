@@ -49,6 +49,8 @@ class CheckedPreview:
             if not result['kept']:
                 return ''
             text = deliver_claims([*self.retained, *result['kept']], [])
+            if self.request.get('derived'):
+                text = self.request['derived'] + '\n\n' + text
         except (KeyError, ValueError, TypeError, AttributeError, RecursionError):
             return ''
         if not text.startswith(self.shown):

@@ -85,6 +85,8 @@ def design_enabled(state):
 
 def needs_engineering_context(state):
     question = state.get('question', '')
+    question = re.sub(r'(?:不要|别|不必|不想|不用|无需|不需要)(?:再)?(?:提及?|讨论|涉及|谈论|举|用|讲)'
+                      r'\s*(?:电子电路|电子器件|电路|硬件|电子)(?:的?例子|示例|相关内容)?', '', question)
     pattern = r'电子|器件|电路|PCB|KiCad|I[²2]C|供电|引脚|封装|电容|电阻|测温|ALERT|上拉|风机|寄存器|网表|ERC|DRC|降压|升压|运放|分压|滤波|带宽|比较器|迟滞|采样|稳压|放大器|阈值|BUCK|MOSFET|op.?amp|voltage divider|low.pass|comparator|ADC|LDO'
     if models(question) or re.search(pattern + r'|数据手册|手册.{0,16}(推荐|典型)|上升时间|\d\s*V\s*(转|降至|升至)\s*\d', question, re.I):
         return True
@@ -97,7 +99,7 @@ def needs_engineering_context(state):
                for call in message.get('tool_calls') or []):
             return True
     # Explicit short follow-ups inherit the topic; a new general question does not.
-    if re.search(r'^(方案|继续|改成|改为|其他不变|保持|下一步|可以|确认|用这个)', question):
+    if re.search(r'^(方案|继续|接着|还是上|只(?:把|将)|改成|改为|其他不变|保持|下一步|可以|确认|用这个)', question):
         prior = state.get('turns', [])[-1:]
         return bool(prior and (models(prior[0]['question']) or re.search(pattern, prior[0]['question'], re.I)))
     return False

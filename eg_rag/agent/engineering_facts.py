@@ -7,6 +7,7 @@ import math
 import re
 from dataclasses import dataclass, asdict
 
+from .calculation_delivery import explain
 from ..design.simulation import summary
 from ..tools.calculation_inputs import FIELDS
 from ..tools.circuit_review import calculate
@@ -251,7 +252,7 @@ def _project(board, facts, knowledge):
     return '\n\n'.join(lines)
 
 
-def _calculation(review,evidence,facts,question):
+def _calculation(review,evidence,facts,question,turns):
     key = review['source_id']
     hit = evidence.get(key)
     if not hit or not hit.get('document_hash') or hit['document_hash']!=review['document_hash'] or not review['quote'] or review['quote'] not in hit['text']:
@@ -271,16 +272,7 @@ def _calculation(review,evidence,facts,question):
                              question,calculate)!=review['candidate']:
             raise ValueError('候选方案或限值方向与复算不符')
         return recommendation_text([review]).replace(f'[{key}]','') + f'\n资料仅供核对输入背景 [{key}]，候选数值由计算工具给出。'
-    def display(f):
-        if f.unit=='boolean':
-            return '满足限值' if f.value else '不满足限值'
-        scale = 1000 if f.unit=='Hz' and abs(f.value)>=1000 else 1
-        unit = 'kHz' if scale==1000 else f.unit
-        approx = f'{f.value/scale:.3g} {unit}'
-        return f.field+' = '+f.text()+(f'（约 {approx}）' if approx!=f.text() else '')
-    return ('计算条件为 '+'，'.join(f.field+' = '+f.text() for f in args)+'。'+
-            '\n\n计算工具复算得到 '+'，'.join(map(display,out))+'。'+review['calculation']['scope']+
-            f'\n\n本轮查阅的背景资料 [{key}]，计算值不作为手册指标。')
+    return explain(review['calculation'], question, turns, args, out, key)
 
 
 def verified_answer(state, draft, emit, knowledge=None, *, errors=None):
@@ -300,7 +292,7 @@ def verified_answer(state, draft, emit, knowledge=None, *, errors=None):
             if review.get('calculation'):
                 if knowledge is not None and knowledge.read(review['source_id'])['document_hash']!=review['document_hash']:
                     raise ValueError('计算引用的资料版本已变化')
-                sections.append(_calculation(review,state['evidence'],facts,state['question']))
+                sections.append(_calculation(review,state['evidence'],facts,state['question'],state.get('turns', [])))
     except (KeyError,ValueError,TypeError,ZeroDivisionError,OverflowError,OSError) as exc:
         reason = str(exc) if isinstance(exc,ValueError) else '工程回执字段或单位不完整'
         emit('claim_support',stage='engineering',passed=False,findings=[reason])
@@ -309,6 +301,9 @@ def verified_answer(state, draft, emit, knowledge=None, *, errors=None):
         return '工程事实核验未通过，暂不提供接线和数值结论。'+reason+'。'
     if not sections:
         return draft
+    # Only independently approved qualitative claims may supplement typed receipts.
+    if state.get('checked_explanation') and state.get('reviews'):
+        sections.append(state['checked_explanation'])
     answer = '\n\n'.join(dict.fromkeys(sections))
     emit('claim_support',stage='engineering',passed=True,findings=[],retained=[asdict(f) for f in facts],
          draft_replaced=answer!=draft)

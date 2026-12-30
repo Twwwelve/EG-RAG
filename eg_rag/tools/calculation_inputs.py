@@ -37,7 +37,7 @@ QUANTITY = re.compile(
     r'([pnuµμmkKM兆千]?)(Ω|Ω|欧姆?|(?i:ohms?|hz|[fvah])|[s%])(?![a-zA-Z0-9])')
 DIMENSION = {'ω': 'Ω', '欧': 'Ω', '欧姆': 'Ω', 'ohm': 'Ω', 'ohms': 'Ω', 'hz': 'Hz',
              'f': 'F', 'v': 'V', 'a': 'A', 'h': 'H'}
-LINK = r'\s*(?:[=:：]|为|是|取|设为|为例)?\s*'
+LINK = r'\s*(?:[=:：]|为|是|取|设为|为例|改为|改成|换成|换为|调整为)?\s*'
 
 
 def requested_values(question, fields):
@@ -56,6 +56,11 @@ def requested_values(question, fields):
         number, prefix, unit = match.groups()
         dimension = DIMENSION.get(unit.lower(), unit)
         left, right = question[:match.start()], question[match.end():]
+        # An output constraint cannot supply a missing input of the same dimension.
+        if ('vin_v' in fields and 'vout_v' not in fields and dimension == 'V'
+                and re.search(r'(?:输出(?:电压)?|Vout)\s*(?:能否|是否|必须|应|需|要)?\s*'
+                              r'(?:至少|至多|[不高低小大少超于过得]+|[<>≤≥=]+|上限|下限|为)\s*$', left, re.I)):
+            continue
         # A requested replacement supersedes the old value in this phrase.
         if re.match(r'\s*(?:改成|改为|换成|换为|替换为|→)', right):
             continue
